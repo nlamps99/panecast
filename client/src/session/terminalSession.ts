@@ -276,7 +276,7 @@ export class TerminalSession {
     // The screen being left was live until now; a later visit dates it from here.
     if (previous && this.state.subscription === 'live') this.options.screenCache?.touch(JSON.stringify([previous.workspaceId, previous.surfaceId]));
     if (previous && this.channel.isOpen) {
-      this.channel.call('surface.unsubscribe', { surface_id: previous.surfaceId }).catch(() => {});
+      this.channel.call('surface.unsubscribe', { workspace_id: previous.workspaceId, surface_id: previous.surfaceId }).catch(() => {});
     }
     this.historyToken++;
     this.preparedHistory = null;
@@ -413,7 +413,8 @@ export class TerminalSession {
     this.replacing = true;
     const token = ++this.subscribeToken;
     this.channel
-      .call('surface.unsubscribe', { surface_id: target.surfaceId })
+      // With the workspace: a shared window's gateway refuses a terminal named without it.
+      .call('surface.unsubscribe', { workspace_id: target.workspaceId, surface_id: target.surfaceId })
       .catch(() => {})
       .then(() => {
         if (token === this.subscribeToken && sameTarget(this.state.target, target)) {

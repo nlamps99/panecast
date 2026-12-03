@@ -186,7 +186,9 @@ export class TerminalConversationStore {
       if (cursor && (id !== this.state.conversationId || epoch !== this.state.generation)) { this.update({ loadingOlder: false }); return; }
       const changed = raw.reset === true || id !== this.state.conversationId || Boolean(epoch && this.state.generation && epoch !== this.state.generation);
       if (changed) { this.historyVersion++; this.historyStarted = false; this.older = null; }
-      const unchanged = !cursor && !changed && (raw.unchanged === true || Boolean(raw.revision && raw.revision === this.state.revision));
+      // Compared with what this page shows, not with `raw.unchanged`: the sidebar
+      // shares the repository and may have read the newer head first.
+      const unchanged = !cursor && !changed && (raw.revision ? raw.revision === this.state.revision : raw.unchanged === true);
       const parsed = !unchanged && Array.isArray(raw.items) ? raw.items.map(agentItem).filter((item): item is AgentItem => item !== null) : [];
       const items = raw.available !== true ? [] : unchanged ? this.state.items : mergeTerminalItems(changed ? [] : this.state.items, parsed);
       const submissions = settleSubmissions(changed && this.state.conversationId && id !== this.state.conversationId ? [] : this.state.submissions,

@@ -129,3 +129,20 @@ describe('batched head reads', () => {
     expect(channel.read.mock.calls.filter(([method]) => method === 'terminal.conversation.batch')).toHaveLength(1);
   });
 });
+
+it('shows messages the sidebar read first when the chat page comes back', async () => {
+  const terminal = new TerminalSession(channel); terminal.setTarget(a);
+  const conversation = new TerminalConversationStore(channel, terminal, repository);
+  let revision = 'one';
+  channel.read.mockImplementation(async (method, params) => method !== 'terminal.conversation' ? {}
+    : params.revision === revision ? { ...snapshot('a', revision), items: undefined, unchanged: true } : snapshot('a', revision));
+  conversation.start(); await conversation.refresh();
+  conversation.stop();
+  revision = 'two'; jest.setSystemTime(Date.now() + 5_000);
+  // The sidebar reads while another page is open.
+  const sidebar = repository.readHead(a); await jest.advanceTimersByTimeAsync(2_000); await sidebar;
+  jest.setSystemTime(Date.now() + 5_000);
+  conversation.start(); await conversation.refresh();
+  expect(conversation.getState().items.map(item => item.id)).toContain('a:two');
+  conversation.dispose(); terminal.dispose();
+});

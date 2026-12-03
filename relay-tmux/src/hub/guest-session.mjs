@@ -346,6 +346,10 @@ export class GuestSession extends HubSession {
     }
     if (!TARGETED.has(method)) throw forbidden();
     this.check(p, own);
+    // Apps up to 0.2.17 name only the terminal here. Refusing that kept the old
+    // subscription, so a guest coming back to a terminal got no full screen and
+    // saw nothing new until the app reconnected.
+    if (method === 'surface.unsubscribe' && p.workspace_id === undefined) p = { ...p, workspace_id: own.workspace_id };
     if (p.workspace_id !== own.workspace_id || !own.surfaces.has(p.surface_id)) throw forbidden();
     // A full-access share runs Claude without a sandbox: input goes to its terminals as typed.
     if (share.full === true) return super.dispatch(method, p);

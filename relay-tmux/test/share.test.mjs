@@ -152,6 +152,17 @@ test('a guest cannot reach any other terminal or management call', async (t) => 
   assert.equal(upstream.calls.some((c) => c.params?.surface_id === '%0' || c.params?.surface_id === '%9' || /create|close|rename/.test(c.method)), false);
 });
 
+test('a guest coming back to a terminal gets its screen again, also from apps that unsubscribe by terminal only', async (t) => {
+  const { upstream, relay } = await setup(t);
+  relay.open('g', 'guest-a', { share_id: 's1' });
+  await relay.call('g', 'surface.subscribe', { ...own, lines: 120 });
+  await relay.call('g', 'surface.unsubscribe', { surface_id: own.surface_id });
+  await relay.call('g', 'surface.unsubscribe', own);
+  assert.deepEqual(upstream.calls.filter((c) => c.method === 'surface.unsubscribe').map((c) => c.params.surface_id), ['%1', '%1']);
+  await assert.rejects(relay.call('g', 'surface.unsubscribe', { surface_id: scoped('cmux', '%9') }), { code: 'forbidden' });
+  await assert.rejects(relay.call('g', 'surface.unsubscribe', {}), { code: 'forbidden' });
+});
+
 test('a guest types and edits freely, with ! kept out of shell mode', async (t) => {
   const { relay, upstream } = await setup(t);
   relay.open('g', 'guest-a', { share_id: 's1' });
