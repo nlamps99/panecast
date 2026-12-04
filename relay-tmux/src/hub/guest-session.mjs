@@ -9,6 +9,7 @@ import { scoped, scopeResult } from './ids.mjs';
 import { SHARE_MAX_TERMINALS, sharesDirectory, shareTerminalCommand, shareTerminals } from './share.mjs';
 import { listShareFiles, MAX_UPLOAD_BYTES, mimeFor, saveUpload, saveUploadChunk } from './share-files.mjs';
 import { TASK_AGENTS } from './share-tasks.mjs';
+import { shareViewports } from './share-viewport.mjs';
 
 /**
  * Adding and closing a share's terminals, one change at a time per share
@@ -151,10 +152,45 @@ const submittedLine = (items) => items.length === 2 && typeof items[0].text === 
  * the connection; a share that cannot be read refuses everything.
  */
 export class GuestSession extends HubSession {
-  constructor(registry, config, send, close, notify, { shares, deviceId, shareId, fileLinks = null, tasks = null }) {
+  constructor(registry, config, send, close, notify, { shares, deviceId, shareId, fileLinks = null, tasks = null, viewports = shareViewports }) {
     super(registry, config, send, close, notify);
-    Object.assign(this, { shares, deviceId, shareId, fileLinks, tasks, guest: true, checkedAt: Date.now() });
+    Object.assign(this, { shares, deviceId, shareId, fileLinks, tasks, viewports, guest: true, checkedAt: Date.now() });
+    /** Terminals this connection watches: cmux surface id -> { sourceId, workspaceId }. */
+    this.watching = new Map();
     void this.current().catch(() => {});
+  }
+
+  /** Leaves the terminals it watched (share-viewport.mjs) on a connection of its own, then closes that. */
+  dispose() {
+    if (this.disposed) return;
+    const watched = [...this.watching].map(([surfaceId, target]) => ({ surfaceId, ...target }));
+    this.watching.clear();
+    const kept = new Map();
+    for (const { sourceId } of watched) {
+      if (kept.has(sourceId)) continue;
+      const client = this.clients.get(sourceId);
+      kept.set(sourceId, client && !client.closed ? client : null);
+      if (kept.get(sourceId)) this.clients.delete(sourceId);
+    }
+    super.dispose();
+    const gone = { call: async () => { throw new Error('closed'); } };
+    void Promise.all(watched.map((target) => this.viewports.leave(this, { ...target, client: kept.get(target.sourceId) ?? gone })))
+      .finally(() => { for (const client of kept.values()) client?.close(); });
+  }
+
+  /** A guest opening or leaving a terminal: while one watches it, it has cmux's window size. */
+  async watch(method, p, share, own) {
+    const surfaceId = own.surfaces.get(p.surface_id);
+    const target = { sourceId: share.source_id, workspaceId: share.workspace_id, surfaceId };
+    if (method === 'surface.unsubscribe') {
+      const result = await super.dispatch(method, p);
+      if (this.watching.delete(surfaceId)) void this.viewports.leave(this, { ...target, client: this.client(share.source_id) });
+      return result;
+    }
+    this.watching.set(surfaceId, { sourceId: target.sourceId, workspaceId: target.workspaceId });
+    // Sized first, so the first screen is drawn at the new size; a slow cmux does not hold the screen back long.
+    await Promise.race([this.viewports.watch(this, { ...target, client: this.client(share.source_id) }), new Promise((resolve) => setTimeout(resolve, 1500).unref?.())]);
+    return super.dispatch(method, p);
   }
 
   async current() {
@@ -351,6 +387,7 @@ export class GuestSession extends HubSession {
     // saw nothing new until the app reconnected.
     if (method === 'surface.unsubscribe' && p.workspace_id === undefined) p = { ...p, workspace_id: own.workspace_id };
     if (p.workspace_id !== own.workspace_id || !own.surfaces.has(p.surface_id)) throw forbidden();
+    if (method === 'surface.subscribe' || method === 'surface.unsubscribe') return this.watch(method, p, share, own);
     // A full-access share runs Claude without a sandbox: input goes to its terminals as typed.
     if (share.full === true) return super.dispatch(method, p);
     if (method === 'surface.send_text') return super.dispatch(method, { workspace_id: p.workspace_id, surface_id: p.surface_id, text: guestText(p.text) });

@@ -17,7 +17,8 @@ const batchedInput = typeof relayServer.inputItems === 'function';
 const conversationBatch = typeof HubSession.prototype.conversationBatch === 'function';
 import { guestText, guestKey, guestPaste } from '../src/hub/guest-session.mjs';
 import { shareConversationBinding } from '../src/hub/share-binding.mjs';
-import { addShareTerminal, decodeShareKey, encodeShareKey, PROMPT_HOOK, shareCommand, shareDirectory, shareSettings, ShareStore, BrokerGuests, validName, withPromptHook } from '../src/hub/share.mjs';
+import { ShareViewports } from '../src/hub/share-viewport.mjs';
+import { addShareTerminal, adoptShareTerminals, decodeShareKey, encodeShareKey, PROMPT_HOOK, shareCommand, shareDirectory, shareSettings, ShareStore, BrokerGuests, validName, withPromptHook } from '../src/hub/share.mjs';
 import { spawn } from 'node:child_process';
 
 /** A cmux relay with two workspaces of two terminals each. */
@@ -27,7 +28,11 @@ async function cmux(t) {
   t.after(async () => { for (const ws of server.clients) ws.terminate(); await new Promise((resolve) => server.close(resolve)); });
   const calls = [];
   // Terminals made with surface.create, and terminals closed, per workspace.
-  const fx = { calls, methods: [], added: { $0: [], $1: [] }, closed: new Set(), created: 0 };
+  const fx = { calls, methods: [], added: { $0: [], $1: [] }, closed: new Set(), created: 0,
+    // Grid sizes as cmux sizes them itself: %0 is shown alone in the window, %1 kept a split's width, new terminals start in the background.
+    natural: { '%0': { columns: 156, rows: 47 }, '%1': { columns: 77, rows: 47 }, '%9': { columns: 156, rows: 47 } }, reports: new Map(), viewport: true };
+  const grid = (id) => fx.reports.get(id) ?? fx.natural[id] ?? { columns: 99, rows: 35 };
+  fx.grid = grid;
   server.on('connection', (ws) => ws.on('message', (raw) => {
     const m = JSON.parse(raw); if (!m.method) return;
     calls.push(m);
@@ -36,10 +41,17 @@ async function cmux(t) {
     if (m.method === 'relay.info') result = { max_message_bytes: 1024, max_upload_bytes: 1024 };
     if (m.method === 'window.list') result = { windows: [{ id: 'w1' }, { id: 'w2' }] };
     if (m.method === 'workspace.list') result = m.params.window_id === 'w2'
-      ? { workspaces: [{ id: '$1', title: 'shared paper' }] } : { workspaces: [{ id: '$0', title: 'private work' }] };
+      ? { workspaces: [{ id: '$1', title: 'shared paper' }] } : { workspaces: [{ id: '$0', title: 'private work', selected: true }] };
     if (m.method === 'surface.list') {
       const ids = [m.params.workspace_id === '$1' ? '%1' : '%0', '%9', ...(fx.added[m.params.workspace_id] ?? [])].filter((id) => !fx.closed.has(id));
-      result = { surfaces: ids.map((id) => ({ id, type: 'terminal', title: id === '%9' ? 'b' : 'a' })) };
+      result = { surfaces: ids.map((id, index) => ({ id, ref: `surface:${id.slice(1)}`, type: 'terminal', title: id === '%9' ? 'b' : 'a', pane_ref: 'pane:1', selected_in_pane: index === 0 })) };
+    }
+    if (m.method === 'terminal.viewport') {
+      if (!fx.viewport) { ws.send(JSON.stringify({ id: m.id, ok: false, error: { code: 'method_not_found', message: 'Unknown method' } })); return; }
+      const id = m.params.surface_id;
+      if (m.params.clear) fx.reports.delete(id);
+      else if (m.params.client_id) fx.reports.set(id, { columns: m.params.viewport_columns, rows: m.params.viewport_rows });
+      result = { workspace_id: m.params.workspace_id, surface_id: id, ...(m.params.clear ? {} : grid(id)) };
     }
     if (m.method === 'surface.create') { const id = `%${100 + fx.created++}`; fx.added[m.params.workspace_id]?.push(id); result = { surface_id: id, workspace_id: m.params.workspace_id, type: 'terminal' }; }
     if (m.method === 'surface.close') fx.closed.add(m.params.surface_id);
@@ -81,6 +93,7 @@ async function broker(t) {
       }
       throw new Error(`no reply to ${method}`);
     },
+    end(session) { tunnel.send(JSON.stringify({ type: 'session.close', session_id: session })); },
     texts(session) { return frames.filter((f) => f.session_id === session && f.type === 'session.text').map((f) => JSON.parse(f.text)); },
     closed(session) { return frames.some((f) => f.session_id === session && f.type === 'session.close'); },
   };
@@ -629,6 +642,95 @@ test('the owner adds an agy or Codex terminal to a full-access share, and its gu
   await assert.rejects(addShareTerminal(config, store, share, { agent: 'agy', model: "x' ; rm -rf ~" }), /模型名称无效/);
   await assert.rejects(addShareTerminal(config, store, share, { agent: 'gpt' }), /--agent/);
   assert.equal(upstream.calls.filter((c) => c.method === 'surface.create').length, 1);
+});
+
+/** The size reports and clears the gateway sent cmux for a terminal (not the questions about sizes). */
+const viewportChanges = (upstream, id) => upstream.calls.filter((c) => c.method === 'terminal.viewport' && c.params.surface_id === id && (c.params.client_id || c.params.clear));
+async function until(check, what) { for (let i = 0; i < 200 && !check(); i++) await delay(10); assert.ok(check(), what); }
+
+test('a terminal a guest watches has the size of cmux\'s window until the last guest leaves', async (t) => {
+  const { relay, upstream } = await withTerminals(t, { ...SHARE, full: true, prompt_hook: false });
+  // Shown once in a split on the Mac, the shared window kept half the width; %0, shown alone, has the window's size.
+  await relay.call('g', 'surface.subscribe', { ...own, lines: 50 });
+  assert.deepEqual(upstream.grid('%1'), { columns: 156, rows: 47 });
+  const [report] = viewportChanges(upstream, '%1');
+  assert.deepEqual({ ...report.params, viewport_generation: 0 }, { workspace_id: '$1', surface_id: '%1', client_id: 'panecast-share', viewport_columns: 156, viewport_rows: 47, viewport_generation: 0 });
+  // Sized before the screen is read, so the guest's first screen has the new size.
+  assert.ok(upstream.calls.indexOf(report) < upstream.calls.findIndex((c) => c.method === 'surface.subscribe'));
+  // A second connection watching it too keeps the size when the first leaves.
+  relay.open('g2', 'guest-a', { share_id: SHARE.id });
+  await relay.call('g2', 'surface.subscribe', { ...own, lines: 50 });
+  await relay.call('g', 'surface.unsubscribe', own);
+  await delay(50);
+  assert.equal(viewportChanges(upstream, '%1').length, 1);
+  // The last one leaving, even by dropping the connection, gives the terminal back to cmux.
+  relay.end('g2');
+  await until(() => viewportChanges(upstream, '%1').length === 2, 'cleared after the last guest left');
+  const clear = viewportChanges(upstream, '%1')[1].params;
+  assert.equal(clear.clear, true);
+  assert.equal(clear.client_id, 'panecast-share');
+  assert.ok(clear.viewport_generation > report.params.viewport_generation);
+  assert.deepEqual(upstream.grid('%1'), { columns: 77, rows: 47 });
+  // A terminal the guest adds opens in the background at cmux's small default, and gets the window's size when watched.
+  const created = await relay.call('g', 'surface.create', { workspace_id: own.workspace_id });
+  assert.deepEqual(upstream.grid('%100'), { columns: 99, rows: 35 });
+  await relay.call('g', 'surface.subscribe', { ...own, surface_id: created.surface_id, lines: 50 });
+  assert.deepEqual(upstream.grid('%100'), { columns: 156, rows: 47 });
+});
+
+test('a guest still watches a terminal on a cmux that cannot size it', async (t) => {
+  const { relay, upstream } = await withTerminals(t, { ...SHARE, full: true, prompt_hook: false });
+  upstream.viewport = false;
+  await relay.call('g', 'surface.subscribe', { ...own, lines: 50 });
+  assert.ok(relay.texts('g').some((m) => m.type === 'screen.full'));
+  assert.deepEqual(viewportChanges(upstream, '%1'), []);
+  await relay.call('g', 'surface.unsubscribe', own);
+});
+
+test('cmux\'s window size comes from a terminal shown alone, else from most terminals', async () => {
+  const peer = (workspaces, surfaces, grids) => ({ async call(method, p) {
+    if (method === 'window.list') return { windows: [{ id: 'w1' }] };
+    if (method === 'workspace.list') return { workspaces };
+    if (method === 'surface.list') return { surfaces: surfaces[p.workspace_id] };
+    if (method === 'terminal.viewport') return grids[p.surface_id];
+    throw new Error(method);
+  } });
+  const { windowSize } = await import('../src/hub/share-viewport.mjs');
+  const grids = { a: { columns: 200, rows: 60 }, b: { columns: 100, rows: 40 }, c: { columns: 156, rows: 47 }, d: { columns: 156, rows: 47 }, e: { columns: 99, rows: 35 } };
+  const surfaces = { w: [{ id: 'a', type: 'terminal', pane_ref: 'p1', selected_in_pane: true }, { id: 'b', type: 'terminal', pane_ref: 'p2', selected_in_pane: true }],
+    x: [{ id: 'c', type: 'terminal', pane_ref: 'p3', selected_in_pane: true }, { id: 'd', type: 'terminal', pane_ref: 'p3' }, { id: 'e', type: 'terminal', pane_ref: 'p3' }, { id: 'web', type: 'browser', pane_ref: 'p3' }] };
+  // The shown workspace is split: its panes are no measure, the most common size is.
+  assert.deepEqual(await windowSize(peer([{ id: 'w', selected: true }, { id: 'x' }], surfaces, grids)), { columns: 156, rows: 47 });
+  // A workspace of one pane on screen tells the size directly.
+  assert.deepEqual(await windowSize(peer([{ id: 'w' }, { id: 'x', selected: true }], surfaces, { ...grids, c: { columns: 180, rows: 50 } })), { columns: 180, rows: 50 });
+  // A cmux without terminal.viewport tells nothing.
+  assert.equal(await windowSize({ async call(method) { if (method === 'terminal.viewport') throw new Error('Unknown method'); return method === 'surface.list' ? { surfaces: surfaces.x } : { workspaces: [{ id: 'x' }] }; } }), null);
+  // Generations keep growing within a millisecond and across restarts.
+  const viewports = new ShareViewports({ now: () => 5 });
+  assert.deepEqual([viewports.nextGeneration(), viewports.nextGeneration()], [5, 6]);
+});
+
+test('the owner gives a full-access share\'s guests the terminals they opened in its workspace', async (t) => {
+  const { relay, upstream, store, directory } = await withTerminals(t, { ...SHARE, full: true, prompt_hook: false,
+    terminals: [{ surface_id: '%1', session_id: null, created_at: '' }, { surface_id: '%55', session_id: null, created_at: '' }] });
+  const config = { state_directory: join(directory, 'state'),
+    sources: [{ id: 'cmux', type: 'cmux', name: 'cmux', enabled: true, access: 'control', url: upstream.url, token: 'upstream-secret', device_id: 'hub' }] };
+  const [share] = await store.read();
+  // The owner's %9 is theirs alone at first.
+  assert.deepEqual((await relay.call('g', 'surface.list', { workspace_id: own.workspace_id })).surfaces.map((s) => s.id), [own.surface_id]);
+  await assert.rejects(adoptShareTerminals(config, store, share, ['surface:404']), /没有终端 surface:404/);
+  // By cmux's ref; %55, closed in cmux meanwhile, leaves the record.
+  assert.deepEqual((await adoptShareTerminals(config, store, share, ['surface:9'])).map((s) => s.id), ['%9']);
+  const [after] = await store.read();
+  assert.deepEqual(after.terminals.map((terminal) => [terminal.surface_id, terminal.adopted === true]), [['%1', false], ['%9', true]]);
+  assert.deepEqual(await adoptShareTerminals(config, store, after), []);
+  let surfaces = [];
+  for (let i = 0; i < 40 && surfaces.length < 2; i++) { ({ surfaces } = await relay.call('g', 'surface.list', { workspace_id: own.workspace_id })); if (surfaces.length < 2) await delay(100); }
+  assert.deepEqual(surfaces.map((s) => s.id), [own.surface_id, scoped('cmux', '%9')]);
+  await relay.call('g', 'surface.send_key', { ...own, surface_id: scoped('cmux', '%9'), key: 'ctrl-g' });
+  assert.deepEqual(upstream.sent().map((c) => [c.params.surface_id, c.params.key]), [['%9', 'ctrl-g']]);
+  // A confined share's guests stay with its sandboxed Claude.
+  await assert.rejects(adoptShareTerminals(config, store, { ...share, full: false }), /完整权限/);
 });
 
 test('a confined share without its settings adds no terminal', async (t) => {

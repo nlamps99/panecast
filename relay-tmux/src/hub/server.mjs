@@ -7,6 +7,7 @@ import { GuestSession } from './guest-session.mjs';
 import { ShareStore, sharesFile, shareTerminalCommand, shareTitle } from './share.mjs';
 import { ShareTasks } from './share-tasks.mjs';
 import { ShareFileLinks } from './share-files.mjs';
+import { ShareViewports } from './share-viewport.mjs';
 import { RpcPeer, localEndpoint } from './rpc.mjs';
 import { scoped, scopeResult } from './ids.mjs';
 import { WeixinRuntime } from '../weixin/runtime.mjs';
@@ -29,11 +30,13 @@ export async function createHub(config, options = {}) {
       if (!workspaceId || !surfaceId) throw new Error('cmux 没有返回新工作区');
       return { workspaceId, surfaceId };
     } });
+  // Which guests watch which shared terminals, for every guest connection (share-viewport.mjs).
+  const viewports = options.viewports ?? new ShareViewports();
   const relay = await createTmuxRelay(effective, { backend: registry, backendName: 'hub', guestSessions: true,
     localGateway: options.localGateway ?? join(effective.state_directory, 'local-gateway.json'),
     allowInboxEvent: (frame) => !frame.payload?.source_id || registry.sources.has(frame.payload.source_id),
     createSession: ({ send, close, notify, meta = {} }) => meta.guest
-      ? new GuestSession(registry, effective, send, close, notify, { shares, fileLinks, tasks, deviceId: meta.deviceId, shareId: meta.guest.shareId })
+      ? new GuestSession(registry, effective, send, close, notify, { shares, fileLinks, tasks, viewports, deviceId: meta.deviceId, shareId: meta.guest.shareId })
       : new HubSession(registry, effective, send, close, notify) });
   const supervisor = new SupervisorRuntime(registry, effective, options.supervisor);
   const weixin = new WeixinRuntime(registry, effective, relay.journal, { ...options.weixin, supervisor });

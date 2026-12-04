@@ -289,6 +289,48 @@ export async function addShareTerminal(config, store, share, { agent = 'claude',
   } finally { session.dispose(); registry.close(); }
 }
 
+/**
+ * Lists terminals already open in a full-access share's workspace with the
+ * share, so its guests see and use them. A terminal the owner opens there in
+ * cmux stays the owner's until then. `wanted`: terminals by id or ref
+ * (surface:12); none takes every terminal there the share does not list.
+ * Owner's choice, so the guests' limit of SHARE_MAX_TERMINALS does not apply.
+ * Returns the cmux surfaces added.
+ */
+export async function adoptShareTerminals(config, store, share, wanted = []) {
+  // A confined share's guests are kept to its sandboxed Claude; another terminal there may be a plain shell.
+  if (share.full !== true) throw new Error('只有完整权限分享（create --full）能加入电脑上已经开着的终端');
+  const registry = new SourceRegistry(config.sources ?? []);
+  const session = new HubSession(registry, config, () => {}, () => {}, () => {});
+  try {
+    let surfaces;
+    try { ({ surfaces = [] } = await session.client(share.source_id).call('surface.list', { workspace_id: share.workspace_id })); }
+    catch { throw new Error('找不到这个分享的工作区，请先运行 panecast share reopen 重新打开'); }
+    const terminals = surfaces.filter((surface) => typeof surface.id === 'string' && (surface.type ?? 'terminal') === 'terminal');
+    const listed = new Set(shareTerminals(share).map((terminal) => terminal.surface_id.toLowerCase()));
+    const chosen = [];
+    for (const name of wanted) {
+      const found = terminals.find((surface) => surface.id.toLowerCase() === name.toLowerCase() || surface.ref === name);
+      if (!found) throw new Error(`「${shareTitle(share)}」工作区里没有终端 ${name}`);
+      if (!chosen.includes(found)) chosen.push(found);
+    }
+    const added = (wanted.length ? chosen : terminals).filter((surface) => !listed.has(surface.id.toLowerCase()));
+    if (!added.length) return [];
+    const open = new Set(terminals.map((surface) => surface.id));
+    await store.update(share.id, (entry) => {
+      if (entry.workspace_id !== share.workspace_id) throw new Error('这个分享刚换了工作区，请再运行一次');
+      // Terminals closed in cmux meanwhile leave the record too.
+      const kept = shareTerminals(entry).filter((terminal) => open.has(terminal.surface_id));
+      const have = new Set(kept.map((terminal) => terminal.surface_id));
+      const now = new Date().toISOString();
+      entry.terminals = [...kept, ...added.filter((surface) => !have.has(surface.id)).map((surface) => ({ surface_id: surface.id, adopted: true, created_at: now }))];
+      // The first window's fields follow a terminal that is still open, for gateways that read only those.
+      if (!open.has(entry.surface_id)) Object.assign(entry, { surface_id: entry.terminals[0].surface_id, session_id: entry.terminals[0].session_id ?? null });
+    });
+    return added;
+  } finally { session.dispose(); registry.close(); }
+}
+
 async function claudeBinary() {
   if (process.env.PANECAST_CLAUDE_BIN) return process.env.PANECAST_CLAUDE_BIN;
   const PATH = [process.env.PATH, '/opt/homebrew/bin', '/usr/local/bin', join(homedir(), '.local/bin')].filter(Boolean).join(':');
@@ -423,6 +465,17 @@ export async function shareCLI(args, configPath) {
   if (action === 'add') {
     const { share } = await store.find(args[1]);
     if (share.revoked_at) throw new Error('这个分享已停止');
+    const wanted = flagValues(args, '--surface');
+    if (wanted.length || args.includes('--existing')) {
+      if (flag(args, '--agent') !== undefined || flag(args, '--model') !== undefined) throw new Error('--existing 和 --surface 加入已经开着的终端，不能同时用 --agent 或 --model');
+      const added = await adoptShareTerminals(config, store, share, wanted);
+      if (!added.length) { console.log(`「${shareTitle(share)}」工作区里的终端都已经在分享里了。`); return; }
+      console.log(`已把 ${added.length} 个终端加入「${shareTitle(share)}」：${added.map((surface) => surface.title || surface.ref || surface.id).join('、')}`);
+      console.log('访客在 Panecast 里也能看到和操作它们。在 cmux 里关掉后它们就不再属于这个分享。');
+      const total = shareTerminals((await store.find(share.id)).share).length;
+      if (total >= SHARE_MAX_TERMINALS) console.log(`分享里现在有 ${total} 个终端，访客不能再新建（上限 ${SHARE_MAX_TERMINALS} 个）。`);
+      return;
+    }
     const given = flag(args, '--agent') ?? 'claude';
     const agent = /^anti/i.test(given) ? 'agy' : given.toLowerCase();
     const model = flag(args, '--model') ?? null;
@@ -487,5 +540,5 @@ export async function shareCLI(args, configPath) {
     if (failed.length) console.log(`有 ${failed.length} 个密钥没能在中转服务器上删除；这台电脑已经拒绝它们，网络恢复后再运行一次 revoke 即可清理。`);
     return;
   }
-  throw new Error('用法：panecast share create 名称 [--dir 目录] [--guest 名字] [--allow-domain 域名] [--net | --full [--tasks]] | key 分享 [--guest 名字] | reopen 分享 | add 分享 [--agent claude|codex|agy] [--model 模型] | list | tasks 分享 [--keep-days 天数] | revoke 分享 [--guest 名字或序号]');
+  throw new Error('用法：panecast share create 名称 [--dir 目录] [--guest 名字] [--allow-domain 域名] [--net | --full [--tasks]] | key 分享 [--guest 名字] | reopen 分享 | add 分享 [--agent claude|codex|agy] [--model 模型] | add 分享 --existing | add 分享 --surface 终端 | list | tasks 分享 [--keep-days 天数] | revoke 分享 [--guest 名字或序号]');
 }
