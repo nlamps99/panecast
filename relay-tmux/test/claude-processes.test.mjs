@@ -34,7 +34,7 @@ test('the Claude Code running in a terminal names its session, newest process fi
   const claudeHome = await home(t, {
     101: { sessionId: older, kind: 'interactive', startedAt: 1000 },
     // /clear moved this process to a new session; the file says so.
-    202: { sessionId: current.toUpperCase(), kind: 'interactive', startedAt: 2000 },
+    202: { sessionId: current.toUpperCase(), kind: 'interactive', startedAt: 2000, status: 'idle', statusUpdatedAt: 5000 },
     303: { sessionId: nested, kind: 'print', startedAt: 3000 },
     404: { sessionId: nested, kind: 'interactive', startedAt: 4000 },
     505: '{not json',
@@ -49,16 +49,16 @@ test('the Claude Code running in a terminal names its session, newest process fi
     404: { command: '/bin/zsh', env: env(surface) },
   });
   const processes = new ClaudeProcesses({ claudeHome, run, platform: 'darwin' });
-  assert.deepEqual(await processes.binding(surface), { kind: 'claude', checkpoint_id: current, execution_location: 'local' });
+  assert.deepEqual(await processes.binding(surface), { kind: 'claude', checkpoint_id: current, execution_location: 'local', idle_since: 5000 });
   assert.equal((await processes.binding(surface.toLowerCase()))?.checkpoint_id, current);
   assert.equal(await processes.binding(other), null);
   assert.equal(await processes.binding('%0'), null, 'not a cmux terminal id');
   assert.equal(run.calls, 2, 'one ps for commands and one for environments, then cached');
 
   // A later /clear rewrites the file; the next read after the short cache picks it up without asking ps again.
-  await writeFile(join(claudeHome, 'sessions', '202.json'), JSON.stringify({ pid: 202, sessionId: nested, kind: 'interactive', startedAt: 2000 }));
+  await writeFile(join(claudeHome, 'sessions', '202.json'), JSON.stringify({ pid: 202, sessionId: nested, kind: 'interactive', startedAt: 2000, status: 'busy', statusUpdatedAt: 6000 }));
   processes.list.at -= 10_000;
-  assert.equal((await processes.binding(surface))?.checkpoint_id, nested);
+  assert.deepEqual(await processes.binding(surface), { kind: 'claude', checkpoint_id: nested, execution_location: 'local' }, 'busy: no idle time');
   assert.equal(run.calls, 2);
 
   assert.equal(await new ClaudeProcesses({ claudeHome, run, platform: 'win32' }).binding(surface), null);

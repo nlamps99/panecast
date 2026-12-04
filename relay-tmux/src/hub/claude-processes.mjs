@@ -38,7 +38,9 @@ export class ClaudeProcesses {
       if (!same(entry.surfaceId, surfaceId)) continue;
       if (!best || entry.started > best.started) best = entry;
     }
-    return best ? { kind: 'claude', checkpoint_id: best.sessionId.toLowerCase(), execution_location: 'local' } : null;
+    if (!best) return null;
+    // idle_since: when Claude Code last went idle, if it is idle now.
+    return { kind: 'claude', checkpoint_id: best.sessionId.toLowerCase(), execution_location: 'local', ...(best.idleSince ? { idle_since: best.idleSince } : {}) };
   }
 
   async sessions() {
@@ -56,7 +58,8 @@ export class ClaudeProcesses {
       let value; try { value = JSON.parse(await readFile(join(folder, name), 'utf8')); } catch { continue; }
       const pid = Number(name.slice(0, -5));
       if (value?.pid !== pid || !UUID.test(value.sessionId ?? '') || (value.kind && value.kind !== 'interactive')) continue;
-      found.push({ pid, sessionId: value.sessionId, started: Number(value.startedAt) || 0 });
+      const idleSince = value.status === 'idle' && Number.isFinite(value.statusUpdatedAt) ? value.statusUpdatedAt : null;
+      found.push({ pid, sessionId: value.sessionId, started: Number(value.startedAt) || 0, idleSince });
     }
     await this.inspect(found);
     const entries = [];

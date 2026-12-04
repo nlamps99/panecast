@@ -20,6 +20,10 @@ const PAGES_CACHED_BYTES = 48 * 1024 * 1024;
 const TAILS_CACHED_BYTES = 24 * 1024 * 1024;
 /** Bytes before the parsed end that must still match: a rewritten file is read afresh. */
 const TAIL_CHECK = 4096;
+/** Claude user records that end a turn rather than start one. */
+const TURN_ENDED = /^\s*(?:<local-command-(?:stdout|stderr)>|\[Request interrupted by user)/;
+/** How long the running Claude Code must have been idle before its record's open prompt counts as abandoned. */
+export const CLAUDE_IDLE_MS = 5000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const clipped = (value, limit = 16000) => typeof value === 'string' ? value.slice(0, limit) : '';
 const blocks = value => Array.isArray(value) ? value : typeof value === 'string' ? [{ type: 'text', text: value }] : [];
@@ -204,6 +208,9 @@ export function parseConversation(records, provider, sessionId, options = {}) {
       // Claude stores compaction context as a user record even while idle.
       // Only an actual user turn can start work; metadata and summaries cannot.
       if (r.type === 'user' && !r.isMeta && !r.isCompactSummary && content.some(c => c.type === 'text')) active = true;
+      // A local command (/model, /compact) answers itself without a model turn,
+      // and an interrupted turn ends with a marker written as the user's.
+      if (r.type === 'user' && content.some(c => c.type === 'text' && TURN_ENDED.test(c.text ?? ''))) active = false;
       if (r.type === 'assistant' && (message.stop_reason === 'end_turn' || (content.some(c => c.type === 'text') && !content.some(c => c.type === 'tool_use')))) active = false;
     }
   }
@@ -308,14 +315,19 @@ export class TerminalConversationReader {
     try {
       const info = await handle.stat(), epoch = `${info.dev}:${info.ino}:${info.birthtimeMs}`, fileRevision = `${id}:${epoch}:${info.size}:${info.mtimeMs}`;
       const limit = Math.max(20, Math.min(150, Number.isInteger(params.limit) ? params.limit : 80)), cacheKey = `${provider}:${id}:${limit}`;
+      // A prompt with no reply after it (interrupted before the first word
+      // leaves no marker) reads as running until the next turn; the running
+      // Claude Code says whether it is (claude-processes.mjs).
+      const idle = Number.isFinite(binding.idle_since) && Date.now() - binding.idle_since >= CLAUDE_IDLE_MS;
+      const running = value => value.active && !(idle && value.items?.at(-1)?.type === 'userMessage');
       const reply = entry => {
         let previous;
         if (typeof params.branch === 'string' && params.branch.length <= 4096) { try { previous = JSON.parse(Buffer.from(params.branch, 'base64url').toString('utf8')); } catch {} }
         const reset = Boolean(previous && (previous.id !== id || previous.epoch !== epoch || (previous.offset >= entry.start && !entry.ancestors.has(previous.uuid))));
         const value = entry.value;
         return !params.cursor && params.revision === value.revision && !reset
-          ? { ...base, available: true, generation: value.generation, revision: value.revision, active: value.active, branch: value.branch, unchanged: true, head_sequence: info.size * 1000 }
-          : { ...value, ...(reset ? { reset: true } : {}) };
+          ? { ...base, available: true, generation: value.generation, revision: value.revision, active: running(value), branch: value.branch, unchanged: true, head_sequence: info.size * 1000 }
+          : { ...value, active: running(value), ...(reset ? { reset: true } : {}) };
       };
       const cached = this.heads.get(cacheKey);
       if (!params.cursor && cached?.fileRevision === fileRevision) return reply(cached);
