@@ -126,6 +126,8 @@ test('Claude compaction context and metadata do not start a new user turn', asyn
   assert.equal(page.active, false);
   // The summary is compaction context, not something the user typed.
   assert.equal(page.items.some(item => item.content?.[0]?.text === 'Previous work summary'), false);
+  // The conversation before the compaction stays readable.
+  assert.deepEqual(page.items.map(item => item.text ?? item.content?.[0]?.text), ['work', 'finished']);
   const cached = await fx.reader.read(fx.binding, { revision: page.revision });
   assert.equal(cached.unchanged, true); assert.equal(cached.active, false);
   await appendFile(fx.file, jsonl([claude('meta', 'summary', 'user', 'Context update', { isMeta: true })]));
@@ -134,6 +136,21 @@ test('Claude compaction context and metadata do not start a new user turn', asyn
   assert.equal((await fx.reader.read(fx.binding)).active, true);
   await appendFile(fx.file, jsonl([claude('answer', 'next', 'assistant', 'done')]));
   assert.equal((await fx.reader.read(fx.binding)).active, false);
+});
+
+test('a compacted Claude conversation pages into what it summarized, across a giant record', async t => {
+  const values = [claude('u', null, 'user', 'before compaction'),
+    claude('done', 'u', 'assistant', [{ type: 'text', text: 'answer before compaction' }], { message: { content: [{ type: 'text', text: 'answer before compaction' }], stop_reason: 'end_turn' } }),
+    { type: 'attachment', sessionId: id, payload: 'x'.repeat(5 * 1024 * 1024) },
+    { sessionId: id, uuid: 'boundary', parentUuid: null, logicalParentUuid: 'done', type: 'system', subtype: 'compact_boundary' },
+    claude('summary', 'boundary', 'user', 'Previous work summary', { isCompactSummary: true }),
+    claude('after', 'summary', 'user', 'after compaction')];
+  const fx = await fixture(t, 'claude', values);
+  const head = await fx.reader.read(fx.binding);
+  assert.deepEqual(head.items.map(item => item.content?.[0]?.text), ['after compaction']);
+  assert.ok(head.next_cursor);
+  const older = await fx.reader.read(fx.binding, { cursor: head.next_cursor });
+  assert.deepEqual(older.items.map(item => item.text ?? item.content?.[0]?.text), ['before compaction', 'answer before compaction']);
 });
 
 test('reader crosses giant records without losing preceding text', async t => {

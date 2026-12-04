@@ -173,7 +173,10 @@ export function parseConversation(records, provider, sessionId, options = {}) {
     if (requestedLeaf) leaf = byUuid.get(requestedLeaf);
     const chain = new Set(); let cursor = leaf;
     parent = requestedLeaf ?? null;
-    while (cursor && !chain.has(cursor.value.uuid)) { chain.add(cursor.value.uuid); parent = cursor.value.parentUuid ?? null; cursor = byUuid.get(parent); }
+    // A compaction boundary starts a new chain (no parentUuid) and names the
+    // conversation it summarized in logicalParentUuid: keep walking into it,
+    // or a compacted conversation shows nothing but its hidden summary.
+    while (cursor && !chain.has(cursor.value.uuid)) { chain.add(cursor.value.uuid); parent = cursor.value.parentUuid ?? cursor.value.logicalParentUuid ?? null; cursor = byUuid.get(parent); }
     branch = records.filter(r => chain.has(r.value.uuid)).map(r => ({ offset: r.offset, uuid: r.value.uuid }));
     const visible = records.filter(r => !r.value.isSidechain && chain.has(r.value.uuid));
     for (const record of visible) {
