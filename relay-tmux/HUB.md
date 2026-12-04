@@ -98,7 +98,10 @@ cmux DR2 从 r3 起在侧栏左下角显示「手机访问」：未安装、待�
 需要审批时可切回终端，或展开「终端按键」操作。
 
 `terminal.conversation` 根据 cmux `surface.resume.get` 的精确会话绑定读取本机 Codex / Claude Code
-记录，不按项目目录猜测会话。cmux 来源必须连接本机 loopback relay；远程来源、没有
+记录，不按项目目录猜测会话。终端里正在运行的交互式 Claude Code 优先：它在
+`<claude_home>/sessions/<pid>.json` 里记着当前会话（/clear、/resume 后会更新），网关按进程环境里的
+`CMUX_SURFACE_ID` 对上终端；cmux 的绑定只靠它的 hook 更新，可能还指着这个终端以前的会话。
+cmux 来源必须连接本机 loopback relay；远程来源、没有
 绑定的普通 shell 和旧 relay 会显示终端输出。自定义记录目录可在来源配置中指定
 `codex_home` 或 `claude_home`，默认使用环境变量和用户主目录。分页 cursor 绑定会话
 和文件身份，读取不会恢复会话、创建任务或发送输入。

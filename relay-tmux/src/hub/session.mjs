@@ -7,6 +7,7 @@ import { TERMINAL_TYPES, terminalBackend } from './registry.mjs';
 import { TerminalConversationReader, localConversationSource } from './terminal-conversation.mjs';
 import { shareConversationBinding } from './share-binding.mjs';
 import { AntigravityProcesses } from './antigravity.mjs';
+import { ClaudeProcesses } from './claude-processes.mjs';
 
 const READS = new Set(['window.list', 'workspace.list', 'surface.list', 'surface.subscribe', 'surface.unsubscribe', 'surface.history', 'surface.read_text', 'terminal.replay', 'terminal.conversation', 'project.list', 'project.read', 'project.diff', 'relay.diagnostics', 'host.battery']);
 const WRITES = new Set(['workspace.create', 'workspace.rename', 'workspace.close', 'workspace.select', 'surface.create', 'surface.close', 'surface.focus', 'surface.send_key', 'surface.send_text', 'surface.input', 'terminal.scroll', 'terminal.paste', 'surface.action', 'notification.create']);
@@ -203,15 +204,21 @@ export class HubSession extends RelaySession {
     if (method === 'terminal.conversation') {
       if (source.config.type !== 'cmux' || !localConversationSource(source.config.url)) return NO_CONVERSATION();
       if (!params.workspace_id || !params.surface_id) throw new RpcError('invalid_target', '请选择当前终端');
-      let info;
-      try { info = await this.resumeBinding(source, id, params.workspace_id, params.surface_id); }
-      catch (error) {
-        if (['method_not_found', 'not_supported', '-32601'].includes(String(error.code))) return NO_CONVERSATION();
-        throw error;
-      }
       source.conversationReader ??= new TerminalConversationReader({ codexHome: source.config.codex_home, claudeHome: source.config.claude_home });
+      // The Claude Code running in the terminal names its own session; cmux's
+      // binding can still name one the terminal left (claude-processes.mjs).
+      source.claudeProcesses ??= new ClaudeProcesses({ claudeHome: source.config.claude_home });
+      let binding = await source.claudeProcesses.binding(params.surface_id).catch(() => null);
+      let info;
+      if (!binding) {
+        try { info = await this.resumeBinding(source, id, params.workspace_id, params.surface_id); }
+        catch (error) {
+          if (['method_not_found', 'not_supported', '-32601'].includes(String(error.code))) return NO_CONVERSATION();
+          throw error;
+        }
+        binding = info?.resume_binding;
+      }
       // A shared window's Claude was started with a known session id instead of cmux's binding.
-      let binding = info?.resume_binding;
       if (!['codex', 'claude', 'antigravity'].includes(binding?.kind)) {
         // An Antigravity CLI cmux did not bind is found from its own process.
         source.antigravityProcesses ??= new AntigravityProcesses();

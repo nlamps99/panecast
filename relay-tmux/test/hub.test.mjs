@@ -13,6 +13,7 @@ import { scoped, scopeResult } from '../src/hub/ids.mjs';
 import { RpcPeer } from '../src/hub/rpc.mjs';
 import { CodexSource } from '../src/hub/codex.mjs';
 import { SourceRegistry } from '../src/hub/registry.mjs';
+import { ClaudeProcesses } from '../src/hub/claude-processes.mjs';
 
 async function upstream(t, codex = false) {
   const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
@@ -128,6 +129,35 @@ test('terminal chat reads only the selected binding and honors source scope and 
   assert.equal((await peer.call('terminal.conversation', target)).input_method, 'terminal.paste');
   hub.reloadSources([]);
   await assert.rejects(peer.call('terminal.conversation', target), { code: 'source_revoked' });
+});
+
+test('a terminal whose Claude Code moved to another session shows that session, not the one cmux still names', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'panecast-live-claude-')); t.after(() => rm(directory, { recursive: true, force: true }));
+  const cmux = await upstream(t), stale = randomUUID(), current = randomUUID(), surface = randomUUID().toUpperCase();
+  const claudeHome = join(directory, 'claude'), project = join(claudeHome, 'projects', 'project');
+  await mkdir(project, { recursive: true }); await mkdir(join(claudeHome, 'sessions'));
+  const record = (sessionId, uuid, parentUuid, type, content, message = {}) => JSON.stringify({ sessionId, uuid, parentUuid, type, message: { content, ...message } }) + '\n';
+  await writeFile(join(project, `${stale}.jsonl`), record(stale, 'a', null, 'user', 'an old question'));
+  await writeFile(join(project, `${current}.jsonl`), record(current, 'b', null, 'user', 'the new question')
+    + record(current, 'c', 'b', 'assistant', [{ type: 'text', text: 'the whole new reply' }], { stop_reason: 'end_turn' }));
+  await writeFile(join(claudeHome, 'sessions', '4242.json'), JSON.stringify({ pid: 4242, sessionId: current, kind: 'interactive', startedAt: 1 }));
+  cmux.bindings.set(surface, { kind: 'claude', checkpoint_id: stale, execution_location: 'local' });
+  const sources = [{ id: 'cmux', type: 'cmux', url: cmux.url, token: 'fixture-only', device_id: 'fixture', claude_home: claudeHome }];
+  const { peer, hub } = await connect(t, { state_directory: join(directory, 'hub'), port: 0, lan: { pairing_code: 'pair-secret' }, sources });
+  let running = true;
+  const run = async (file, args) => running
+    ? { stdout: `4242 /opt/homebrew/bin/claude${args[0] === 'eww' ? ` CMUX_SURFACE_ID=${surface}` : ''}\n` }
+    : Promise.reject(Object.assign(new Error('exited'), { stdout: '' }));
+  hub.registry.get('cmux').claudeProcesses = new ClaudeProcesses({ claudeHome, run, platform: 'darwin' });
+  const target = { workspace_id: scoped('cmux', '$0'), surface_id: scoped('cmux', surface) };
+  const page = await peer.call('terminal.conversation', target);
+  assert.equal(page.conversation_id, current);
+  assert.equal(page.active, false, 'the finished reply is not reported as still being written');
+  assert.deepEqual(page.items.map((item) => item.text ?? item.content?.[0]?.text), ['the new question', 'the whole new reply']);
+  assert.equal(cmux.calls.some((call) => call.method === 'surface.resume.get'), false, 'cmux is not asked when the program answers');
+  // Claude Code exited: back to cmux's binding.
+  running = false; await rm(join(claudeHome, 'sessions', '4242.json')); hub.registry.get('cmux').claudeProcesses.list.at -= 10_000;
+  assert.equal((await peer.call('terminal.conversation', target)).conversation_id, stale);
 });
 
 test('one pairing routes cmux, real tmux and Codex with full control and without mixing IDs', async (t) => {
