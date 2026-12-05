@@ -73,7 +73,9 @@ final class TerminalChat: XCTestCase {
     XCTAssertTrue(app.staticTexts["CHAT_REPLY_0: phone chat message"].firstMatch.waitForExistence(timeout: 15))
     app.otherElements["terminal-chat-messages"].firstMatch.swipeDown()
     if control("第二个终端").waitForExistence(timeout: 5) { control("第二个终端").tap() }
-    else { control("终端模式").tap(); control("第二个终端").tap(); control("对话模式").tap() }
+    else { control("终端模式").tap(); control("第二个终端").tap() }
+    // 对话/终端 is each terminal's own: one never switched shows the default, the terminal.
+    if !control("对话模式").isSelected { control("对话模式").tap() }
     XCTAssertTrue(app.staticTexts["CHAT_1_ANSWER_89"].firstMatch.waitForExistence(timeout: 15))
     XCTAssertFalse(app.staticTexts["CHAT_REPLY_0: phone chat message"].firstMatch.exists)
     composer.tap(); composer.typeText("second terminal message"); app.buttons["发送消息到当前终端"].tap()
