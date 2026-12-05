@@ -58,6 +58,10 @@ broker。APNs 内容保持通用提示，仅附带工作区、终端和 relay ID
 的终端；没有配置 broker 时返回 `file_links_unavailable`，旧网关返回 `method_not_found`，
 客户端这时改用 `project.read`。
 
+`project.read` 和 `project.file.link` 的 `path` 以 `/` 或 `~/` 开头时（2026-12-05），由统一网关
+按这台电脑上的绝对路径直接读取，用于桌面版在终端输出里按住 ⌘ 点击路径预览。只限这台电脑上的终端来源，
+访客一律拒绝。
+
 项目文件最多 4 MB，文本预览最多 512 KB；手机长文本预览显示前 80,000 个字符。
 目录最多 500 项，忽略 `.git`、`node_modules`、`.build`。Git 操作禁用外部 diff 和
 textconv，限定当前目录，不执行客户端传来的 shell 命令。Swift relay 对过大的 diff

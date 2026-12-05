@@ -3,6 +3,9 @@ import { RpcError } from '../tmux.mjs';
 import { RpcPeer, localEndpoint } from './rpc.mjs';
 import { scopeResult, scoped, targetParams } from './ids.mjs';
 import { realpath } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { readShareFile } from './share-files.mjs';
 import { TERMINAL_TYPES, terminalBackend } from './registry.mjs';
 import { TerminalConversationReader, localConversationSource } from './terminal-conversation.mjs';
 import { shareConversationBinding } from './share-binding.mjs';
@@ -175,6 +178,8 @@ export class HubSession extends RelaySession {
       return result;
     }
     if (method === 'terminal.conversation.batch') return this.conversationBatch(p);
+    // A path as programs print it (absolute or ~/…), from the terminal's output.
+    if ((method === 'project.read' || method === 'project.file.link') && typeof p.path === 'string' && (p.path.startsWith('/') || p.path.startsWith('~/'))) return this.projectFileAnywhere(method, p);
     if (method === 'project.file.link') return this.projectFileLink(p);
     if (!READS.has(method) && !WRITES.has(method)) throw new RpcError('method_not_found', '统一网关不支持这个操作');
     if (method === 'window.list') {
@@ -295,6 +300,30 @@ export class HubSession extends RelaySession {
     const { root } = await this.dispatch('project.list', { source_id: p.source_id, workspace_id: p.workspace_id, surface_id: p.surface_id, path: '' });
     if (typeof root !== 'string' || !root.startsWith('/')) throw new RpcError('not_found', '终端没有提供项目目录');
     return this.fileLinks.link(root, p.path, { owner: true });
+  }
+
+  /**
+   * project.read and project.file.link for a file named by its absolute path
+   * (or ~/…), as a terminal prints it: the owner's desktop previews paths
+   * clicked in the output, inside the terminal's folder or anywhere else on
+   * the computer: the owner's terminals could print any file anyway. Only for
+   * terminals of this computer, whose files the hub reads itself; guests never
+   * get here (GuestSession refuses project.*).
+   */
+  async projectFileAnywhere(method, p) {
+    const { source: id } = targetParams(p);
+    if (!id || !p.workspace_id || !p.surface_id) throw new RpcError('invalid_target', '请选择当前终端');
+    const source = this.registry.get(id);
+    if (!TERMINAL_TYPES.includes(source.config.type) && !(source.config.type === 'cmux' && localConversationSource(source.config.url))) {
+      throw new RpcError('method_not_found', '这个终端来源不支持取文件');
+    }
+    if (p.path.length > 4096 || p.path.includes('\0')) throw new RpcError('invalid_params', '文件路径无效');
+    const path = resolve(p.path.startsWith('~/') ? join(homedir(), p.path.slice(2)) : p.path);
+    // Every configured source is the owner's to control (registry.mjs); this stays a guard.
+    if (source.config.access !== 'control') throw new RpcError('forbidden', '这个来源不能读取其他目录的文件');
+    if (method === 'project.read') return readShareFile('/', path, { owner: true });
+    if (!this.fileLinks) throw new RpcError('file_links_unavailable', '这台电脑没有配置中转服务器，不能发送文件');
+    return this.fileLinks.link('/', path, { owner: true });
   }
 
   /**

@@ -165,9 +165,10 @@ const PREVIEW_TYPES = { bmp: 'image/bmp', ico: 'image/x-icon', avif: 'image/avif
 /**
  * A file of the shared directory for a guest's preview, in the shape of
  * project.read: base64 and, for UTF-8 text, the text. Same checks as a link.
+ * `owner`: see openInside.
  */
-export async function readShareFile(root, path) {
-  const opened = await openInside(root, path);
+export async function readShareFile(root, path, { owner = false } = {}) {
+  const opened = await openInside(root, path, { owner });
   try {
     if (opened.info.size > MAX_READ_BYTES) throw new RpcError('too_large', `文件超过 ${MAX_READ_BYTES / 1024 / 1024} MB，请下载后查看`);
     const data = await readAll(opened.handle, opened.info.size);

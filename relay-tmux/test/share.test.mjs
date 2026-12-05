@@ -495,11 +495,32 @@ test('the owner gets a download link for a file of a terminal\'s folder, inside 
   const other = { workspace_id: scoped('cmux', '$0'), surface_id: scoped('cmux', '%0') };
   assert.equal((await relay.call('o', 'project.file.link', { ...other, path: 'out/报告.pdf' })).url, 'https://files.example/y');
   assert.deepEqual(linked, [[root, 'out/报告.pdf', { owner: true }]], 'the folder is the one project.list names');
-  for (const path of ['', '/etc/hosts', '../x', 'a/../../x']) {
+  for (const path of ['', '../x', 'a/../../x']) {
     await assert.rejects(relay.call('o', 'project.file.link', { ...other, path }), { code: 'invalid_params' }, path);
   }
   upstream.projectRoot = undefined;
   await assert.rejects(relay.call('o', 'project.file.link', { ...other, path: 'a.txt' }), { code: 'not_found' });
+});
+
+test('the owner previews and fetches a file by the absolute path a terminal printed', async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'panecast-project-'))); t.after(() => rm(root, { recursive: true, force: true }));
+  const elsewhere = await realpath(await mkdtemp(join(tmpdir(), 'panecast-elsewhere-'))); t.after(() => rm(elsewhere, { recursive: true, force: true }));
+  await writeFile(join(elsewhere, '确认书-v3.html'), '<h1>确认书</h1>');
+  await mkdir(join(root, 'out')); await writeFile(join(root, 'out', 'a.md'), '# a');
+  const linked = [];
+  const fileLinks = { link: async (folder, path, options) => { linked.push([folder, path, options]); return { url: 'https://files.example/z', name: 'z', path, size: 1, type: 'x', expires_at: '' }; } };
+  const { relay, upstream } = await setup(t, [SHARE], { fileLinks });
+  upstream.projectRoot = root;
+  relay.open('o', 'owner-phone');
+  const other = { workspace_id: scoped('cmux', '$0'), surface_id: scoped('cmux', '%0') };
+  const read = await relay.call('o', 'project.read', { ...other, path: join(elsewhere, '确认书-v3.html') });
+  assert.deepEqual([read.name, read.text], ['确认书-v3.html', '<h1>确认书</h1>']);
+  assert.equal((await relay.call('o', 'project.file.link', { ...other, path: join(elsewhere, '确认书-v3.html') })).url, 'https://files.example/z');
+  assert.deepEqual(linked, [['/', join(elsewhere, '确认书-v3.html'), { owner: true }]]);
+  await assert.rejects(relay.call('o', 'project.read', { ...other, path: join(elsewhere, 'missing.html') }), { code: 'not_found' });
+  // A guest never reads by absolute path: project.* stays closed to it.
+  relay.open('g', 'guest-a', { share_id: 's1' });
+  await assert.rejects(relay.call('g', 'project.read', { ...own, path: join(elsewhere, '确认书-v3.html') }), { code: 'forbidden' });
 });
 
 test('typing and listing go on while a file is still on its way to the file relay', async (t) => {
