@@ -40,6 +40,8 @@
 - 路径里任何一级是链接，即使指向分享目录里面，也一律拒绝。
 - 文件夹用 `O_DIRECTORY|O_NOFOLLOW` 打开，读完后再 realpath 一次，并核对 (dev, ino)。
 
+预览用 `share.file.read {path}`：和下载链接一样的检查（不跟随链接、拒绝隐藏路径和多个硬链接），返回和 `project.read` 同样的 `{name, path, mime_type, size, data_base64, text?}`，最大 4 MB；UTF-8 文本（512 KB 以内）带 `text`。更大的文件走下载链接。`relay.info` 的 `share.files.read: true` 表示支持。
+
 `relay.info` 的 `share.files.tree: true` 表示网关支持这个方法。旧网关上，客户端改用 `share.files.list` 的平铺列表自己拼出树。访客仍然不能调用 `project.*`：分享工作区里的终端，工作目录可能在分享目录外面。
 
 ## 中转服务器

@@ -130,7 +130,7 @@ test('a guest sees one source, one workspace and one terminal', async (t) => {
   assert.deepEqual(sources.sources.map((s) => [s.id, s.name, s.status, s.capabilities.create]), [['cmux', '论文', 'online', false]]);
   assert.equal(JSON.stringify(sources).includes('upstream-secret'), false);
   const info = await relay.call('g', 'relay.info');
-  assert.deepEqual(info.share, { id: 's1', name: '论文', ...own, max_terminals: 5, files: { list: true, tree: true, links: true, upload: true } });
+  assert.deepEqual(info.share, { id: 's1', name: '论文', ...own, max_terminals: 5, files: { list: true, tree: true, read: true, links: true, upload: true } });
   const { windows } = await relay.call('g', 'window.list');
   assert.equal(windows.length, 1);
   const listing = await relay.call('g', 'workspace.list', { window_id: windows[0].id });
@@ -159,7 +159,7 @@ test('a guest cannot reach any other terminal or management call', async (t) => 
     ['workspace.create', { source_id: 'cmux', title: 'x' }], ['workspace.close', { workspace_id: own.workspace_id }], ['surface.close', owners], ['surface.close', other],
     ['surface.create', { workspace_id: other.workspace_id }], ['surface.create', { workspace_id: own.workspace_id, type: 'browser', url: 'https://example.com' }],
     ['surface.create', { workspace_id: own.workspace_id, pane_id: scoped('cmux', '%0') }], ['workspace.rename', { workspace_id: own.workspace_id, title: 'x' }],
-    ['file.upload', { ...other, data_base64: 'aGk=' }], ['notification.create', own], ['project.read', { ...own, path: 'a.txt' }], ['project.list', own], ['project.file.link', { ...own, path: 'a.txt' }], ['agent.threads', { source_id: 'cmux' }],
+    ['file.upload', { ...other, data_base64: 'aGk=' }], ['notification.create', own], ['project.read', { ...own, path: 'a.txt' }], ['project.list', own], ['project.file.link', { ...own, path: 'a.txt' }], ['project.read', { ...own, path: 'a.txt' }], ['agent.threads', { source_id: 'cmux' }],
     ['workspace.list', { source_id: 'other' }], ['surface.subscribe', { ...own, pane_id: scoped('cmux', '%0') }],
     ['surface.action', { ...own, action: 'rename', title: '改名' }], ['surface.action', { ...own, action: 'clear_name' }],
   ]) await assert.rejects(relay.call('g', method, params), { code: 'forbidden' }, method);
@@ -476,6 +476,12 @@ test('a guest browses the shared directory one folder at a time and nothing outs
   assert.deepEqual((await relay.call('g', 'share.dir.list', { path: '图表' })).entries.map((e) => e.name), ['plot.png']);
   for (const path of ['..', '../', 'home', '.claude', '图表/../..', outside]) {
     await assert.rejects(relay.call('g', 'share.dir.list', { path }), (error) => ['forbidden', 'not_found'].includes(error.code), path);
+  }
+  // A preview reads the same files, and only those.
+  const read = await relay.call('g', 'share.file.read', { path: '论文.docx' });
+  assert.deepEqual([read.name, read.size, Buffer.from(read.data_base64, 'base64').toString(), read.text], ['论文.docx', 5, 'paper', 'paper']);
+  for (const path of ['home/id_rsa', join(outside, 'id_rsa'), '../x']) {
+    await assert.rejects(relay.call('g', 'share.file.read', { path }), (error) => ['forbidden', 'not_found'].includes(error.code), path);
   }
 });
 

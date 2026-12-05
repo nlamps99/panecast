@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { link, mkdir, mkdtemp, readFile, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { listShareDirectory, listShareFiles, mimeFor, openInside, ShareFileLinks, uploadName } from '../src/hub/share-files.mjs';
+import { listShareDirectory, listShareFiles, MAX_READ_BYTES, readShareFile, mimeFor, openInside, ShareFileLinks, uploadName } from '../src/hub/share-files.mjs';
 
 async function folder(t) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'panecast-share-files-')));
@@ -83,6 +83,23 @@ test('the owner may take hidden and hard-linked files of the folder, but nothing
   }
   for (const path of ['key.txt', '../x', join(outside, 'id_rsa')]) {
     await assert.rejects(openInside(root, path, { owner: true }), (error) => ['forbidden', 'not_found'].includes(error.code), path);
+  }
+});
+
+test('a preview reads text, images and other small files of the directory, and nothing outside it', async (t) => {
+  const { root, outside } = await folder(t);
+  await writeFile(join(root, '笔记.md'), '# 标题\n正文');
+  await writeFile(join(root, 'plot.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2]));
+  await writeFile(join(root, 'big.bin'), Buffer.alloc(MAX_READ_BYTES + 1));
+  await symlink(join(outside, 'id_rsa'), join(root, 'key.txt'));
+  await link(join(outside, 'id_rsa'), join(root, 'copy.txt'));
+  const text = await readShareFile(root, '笔记.md');
+  assert.deepEqual([text.name, text.mime_type, text.text], ['笔记.md', 'text/plain', '# 标题\n正文']);
+  const image = await readShareFile(root, 'plot.png');
+  assert.deepEqual([image.mime_type, image.text, Buffer.from(image.data_base64, 'base64').length], ['image/png', undefined, 7]);
+  await assert.rejects(readShareFile(root, 'big.bin'), { code: 'too_large' });
+  for (const path of ['key.txt', 'copy.txt', '../x', join(outside, 'id_rsa')]) {
+    await assert.rejects(readShareFile(root, path), (error) => ['forbidden', 'not_found'].includes(error.code), path);
   }
 });
 

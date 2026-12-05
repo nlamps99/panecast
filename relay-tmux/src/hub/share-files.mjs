@@ -157,6 +157,28 @@ async function readAll(handle, size) {
   return data.subarray(0, size);
 }
 
+/** What a preview reads at most; larger files go through a download link. */
+export const MAX_READ_BYTES = 4 * 1024 * 1024;
+const MAX_TEXT_BYTES = 512 * 1024;
+const PREVIEW_TYPES = { bmp: 'image/bmp', ico: 'image/x-icon', avif: 'image/avif', heic: 'image/heic' };
+
+/**
+ * A file of the shared directory for a guest's preview, in the shape of
+ * project.read: base64 and, for UTF-8 text, the text. Same checks as a link.
+ */
+export async function readShareFile(root, path) {
+  const opened = await openInside(root, path);
+  try {
+    if (opened.info.size > MAX_READ_BYTES) throw new RpcError('too_large', `文件超过 ${MAX_READ_BYTES / 1024 / 1024} MB，请下载后查看`);
+    const data = await readAll(opened.handle, opened.info.size);
+    const extension = extname(opened.name).slice(1).toLowerCase();
+    let text;
+    if (data.length <= MAX_TEXT_BYTES && !data.includes(0)) { try { text = new TextDecoder('utf-8', { fatal: true }).decode(data); } catch { /* Not text. */ } }
+    return { name: opened.name, path: opened.path, mime_type: PREVIEW_TYPES[extension] ?? mimeFor(opened.name), size: data.length,
+      data_base64: data.toString('base64'), ...(text === undefined ? {} : { text }) };
+  } finally { await opened.handle.close().catch(() => {}); }
+}
+
 const secureURL = (value) => {
   try {
     const url = new URL(value);
