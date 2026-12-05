@@ -1,6 +1,7 @@
 // Release builds on Windows are GUI apps without a console window.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod file_drag;
 mod local_gateway;
 mod security;
 mod shared_file;
@@ -338,6 +339,56 @@ async fn open_shared_file(
         path: path.to_string_lossy().into_owned(),
         opened: direct && shown.is_ok(),
     })
+}
+
+/// Opens a file of this Mac from the file tree (the app beside its own
+/// gateway): documents and images with their default app, anything else
+/// only shown in Finder, as for shared files.
+#[tauri::command]
+fn show_local_file(window: WebviewWindow, app: tauri::AppHandle, path: String, reveal: bool) -> Result<bool, String> {
+    require_app(&window)?;
+    let path = file_drag::draggable(&path)?;
+    let name = path.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
+    if !reveal && path.is_file() && shared_file::opens_directly(&name) && app.opener().open_path(path.to_string_lossy().into_owned(), None::<&str>).is_ok() {
+        return Ok(true);
+    }
+    app.opener().reveal_item_in_dir(&path).map_err(|_| "无法在 Finder 中显示")?;
+    Ok(false)
+}
+
+/// Fetches a file the user is about to drag out of the window: a copy of a
+/// download link's file in the app's cache, for files of a shared window or
+/// of another computer.
+#[tauri::command]
+async fn fetch_drag_file(window: WebviewWindow, app: tauri::AppHandle, url: String, name: String) -> Result<String, String> {
+    require_app(&window)?;
+    let url = shared_file::valid_url(&url)?;
+    let cache = app.path().app_cache_dir().map_err(|_| "无法找到缓存文件夹")?;
+    let folder = file_drag::fresh_folder(&file_drag::cache_root(&cache));
+    let path = shared_file::download(url, &folder, &name).await?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// Drags a file or folder of this Mac out of the window, while the mouse
+/// button is down; false when it was already released. A command without
+/// `async` runs on the main thread, where AppKit's drag has to start.
+#[tauri::command]
+fn start_file_drag(window: WebviewWindow, app: tauri::AppHandle, path: String) -> Result<bool, String> {
+    require_app(&window)?;
+    let path = file_drag::draggable(&path)?;
+    #[cfg(target_os = "macos")]
+    {
+        let ns_window = window.ns_window().map_err(|_| "无法拖动文件")?;
+        let ended = Box::new(move |dropped: bool| {
+            let _ = app.emit_to("main", "panecast-file-drag", dropped);
+        });
+        file_drag::start(ns_window, &path, ended)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, path);
+        Err("这个系统还不支持把文件拖出窗口".into())
+    }
 }
 
 #[derive(Deserialize)]
@@ -848,6 +899,9 @@ fn main() {
             keep_awake,
             dialog,
             open_shared_file,
+            fetch_drag_file,
+            start_file_drag,
+            show_local_file,
             update_status,
             update_check,
             update_restart

@@ -9,6 +9,8 @@ const mockCloseWindow = jest.fn();
 const mockOpenTools = jest.fn();
 const mockOpenOutput = jest.fn();
 const mockViewProps = jest.fn();
+const mockTreeProps = jest.fn();
+let mockFilesPanel = false;
 let mockMachine: { channel: RpcChannel; session: TerminalSession; workspaces: WorkspaceStore; computer: null; mode: 'live' };
 type MockProps = { children?: ReactNode | ((state: object) => ReactNode); onPress?: () => void; disabled?: boolean; accessibilityLabel?: string; accessibilityRole?: string; onContextMenu?: unknown; visible?: boolean };
 jest.mock('react-native', () => {
@@ -34,7 +36,8 @@ jest.mock('../../state/hooks', () => {
 });
 jest.mock('../../state/navigation', () => ({ backToWorkspaces: jest.fn(), showWorkspaces: jest.fn() }));
 jest.mock('../../state/prefs', () => ({ setPrefs: jest.fn(), clampFontSize: (size: number) => size, FONT_SIZE_MIN: 9, FONT_SIZE_MAX: 20,
-  usePrefs: () => ({ fontSize: 13, inputMode: 'line', desktopInputMode: 'line', terminalPresentation: 'terminal', terminalWrap: true, desktopTerminalWrap: false, tabletSidebar: false }) }));
+  usePrefs: () => ({ fontSize: 13, inputMode: 'line', desktopInputMode: 'line', terminalPresentation: 'terminal', terminalWrap: true, desktopTerminalWrap: false, tabletSidebar: false,
+    desktopFilesPanel: mockFilesPanel, desktopFilesWidth: 260 }) }));
 jest.mock('../../state/terminalPresentation', () => ({ useTerminalPresentation: () => ['terminal', jest.fn()] }));
 jest.mock('../Sheet', () => ({ useSheet: () => ({ visible: false, open() {}, close() {}, onClosed() {} }), Sheet: () => null, SheetRow: () => null }));
 jest.mock('../../state/sessionMemory', () => ({ sessionMemory: { computer: () => ({ recent: [] }), visit: jest.fn() } }));
@@ -54,6 +57,7 @@ jest.mock('../TerminalChatView', () => ({ TerminalChatView: () => null }));
 jest.mock('../InputBar', () => ({ InputBar: () => null }));
 jest.mock('../ProjectBrowser', () => ({ ProjectBrowser: () => 'PROJECT_BROWSER' }));
 jest.mock('../SharedFiles', () => ({ SharedFilesBar: () => null, SharedFilesSheet: () => null }));
+jest.mock('../FileTreePanel', () => ({ FileTreePanel: (props: unknown) => { mockTreeProps(props); return 'FILE_TREE'; } }));
 jest.mock('../BatteryBadge', () => ({ BatteryBadge: () => null }));
 jest.mock('../WorkspaceSidebar', () => ({ WorkspaceSidebar: () => null }));
 jest.mock('../useKeyboardVisible', () => ({ useKeyboardVisible: () => false }));
@@ -72,7 +76,7 @@ beforeAll(() => {
 });
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-  jest.clearAllMocks(); calls.length = 0; mockDialog.mockResolvedValue(1);
+  jest.clearAllMocks(); calls.length = 0; mockDialog.mockResolvedValue(1); mockFilesPanel = false;
   container = document.createElement('div'); document.body.appendChild(container);
   root = jest.requireActual('react-dom/client').createRoot(container);
 });
@@ -97,7 +101,7 @@ const button = (label: string) => container.querySelector<HTMLButtonElement>(`bu
 
 it('puts the tabs, the mode switch and the tools in one header row', async () => {
   await mount();
-  for (const label of ['terminal 0', 'terminal 1', '新建终端', '对话模式', '终端模式', '切换为自动折行', '在终端输出中搜索', '复制终端输出', '查看项目文件与 Git 改动']) expect(button(label)).not.toBeNull();
+  for (const label of ['terminal 0', 'terminal 1', '新建终端', '对话模式', '终端模式', '切换为自动折行', '在终端输出中搜索', '复制终端输出', '显示终端所在目录的文件']) expect(button(label)).not.toBeNull();
   // The sidebar names the workspace and has the pages; no back button, title or hint rows here.
   expect(button('返回')).toBeNull();
   expect(container.textContent).not.toContain('project');
@@ -111,6 +115,22 @@ it('puts the tabs, the mode switch and the tools in one header row', async () =>
   await act(async () => button('切换为自动折行')!.click());
   const { setPrefs } = jest.requireMock('../../state/prefs') as { setPrefs: jest.Mock };
   expect(setPrefs).toHaveBeenLastCalledWith({ desktopTerminalWrap: true });
+});
+
+it('the folder button shows the file tree beside the terminal, for the terminal on screen', async () => {
+  await mount();
+  expect(container.textContent).not.toContain('FILE_TREE');
+  await act(async () => button('显示终端所在目录的文件')!.click());
+  const { setPrefs } = jest.requireMock('../../state/prefs') as { setPrefs: jest.Mock };
+  expect(setPrefs).toHaveBeenLastCalledWith({ desktopFilesPanel: true });
+  await act(async () => root.unmount());
+  mockFilesPanel = true;
+  root = jest.requireActual('react-dom/client').createRoot(container);
+  await act(async () => root.render(<TerminalScreen />));
+  expect(container.textContent).toContain('FILE_TREE');
+  expect(mockTreeProps).toHaveBeenLastCalledWith(expect.objectContaining({ guest: false, local: false, width: 260 }));
+  await act(async () => button('关闭文件栏')!.click());
+  expect(setPrefs).toHaveBeenLastCalledWith({ desktopFilesPanel: false });
 });
 
 it('closes a terminal from its tab’s right-click menu after confirmation', async () => {

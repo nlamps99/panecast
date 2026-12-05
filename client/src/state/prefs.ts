@@ -20,7 +20,17 @@ export type Prefs = {
   desktopFontZoom: number | null;
   terminalPresentation: 'terminal' | 'chat';
   tabletSidebar: boolean;
+  /** Desktop: the file tree beside the terminal is open. */
+  desktopFilesPanel: boolean;
+  /** Desktop: the file tree's width, dragged at its left edge. */
+  desktopFilesWidth: number;
 };
+
+export const FILES_WIDTH_MIN = 180;
+export const FILES_WIDTH_MAX = 520;
+export function clampFilesWidth(width: number): number {
+  return Number.isFinite(width) ? Math.min(FILES_WIDTH_MAX, Math.max(FILES_WIDTH_MIN, Math.round(width))) : 260;
+}
 
 export const FONT_SIZE_MIN = 9;
 export const FONT_SIZE_MAX = 20;
@@ -41,6 +51,8 @@ export const DEFAULT_PREFS: Prefs = {
   desktopFontZoom: null,
   terminalPresentation: 'terminal',
   tabletSidebar: true,
+  desktopFilesPanel: false,
+  desktopFilesWidth: 260,
 };
 const KEY = 'panecast.prefs.v1';
 
@@ -77,6 +89,8 @@ export function sanitizePrefs(value: unknown): Prefs {
     desktopFontZoom: typeof v.desktopFontZoom === 'number' && Number.isFinite(v.desktopFontZoom) ? clampFontSize(v.desktopFontZoom) : null,
     terminalPresentation: v.terminalPresentation === 'chat' ? 'chat' : 'terminal',
     tabletSidebar: typeof v.tabletSidebar === 'boolean' ? v.tabletSidebar : DEFAULT_PREFS.tabletSidebar,
+    desktopFilesPanel: v.desktopFilesPanel === true,
+    desktopFilesWidth: typeof v.desktopFilesWidth === 'number' ? clampFilesWidth(v.desktopFilesWidth) : DEFAULT_PREFS.desktopFilesWidth,
   };
 }
 

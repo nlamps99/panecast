@@ -7,6 +7,7 @@ import { TerminalInputView, type TerminalInputHandle, type TerminalInputKey } fr
 import { encodeImage, pickImage, type ImageSource } from '../input/attachImage';
 import { uploadAttachments, type AttachmentFile } from '../input/fileAttachments';
 import { pickFiles, useWebAttachments } from '../input/webAttachments';
+import { onPathDrop } from '../input/pathDrops';
 import { terminalHardwareKey } from '../input/hardwareKeys';
 import { refocusTerminalInput, terminalCursorAnchor } from '../input/terminalFocus';
 import { desktopBridge, desktopOnWindows } from '../platform/desktop';
@@ -342,6 +343,15 @@ export function InputBar({ session, disabled, error, inputRef, presentation = 't
     await input.insertText(pathInsertion(state.text.slice(0, state.selectionStart), path));
     void input.focus();
   };
+
+  // A file dragged from the desktop's file tree: its path, like an uploaded file's.
+  useEffect(() => {
+    if (!desktop) return;
+    return onPathDrop((path) => {
+      if (disabled || !ready) return;
+      void insertPath(path).then(() => { if (mounted.current && modeRef.current === 'live') setHint('路径已写入终端'); }, () => {});
+    });
+  });
 
   const attachFiles = async (files: AttachmentFile[]) => {
     if (!files.length || !mounted.current || !ready || disabled || sendingRef.current || !target) return;

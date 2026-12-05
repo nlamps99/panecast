@@ -31,6 +31,12 @@ export type DesktopBridge = {
   onUpdate?(listener: (status: unknown) => void): () => void;
   /** Downloads a shared file into Downloads/Panecast and opens it with the default app; other kinds are only revealed. */
   openSharedFile?(url: string, name: string): Promise<{ path: string; opened: boolean }>;
+  /** Mac: fetches a download link's file into the app's cache, to drag it out of the window; resolves with its path. */
+  fetchDragFile?(url: string, name: string): Promise<string>;
+  /** Mac: drags a file or folder of this computer out of the window while the button is down; false when it was released already. */
+  startFileDrag?(path: string): Promise<boolean>;
+  /** Mac: opens a file of this computer with its default app (documents and images), or shows it in Finder; true when opened. */
+  showLocalFile?(path: string, reveal: boolean): Promise<boolean>;
   /** The Mac menu bar's custom items (`panecast-menu` event), by id; see `menuCommand` in ui/desktopShell. */
   onMenu?(listener: (id: string) => void): () => void;
   /** Mac: closes the window as its red button does (it hides; the app keeps running). */

@@ -25,6 +25,10 @@ import { InputBar } from './InputBar';
 import { ProjectBrowser } from './ProjectBrowser';
 import { SharedFilesBar, SharedFilesSheet } from './SharedFiles';
 import { SharedFilesStore } from '../session/sharedFiles';
+import { FileTreeStore, projectSource, shareSource } from '../session/fileTree';
+import type { RpcChannel } from '../session/terminalSession';
+import { FileTreePanel } from './FileTreePanel';
+import { DROP_ZONE } from './fileDrag';
 import { isGuest, statusBanner, statusColor, statusLabel } from './status';
 import { Sheet, SheetRow, useSheet } from './Sheet';
 import { terminalColumns, TerminalView, type TerminalViewHandle } from './TerminalView';
@@ -82,7 +86,7 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
   const status = useConnectionStatus(channel);
   const state = useStore(session);
   const { workspaces, surfaces, known } = useStore(machine.workspaces);
-  const { fontSize, inputMode, desktopInputMode, terminalWrap, desktopTerminalWrap } = usePrefs();
+  const { fontSize, inputMode, desktopInputMode, terminalWrap, desktopTerminalWrap, desktopFilesPanel, desktopFilesWidth } = usePrefs();
   // 对话/终端 is each terminal's own; one never switched shows the saved default.
   const [terminalPresentation, setTerminalPresentation] = useTerminalPresentation(machine.computer?.id ?? 'demo', state.target?.surfaceId);
   const desktop = desktopBridge() !== null;
@@ -106,6 +110,15 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
   const sharedFiles = useMemo(() => shared ? new SharedFilesStore(channel) : null, [shared, channel]);
   const [filesOpen, setFilesOpen] = useState(false);
   const showFiles = () => shared ? setFilesOpen(true) : setProjectOpen(true);
+  // Desktop: the file tree right of the terminal (FileTreePanel), the terminal's folder or the shared one.
+  const treeOpen = desktopShell && desktopFilesPanel;
+  const fileTreeKey = shared ? 'share' : state.target ? `${state.target.workspaceId}\n${state.target.surfaceId}` : null;
+  const fileTree = useMemo(() => treeOpen && fileTreeKey ? fileTreeFor(channel, fileTreeKey, () => shared ? shareSource(channel)
+    : projectSource(channel, { workspaceId: state.target!.workspaceId, surfaceId: state.target!.surfaceId })) : null,
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- the key names the target.
+  [treeOpen, fileTreeKey, channel, shared]);
+  // The computer is this Mac (the app beside its own gateway): its files open and drag in place.
+  const filesHere = !shared && (channel as { directIsLocal?: boolean }).directIsLocal === true;
   const [terminalActive, setTerminalActive] = useState(false);
   const target = state.target;
   const isOpen = status.state === 'open';
@@ -335,7 +348,8 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
             label={wrapOn ? '切换为原始列宽' : '切换为自动折行'} title={wrapOn ? '自动折行：开' : '自动折行：关（保留电脑上的原始列宽）'} /> : null}
           {!chat ? <HeaderButton icon="search" onPress={() => terminalView.current?.openTools()} label="在终端输出中搜索" title={`查找（${shortcutLabel('F')}）`} /> : null}
           {!chat ? <HeaderButton icon="copy" onPress={() => { terminalView.current?.openOutput(); refocusSoon(); }} label="复制终端输出" title="复制输出" /> : null}
-          {target ? <HeaderButton icon="folder" onPress={() => { showFiles(); refocusSoon(); }} label={shared ? '查看分享目录里的文件' : '查看项目文件与 Git 改动'} title={shared ? '分享目录里的文件' : '项目文件与 Git 改动'} /> : null}
+          {target ? <HeaderButton icon="folder" active={treeOpen} onPress={() => { setPrefs({ desktopFilesPanel: !treeOpen }); refocusSoon(); }}
+            label={treeOpen ? '关闭文件栏' : shared ? '显示分享目录里的文件' : '显示终端所在目录的文件'} title={treeOpen ? '关闭文件栏' : shared ? '分享目录里的文件' : '文件'} /> : null}
         </View>
       </View>
       {target && actionError ? <Text style={styles.actionError} numberOfLines={2}>{actionError}</Text> : null}
@@ -345,6 +359,44 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
 
   // The phone's terminal spans the window, less the safe area.
   const columns = sidebar ? null : terminalColumns(windowWidth - insets.left - insets.right, fontSize);
+
+  // Below the header: the banner, the terminal and the input. The desktop puts the file tree beside them.
+  const mainColumn = <>
+      {banner ? <View style={[styles.bannerRow, side]}>
+        <Text style={[styles.banner, landscape && styles.landscapeBanner]} numberOfLines={landscape ? 2 : undefined}>{banner}</Text>
+        {bannerFix ? <Pressable onPress={() => runPlaceholderAction(bannerFix)} hitSlop={8} style={({ pressed }) => [styles.bannerButton, pressed && styles.pressed]}
+          accessibilityRole="button" accessibilityLabel={placeholderLabel(bannerFix)}>
+          <Text style={styles.bannerButtonText}>{placeholderLabel(bannerFix)}</Text>
+        </Pressable> : null}
+      </View> : null}
+      <View style={[styles.terminal, side]}>
+        {chat ? <TerminalChatView store={conversation} session={session} connected={isOpen} readOnly={readOnly} active={terminalActive} onShowTerminal={() => setTerminalPresentation('terminal')} /> : <TerminalView
+          ref={terminalView}
+          compact={compact}
+          toolsInHeader={desktopShell}
+          onFindClosed={refocusSoon}
+          active={terminalActive}
+          readOnly={readOnly}
+          key={`${machine.computer?.id ?? 'demo'}:${target?.workspaceId}:${target?.surfaceId}`}
+          session={session}
+          state={state}
+          fontSize={fontSize}
+          onFontSizeChange={(size) => setPrefs({ fontSize: size })}
+          placeholder={placeholder.text}
+          placeholderAction={placeholder.action ? { label: placeholder.label ?? '重试', onPress: () => runPlaceholderAction(placeholder.action!) } : null}
+          onTap={() => {
+            if (!desktop) void inputRef.current?.blur();
+            else if (!readOnly && window.getSelection()?.isCollapsed !== false) void inputRef.current?.focus();
+          }}
+        />}
+      </View>
+      <View style={[styles.bottom, side, { paddingBottom: keyboardVisible ? 0 : Math.max(insets.bottom - 10, 0) }]}>
+        {readOnly ? <Text style={[styles.readOnly, landscape && styles.landscapeReadOnly]}>这个来源只允许读取</Text> : null}
+        {sharedFiles && target ? <SharedFilesBar store={sharedFiles} onShowAll={() => desktopShell ? setPrefs({ desktopFilesPanel: true }) : setFilesOpen(true)} /> : null}
+        <InputBar key={`${machine.computer?.id ?? 'demo'}:${target?.workspaceId}:${target?.surfaceId}:${terminalPresentation}:${desktop ? desktopInputMode : inputMode}`} session={session} disabled={!target || readOnly} error={state.input.error} inputRef={inputRef}
+          presentation={terminalPresentation} onSubmitLine={chat ? text => conversation.send(text) : undefined} compactHeight={landscape} />
+      </View>
+  </>;
 
   return (
     // Android too: edge-to-edge (forced from API 35) stops adjustResize from shrinking the window.
@@ -407,40 +459,12 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
         {presentationTabs}
         {chat ? <Text style={styles.chatHint} numberOfLines={1}>直接发送到当前终端</Text> : null}
       </View> : null}
-      {banner ? <View style={[styles.bannerRow, side]}>
-        <Text style={[styles.banner, landscape && styles.landscapeBanner]} numberOfLines={landscape ? 2 : undefined}>{banner}</Text>
-        {bannerFix ? <Pressable onPress={() => runPlaceholderAction(bannerFix)} hitSlop={8} style={({ pressed }) => [styles.bannerButton, pressed && styles.pressed]}
-          accessibilityRole="button" accessibilityLabel={placeholderLabel(bannerFix)}>
-          <Text style={styles.bannerButtonText}>{placeholderLabel(bannerFix)}</Text>
-        </Pressable> : null}
-      </View> : null}
-      <View style={[styles.terminal, side]}>
-        {chat ? <TerminalChatView store={conversation} session={session} connected={isOpen} readOnly={readOnly} active={terminalActive} onShowTerminal={() => setTerminalPresentation('terminal')} /> : <TerminalView
-          ref={terminalView}
-          compact={compact}
-          toolsInHeader={desktopShell}
-          onFindClosed={refocusSoon}
-          active={terminalActive}
-          readOnly={readOnly}
-          key={`${machine.computer?.id ?? 'demo'}:${target?.workspaceId}:${target?.surfaceId}`}
-          session={session}
-          state={state}
-          fontSize={fontSize}
-          onFontSizeChange={(size) => setPrefs({ fontSize: size })}
-          placeholder={placeholder.text}
-          placeholderAction={placeholder.action ? { label: placeholder.label ?? '重试', onPress: () => runPlaceholderAction(placeholder.action!) } : null}
-          onTap={() => {
-            if (!desktop) void inputRef.current?.blur();
-            else if (!readOnly && window.getSelection()?.isCollapsed !== false) void inputRef.current?.focus();
-          }}
-        />}
-      </View>
-      <View style={[styles.bottom, side, { paddingBottom: keyboardVisible ? 0 : Math.max(insets.bottom - 10, 0) }]}>
-        {readOnly ? <Text style={[styles.readOnly, landscape && styles.landscapeReadOnly]}>这个来源只允许读取</Text> : null}
-        {sharedFiles && target ? <SharedFilesBar store={sharedFiles} onShowAll={() => setFilesOpen(true)} /> : null}
-        <InputBar key={`${machine.computer?.id ?? 'demo'}:${target?.workspaceId}:${target?.surfaceId}:${terminalPresentation}:${desktop ? desktopInputMode : inputMode}`} session={session} disabled={!target || readOnly} error={state.input.error} inputRef={inputRef}
-          presentation={terminalPresentation} onSubmitLine={chat ? text => conversation.send(text) : undefined} compactHeight={landscape} />
-      </View>
+      {desktopShell ? <View style={styles.desktopBody}>
+        <View nativeID={DROP_ZONE} style={styles.desktopMain}>{mainColumn}</View>
+        {fileTree && target ? <FileTreePanel key={fileTreeKey} store={fileTree} title={shared ? machine.computer?.share?.name ?? '分享目录' : ''} guest={shared} local={filesHere}
+          connected={isOpen} width={desktopFilesWidth} onResize={(width) => setPrefs({ desktopFilesWidth: width })}
+          onClose={() => { setPrefs({ desktopFilesPanel: false }); refocusSoon(); }} onShowChanges={shared ? undefined : () => setProjectOpen(true)} /> : null}
+      </View> : mainColumn}
       {sharedFiles ? <SharedFilesSheet store={sharedFiles} visible={filesOpen} onClose={() => setFilesOpen(false)} /> : null}
       {projectOpen && target ? <ProjectBrowser key={`${machine.computer?.id}:${target.surfaceId}`} target={target} channel={channel} onClose={() => setProjectOpen(false)} /> : null}
       {tabMenu.element}
@@ -479,6 +503,19 @@ function HeaderButton({ icon, label, title, active, onPress }: { icon: IconName;
     style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [styles.headerButton, active && styles.headerButtonActive, (hovered || pressed) && styles.headerButtonHovered]}>
     <Icon name={icon} size={17} color={active ? colors.green : colors.inkDim} />
   </Pressable>;
+}
+
+/** File trees per connection and terminal, so a terminal shown again keeps its open folders. */
+const fileTrees = new WeakMap<RpcChannel, Map<string, FileTreeStore>>();
+function fileTreeFor(channel: RpcChannel, key: string, source: () => ConstructorParameters<typeof FileTreeStore>[0]): FileTreeStore {
+  let trees = fileTrees.get(channel);
+  if (!trees) fileTrees.set(channel, trees = new Map());
+  let tree = trees.get(key);
+  if (!tree) {
+    if (trees.size >= 24) trees.delete(trees.keys().next().value!);
+    trees.set(key, tree = new FileTreeStore(source()));
+  }
+  return tree;
 }
 
 /**
@@ -604,6 +641,8 @@ const styles = StyleSheet.create({
   bannerButton: { minHeight: 32, paddingHorizontal: 12, marginRight: 8, borderRadius: 8, justifyContent: 'center' },
   bannerButtonText: { color: colors.blue, fontSize: 13, fontWeight: '600' },
   terminal: { flex: 1 },
+  desktopBody: { flex: 1, flexDirection: 'row' },
+  desktopMain: { flex: 1, minWidth: 0 },
   bottom: {
     backgroundColor: colors.surfaceSunken,
     borderTopWidth: StyleSheet.hairlineWidth,

@@ -74,6 +74,9 @@
       return () => { disposed = true; unsubscribe?.(); };
     },
     openSharedFile: (url, name) => invoke('open_shared_file', { url, name }),
+    fetchDragFile: (url, name) => invoke('fetch_drag_file', { url, name }),
+    startFileDrag: path => invoke('start_file_drag', { path }),
+    showLocalFile: (path, reveal) => invoke('show_local_file', { path, reveal: reveal === true }),
     onNotification: listener => {
       let disposed = false, unsubscribe;
       void window.__TAURI__.event.listen('panecast-notification', event => {

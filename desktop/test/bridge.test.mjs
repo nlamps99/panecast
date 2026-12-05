@@ -118,3 +118,15 @@ test('keeping the app awake goes to the native App Nap guard with a strict flag'
   await bridge.keepAwake(false);
   assert.deepEqual(calls.map(call => [call.command, call.args.active]), [['keep_awake', true], ['keep_awake', false], ['keep_awake', false]]);
 });
+
+test('file tree calls reach their native commands with the given arguments only', async () => {
+  const { bridge, calls } = setup(async command => command === 'start_file_drag' ? true : command === 'show_local_file' ? false : '/cache/a.pdf');
+  assert.equal(await bridge.fetchDragFile('https://files.example/a.pdf', 'a.pdf'), '/cache/a.pdf');
+  assert.equal(await bridge.startFileDrag('/cache/a.pdf'), true);
+  assert.equal(await bridge.showLocalFile('/Users/me/a.pdf', 'yes'), false);
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
+    { command: 'fetch_drag_file', args: { url: 'https://files.example/a.pdf', name: 'a.pdf' } },
+    { command: 'start_file_drag', args: { path: '/cache/a.pdf' } },
+    { command: 'show_local_file', args: { path: '/Users/me/a.pdf', reveal: false } },
+  ]);
+});
