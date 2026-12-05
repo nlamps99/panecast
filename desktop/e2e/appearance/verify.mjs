@@ -44,7 +44,7 @@ const terminal = async () => {
   await page.waitForTimeout(400);
 };
 const background = () => page.evaluate(() => getComputedStyle(document.querySelector('[data-testid="terminal-output"]')).backgroundColor);
-const card = (name) => page.getByRole('button', { name: new RegExp(`^主题：${name}，`) });
+const card = (name) => page.getByRole('radio', { name: new RegExp(`^主题：${name}，`) });
 
 try {
   await terminal();
@@ -53,7 +53,7 @@ try {
 
   await page.goto(`${base}/appearance`);
   await card('夜蓝').waitFor();
-  assert.equal(await card('夜蓝').getAttribute('aria-selected'), 'true');
+  assert.equal(await card('夜蓝').getAttribute('aria-checked'), 'true');
   await page.screenshot({ path: `${artifact}appearance-page.png`, fullPage: true });
 
   const expected = { 浅色: 'rgb(255, 255, 255)', 暖纸: 'rgb(246, 239, 222)', 豆沙绿: 'rgb(199, 237, 204)', 纯黑: 'rgb(0, 0, 0)', 暗紫: 'rgb(40, 42, 54)' };
@@ -61,7 +61,7 @@ try {
     // The click saves the theme and reloads the page, as the app does.
     await Promise.all([page.waitForEvent('load'), card(name).click()]);
     await card(name).waitFor();
-    assert.equal(await card(name).getAttribute('aria-selected'), 'true', `${name} in use after the reload`);
+    assert.equal(await card(name).getAttribute('aria-checked'), 'true', `${name} in use after the reload`);
     await page.screenshot({ path: `${artifact}${name}-appearance.png` });
     await terminal();
     assert.equal(await background(), rgb, `${name} terminal background`);

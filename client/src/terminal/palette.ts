@@ -19,7 +19,11 @@ import {
  * background, which the appearance settings can override. They change live,
  * without the reload a theme needs.
  */
-export type TerminalColors = { fg: string; bg: string; light: boolean; adapt: boolean; font: { mono: string; monoBold: string } };
+export type TerminalColors = {
+  fg: string; bg: string; light: boolean; adapt: boolean; font: { mono: string; monoBold: string };
+  /** The cursor block and the character under it. */
+  cursor: { bg: string; fg: string };
+};
 
 /** Text for a background the theme's own text does not read on (a light one on a dark theme, say). */
 export const AUTO_TEXT = { light: '#1f2328', dark: '#f1f2f8' } as const;
@@ -29,7 +33,10 @@ function resolve(appearance: Appearance): TerminalColors {
   let fg = appearance.terminalText ?? activeTheme.colors.terminalText;
   // Text left to the theme follows the background; a colour picked by hand stays as picked.
   if (appearance.terminalText === null && contrast(fg, bg) < 4.5) fg = isLight(bg) ? AUTO_TEXT.light : AUTO_TEXT.dark;
-  return { fg, bg, light: isLight(bg), adapt: appearance.adaptColors, font: terminalFonts(appearance.font) };
+  // The theme's own cursor until either colour is changed, then the text colour on the background.
+  const themed = fg === activeTheme.colors.terminalText && bg === activeTheme.terminalBackground;
+  const cursor = themed ? { bg: activeTheme.colors.ink, fg: activeTheme.colors.terminal } : { bg: fg, fg: bg };
+  return { fg, bg, light: isLight(bg), adapt: appearance.adaptColors, font: terminalFonts(appearance.font), cursor };
 }
 
 const BASE16: readonly string[] = activeTheme.ansi;
@@ -47,7 +54,7 @@ export function terminalColors(appearance: Appearance = getAppearance()): Termin
   if (appearance !== resolvedFor) {
     resolvedFor = appearance;
     const next = resolve(appearance);
-    if (next.fg !== terminal.fg || next.bg !== terminal.bg || next.adapt !== terminal.adapt || next.font !== terminal.font) terminal = next;
+    if (next.fg !== terminal.fg || next.bg !== terminal.bg || next.adapt !== terminal.adapt || next.font !== terminal.font || next.cursor.bg !== terminal.cursor.bg) terminal = next;
   }
   return terminal;
 }

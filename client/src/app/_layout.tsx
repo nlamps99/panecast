@@ -1,5 +1,6 @@
 import { Stack, usePathname } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
+import * as SystemUI from 'expo-system-ui';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { AppState, Appearance, Platform, StyleSheet } from 'react-native';
@@ -17,7 +18,11 @@ import { activeTheme, colors } from '../ui/theme';
 
 void SplashScreen.preventAutoHideAsync();
 // Switches, alerts and the keyboard follow the theme (app.json fixes them to dark).
-if (Platform.OS !== 'web') Appearance.setColorScheme(activeTheme.dark ? 'dark' : 'light');
+if (Platform.OS !== 'web') {
+  Appearance.setColorScheme(activeTheme.dark ? 'dark' : 'light');
+  // Behind every screen, also during a reload and keyboard animations (app.json sets the night colour).
+  void SystemUI.setBackgroundColorAsync(colors.canvas).catch(() => {});
+}
 else if (typeof document !== 'undefined') document.documentElement.style.backgroundColor = colors.canvas;
 
 /**

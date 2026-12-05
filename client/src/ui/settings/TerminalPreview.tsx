@@ -30,7 +30,7 @@ export function TerminalPreview({ appearance, fontSize }: { appearance: Appearan
   return <View style={[s.frame, { backgroundColor: tint.bg }]} accessibilityLabel="终端外观预览" accessible>
     {SAMPLE.map((runs, row) => <Text key={row} style={base} numberOfLines={1}>
       {runs.map(([text, attr], index) => <Text key={index} style={attr ? styleForAttr(attr, tint) : undefined}>{text}</Text>)}
-      {row === SAMPLE.length - 1 ? <Text style={{ backgroundColor: tint.fg, color: tint.bg }}> </Text> : null}
+      {row === SAMPLE.length - 1 ? <Text style={{ backgroundColor: tint.cursor.bg, color: tint.cursor.fg }}> </Text> : null}
     </Text>)}
   </View>;
 }

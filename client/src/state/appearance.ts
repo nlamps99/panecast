@@ -124,13 +124,22 @@ export function subscribeAppearance(listener: () => void): () => void {
   return () => { listeners.delete(listener); };
 }
 
-export function setAppearance(patch: Partial<Appearance>): Appearance {
+/**
+ * Applies and saves a change. Returns false when it could not be saved: it
+ * still applies for this run, but a theme (which needs a restart) would be
+ * lost.
+ */
+export function setAppearance(patch: Partial<Appearance>): boolean {
   const next = sanitizeAppearance({ ...current, ...patch });
-  if (JSON.stringify(next) === JSON.stringify(current)) return current;
+  if (JSON.stringify(next) === JSON.stringify(current)) return true;
   current = next;
-  try { store()?.write(JSON.stringify(next)); } catch { /* Kept for this run; the next start uses the default. */ }
+  let saved = false;
+  try {
+    const storage = store();
+    if (storage) { storage.write(JSON.stringify(next)); saved = true; }
+  } catch { /* Kept for this run only. */ }
   for (const listener of listeners) listener();
-  return next;
+  return saved;
 }
 
 export function useAppearance(): Appearance {

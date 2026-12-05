@@ -257,7 +257,8 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
   const allRows = useMemo(() => [...(olderRows ?? []), ...rows], [olderRows, rows]);
   const rawColumns = useMemo(() => terminalWrap ? 0 : allRows.reduce((max, row) => Math.max(max, cache.rowColumns(row)), 1), [allRows, terminalWrap, cache]);
   const contentWidth = terminalWrap ? width : Math.max(width, rawColumns * size * MONO_ADVANCE_EM + SIDE_PADDING * 2 + 2);
-  const layoutKey = `${terminalWrap}:${columns}:${size}:${viewportHeight}`;
+  // Line height too: a new one moves every row, so the reading position is restored by line.
+  const layoutKey = `${terminalWrap}:${columns}:${size}:${lineHeight}:${viewportHeight}`;
   const selectionScope = `${terminalWrap}:${columns}:${size}:${state.inputRevision ?? 0}:${active}`;
   // Back on the live screen the selection is gone for good: a screen frozen
   // again later counts its rows from another bottom. So is a reloaded one.
@@ -1069,11 +1070,11 @@ const TerminalLine = memo(function TerminalLine({ line, style, tint, size, onPre
   );
 });
 
-/** A block in the text colour, the character under it in the background colour. */
+/** A block (the theme's own cursor colours, or the chosen text colour), the character under it in the background colour. */
 const cursorStyles = new WeakMap<TerminalColors, TextStyle>();
 function cursorStyle(tint: TerminalColors): TextStyle {
   let style = cursorStyles.get(tint);
-  if (!style) { style = { backgroundColor: tint.fg, color: tint.bg }; cursorStyles.set(tint, style); }
+  if (!style) { style = { backgroundColor: tint.cursor.bg, color: tint.cursor.fg }; cursorStyles.set(tint, style); }
   return style;
 }
 const MATCH_STYLE: TextStyle = { backgroundColor: 'rgba(224, 175, 104, 0.35)' };

@@ -70,7 +70,8 @@ final class TerminalInputView: ExpoView, UITextViewDelegate {
     if #available(iOS 17.0, *) {
       textView.inlinePredictionType = .no
     }
-    textView.keyboardAppearance = .dark
+    // Follows the app's theme (Appearance.setColorScheme sets the window's interface style).
+    textView.keyboardAppearance = .default
     textView.returnKeyType = .send
     textView.onDeleteWhenEmpty = { [weak self] in self?.deleteOnEmpty() }
     addSubview(textView)

@@ -10,6 +10,10 @@ final class AppearanceThemes: XCTestCase {
   private func begins(_ app: XCUIApplication, _ text: String) -> XCUIElement {
     app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", text)).firstMatch
   }
+  /// Theme cards are radios, which iOS may not list as buttons.
+  private func themeCard(_ app: XCUIApplication, _ name: String) -> XCUIElement {
+    app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "主题：\(name)，")).firstMatch
+  }
   private func tab(_ app: XCUIApplication, _ label: String) -> XCUIElement {
     app.descendants(matching: .any).matching(NSPredicate(format: "label == %@ AND elementType == %d", label, XCUIElement.ElementType.other.rawValue)).firstMatch
   }
@@ -32,7 +36,7 @@ final class AppearanceThemes: XCTestCase {
     XCTAssertTrue(app.staticTexts["外观"].waitForExistence(timeout: 5))
   }
   private func chooseTheme(_ app: XCUIApplication, _ name: String) {
-    let card = begins(app, "主题：\(name)，")
+    let card = themeCard(app, name)
     XCTAssertTrue(card.waitForExistence(timeout: 5)); card.tap()
     // The app reloads: the screen it comes back to has a tab bar or the terminal.
     sleep(3)
@@ -57,7 +61,7 @@ final class AppearanceThemes: XCTestCase {
     shot(app, "1 night terminal")
 
     openAppearance(app)
-    XCTAssertTrue(begins(app, "主题：夜蓝，").isSelected)
+    XCTAssertTrue(themeCard(app, "夜蓝").isSelected)
     shot(app, "2 appearance page")
 
     for name in ["浅色", "暖纸", "豆沙绿", "纯黑", "暗紫"] {
@@ -66,7 +70,7 @@ final class AppearanceThemes: XCTestCase {
       sleep(1)
       shot(app, "3 \(name) terminal")
       openAppearance(app)
-      XCTAssertTrue(begins(app, "主题：\(name)，").isSelected, "\(name) in use after the reload")
+      XCTAssertTrue(themeCard(app, name).isSelected, "\(name) in use after the reload")
       shot(app, "4 \(name) settings")
     }
 

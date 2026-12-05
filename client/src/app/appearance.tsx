@@ -10,7 +10,7 @@ import { FontSizeRow, fontSizeFootnote, useTerminalFontSize } from '../ui/settin
 import { Section, settingsStyles } from '../ui/settings/Section';
 import { TerminalPreview } from '../ui/settings/TerminalPreview';
 import { StatusBarScrim } from '../ui/StatusBarScrim';
-import { activeTheme, colors, fonts } from '../ui/theme';
+import { activeTheme, colors, fonts, systemMonoAvailable } from '../ui/theme';
 import { contrast, normalizeHex, THEMES, type Theme } from '../ui/themes';
 
 const BACKGROUNDS = ['#000000', '#16161e', '#1a1b26', '#1e1e1e', '#282a36', '#002b36', '#2e3440', '#ffffff', '#fdf6e3', '#f6efde', '#c7edcc', '#e8f0fb'];
@@ -23,17 +23,31 @@ export default function AppearanceScreen() {
   const appearance = useAppearance();
   const { width } = useWindowDimensions();
   const [switching, setSwitching] = useState<string | null>(null);
+  const [themeError, setThemeError] = useState<string | null>(null);
   const size = useTerminalFontSize();
   const close = () => { if (canGoBack) router.back(); else router.replace('/settings'); };
   const columns = width >= 700 ? 3 : 2;
 
   const chooseTheme = (theme: Theme) => {
-    if (theme.id === activeTheme.id || switching) return;
-    setSwitching(theme.name);
+    if (switching) return;
+    setThemeError(null);
+    // The running theme again: only the saved choice may differ (a reload that failed).
+    if (theme.id === activeTheme.id) { setAppearance({ theme: theme.id }); return; }
     // Custom terminal colours were picked against the old theme.
-    setAppearance({ theme: theme.id, terminalBackground: null, terminalText: null });
+    if (!setAppearance({ theme: theme.id, terminalBackground: null, terminalText: null })) {
+      setAppearance({ theme: activeTheme.id });
+      setThemeError('没能保存主题，这台设备上的设置存不下来。');
+      return;
+    }
+    setSwitching(theme.name);
     // Let the "switching" note paint before the reload.
-    setTimeout(() => { void reloadApp('切换主题').catch(() => setSwitching(null)); }, 120);
+    setTimeout(() => {
+      void reloadApp('切换主题').catch(() => {
+        setAppearance({ theme: activeTheme.id });
+        setSwitching(null);
+        setThemeError('没能重新载入界面，主题没有切换。请稍后再试，或关掉 App 再打开。');
+      });
+    }, 120);
   };
 
   const tint = terminalColors(appearance);
@@ -50,15 +64,15 @@ export default function AppearanceScreen() {
 
       <TerminalPreview appearance={appearance} fontSize={size} />
 
-      <Section title="主题" footnote={switching ? `正在切换到「${switching}」…` : '主题决定整个 App 的配色。切换时界面会重新载入一下，连接会自动恢复。'}>
-        <View style={s.themes}>
+      <Section title="主题" footnote={themeError ?? (switching ? `正在切换到「${switching}」…` : '主题决定整个 App 的配色。切换时界面会重新载入一下，连接会自动恢复。')}>
+        <View style={s.themes} accessibilityRole="radiogroup" accessibilityLabel="主题">
           {THEMES.map((theme) => <ThemeCard key={theme.id} theme={theme} selected={theme.id === activeTheme.id} width={`${100 / columns - 2}%` as DimensionValue} onPress={() => chooseTheme(theme)} />)}
         </View>
       </Section>
 
       <Section title="终端文字" footnote={fontSizeFootnote()}>
         <FontSizeRow />
-        <ChoiceRow title="字体" value={appearance.font} options={[{ value: 'geist', label: 'Geist Mono' }, { value: 'system', label: '系统等宽' }]} onChange={(font) => setAppearance({ font })} />
+        {systemMonoAvailable() ? <ChoiceRow title="字体" value={appearance.font} options={[{ value: 'geist', label: 'Geist Mono' }, { value: 'system', label: '系统等宽' }]} onChange={(font) => setAppearance({ font })} /> : null}
         <ChoiceRow title="行距" value={appearance.lineHeight} options={LINE_HEIGHTS} onChange={(lineHeight) => setAppearance({ lineHeight })} />
       </Section>
 
@@ -92,7 +106,7 @@ export default function AppearanceScreen() {
 function ThemeCard({ theme, selected, width, onPress }: { theme: Theme; selected: boolean; width: DimensionValue; onPress(): void }) {
   const c = theme.colors;
   return <Pressable onPress={onPress} style={({ pressed }) => [s.card, { width, backgroundColor: c.canvas, borderColor: selected ? colors.green : c.divider }, selected && s.cardSelected, pressed && s.pressed]}
-    accessibilityRole="button" accessibilityLabel={`主题：${theme.name}，${theme.description}`} aria-selected={selected}>
+    accessibilityRole="radio" accessibilityLabel={`主题：${theme.name}，${theme.description}`} aria-checked={selected} accessibilityState={{ selected }}>
     <View style={[s.cardTerminal, { backgroundColor: theme.terminalBackground, borderColor: c.divider }]}>
       <Text style={[s.cardCode, { color: theme.ansi[4] }]} numberOfLines={1}>~/app <Text style={{ color: c.terminalText }}>$ ls</Text></Text>
       <Text style={[s.cardCode, { color: theme.ansi[2] }]} numberOfLines={1}>✓ <Text style={{ color: c.terminalText }}>已完成</Text></Text>
@@ -133,7 +147,7 @@ function ColorRow({ title, value, themeValue, automatic = false, swatches, onCha
       <Text style={settingsStyles.rowTitle}>{title}</Text>
       <Text style={settingsStyles.rowValue}>{value ?? (automatic ? `自动（配合背景）${themeValue}` : `跟随主题 ${themeValue}`)}</Text>
     </View>
-    <View style={s.swatches}>
+    <View style={s.swatches} accessibilityRole="radiogroup" accessibilityLabel={title}>
       <Pressable onPress={() => onChange(null)} style={[s.follow, value === null && s.swatchSelected]} accessibilityRole="radio" aria-checked={value === null} accessibilityLabel={`${title}：跟随主题`}>
         <View style={[s.followDot, { backgroundColor: themeValue }]} />
         <Text style={s.followText}>主题</Text>

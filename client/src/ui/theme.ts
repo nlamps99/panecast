@@ -1,5 +1,6 @@
 import { Platform } from 'react-native';
 
+import { desktopOnWindows } from '../platform/desktop';
 import { startupAppearance, type TerminalFont } from '../state/appearance';
 import { themeById, type Theme, type ThemeColors } from './themes';
 
@@ -28,9 +29,21 @@ const systemMono = Platform.OS === 'web' ? { mono: SYSTEM_WEB, monoBold: SYSTEM_
   : Platform.OS === 'ios' ? { mono: 'Menlo-Regular', monoBold: 'Menlo-Bold' }
   : { mono: 'monospace', monoBold: 'monospace' };
 
+/**
+ * Where the system's monospace has GeistMono's 0.6 em advance, which the
+ * column maths assume: SF Mono on the Mac and Menlo on iOS. Windows falls
+ * back to Consolas (0.55 em) and Android's varies by maker, so they keep
+ * GeistMono.
+ */
+export function systemMonoAvailable(): boolean {
+  if (Platform.OS === 'ios') return true;
+  if (Platform.OS !== 'web' || desktopOnWindows() || typeof navigator === 'undefined') return false;
+  return /Mac/.test(navigator.userAgent);
+}
+
 /** The terminal's faces for the chosen font. */
 export function terminalFonts(font: TerminalFont): { mono: string; monoBold: string } {
-  return font === 'system' ? systemMono : fonts;
+  return font === 'system' && systemMonoAvailable() ? systemMono : fonts;
 }
 
 /** Advance width of one GeistMono cell, as a fraction of the font size. */
