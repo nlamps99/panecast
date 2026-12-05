@@ -26,18 +26,19 @@ import { ProjectBrowser } from './ProjectBrowser';
 import { SharedFilesBar, SharedFilesSheet } from './SharedFiles';
 import { SharedFilesStore } from '../session/sharedFiles';
 import { FileTreeStore, projectSource, shareSource, type FileSource } from '../session/fileTree';
-import { FilePreviewStore, fileName } from '../session/filePreview';
+import { fileName } from '../session/filePreview';
+import { FileTabsStore, type FileTab } from '../session/fileTabs';
 import { FilePreview } from './FilePreview';
 import { largeTextReader } from './fileCopies';
 import { useTerminalPathClicks } from './terminalPaths';
 import type { RpcChannel } from '../session/terminalSession';
 import { FileTreePanel } from './FileTreePanel';
-import { DROP_ZONE } from './fileDrag';
+import { DROP_ZONE, secondClick } from './fileDrag';
 import { isGuest, statusBanner, statusColor, statusLabel } from './status';
 import { Sheet, SheetRow, useSheet } from './Sheet';
 import { terminalColumns, TerminalView, type TerminalViewHandle } from './TerminalView';
 import { TerminalChatView } from './TerminalChatView';
-import { colors } from './theme';
+import { colors, fonts } from './theme';
 import { useKeyboardVisible } from './useKeyboardVisible';
 import { WorkspaceSidebar } from './WorkspaceSidebar';
 import { hideDesktopWindow, onDesktopCommand, shortcutLabel, useDesktopShell } from './desktopShell';
@@ -125,17 +126,22 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
   const fileTree = treeOpen ? files?.tree ?? null : null;
   // The computer is this Mac (the app beside its own gateway): its files open and drag in place.
   const filesHere = !shared && (channel as { directIsLocal?: boolean }).directIsLocal === true;
-  // ⌘-click a path in the output: its preview. A relative one is in the terminal's folder (the shared one for a guest).
+  // Desktop: open files are tabs after the terminal tabs (session/fileTabs), one set per workspace.
+  const tabsKey = shared ? 'share' : state.target?.workspaceId ?? null;
+  const fileTabs = useMemo(() => desktopShell && tabsKey ? fileTabsFor(channel, tabsKey) : null, [desktopShell, tabsKey, channel]);
+  const tabsState = useStore(fileTabs ?? NO_FILE_TABS);
+  const shownFile = tabsState.tabs.find((tab) => tab.id === tabsState.active) ?? null;
+  // ⌘-click a path in the output: a preview tab. A relative one is in the terminal's folder (the shared one for a guest).
   const previewPath = useCallback((printed: string) => {
-    if (!files) return;
+    if (!files || !fileTabs) return;
     const relative = !printed.startsWith('/') && !printed.startsWith('~/');
     const path = relative ? printed.replace(/^\.\//, '') : printed;
     const root = files.tree.getState().root;
     const local = !filesHere ? null : !relative ? (printed.startsWith('/') ? printed : null) : root ? `${root.replace(/\/$/, '')}/${path}` : null;
-    void files.preview.show({ path, name: fileName(path), local });
-  }, [files, filesHere]);
+    fileTabs.open({ path, name: fileName(path), local }, files.tree.source);
+  }, [files, fileTabs, filesHere]);
   const [terminalActive, setTerminalActive] = useState(false);
-  useTerminalPathClicks(desktopShell && terminalActive && Boolean(files), previewPath);
+  useTerminalPathClicks(desktopShell && terminalActive && Boolean(files) && !shownFile, previewPath);
   const target = state.target;
   const isOpen = status.state === 'open';
   const actions = useMemo(() => new SurfaceActions(machine), [machine]);
@@ -203,17 +209,18 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
   const workspace = workspaces.find((w) => w.id === target?.workspaceId) ?? (target ? known.workspaces[target.workspaceId] : undefined);
   const readOnly = workspace?.access === 'read';
   // Desktop: keys pressed after a click elsewhere in the window still reach the terminal.
-  useTerminalKeyFallback(inputRef, desktop && terminalActive && !readOnly);
+  // Not while a file tab is shown: the terminal and its input are behind it.
+  useTerminalKeyFallback(inputRef, desktop && terminalActive && !readOnly && !shownFile);
   // Desktop: whatever selected a terminal (sidebar, tab, shortcut), typing goes
   // to it next, and coming back to the window resumes typing where it was.
   const focusInput = useCallback(() => {
-    if (!desktop || readOnly) return;
+    if (!desktop || readOnly || fileTabs?.active()) return;
     const active = typeof document !== 'undefined' ? document.activeElement : null;
     // Never take the keys from a field the user is typing in (sidebar filter, dialogs).
     if (active && active !== document.body && (active.tagName === 'INPUT' || (active.tagName === 'TEXTAREA' && !active.closest('#panecast-terminal')))) return;
     if (typeof window !== 'undefined' && window.getSelection()?.isCollapsed === false) return;
     void inputRef.current?.focus();
-  }, [desktop, readOnly]);
+  }, [desktop, readOnly, fileTabs]);
   // Desktop: after a click on a tab, a header button or the find bar's close,
   // focus is back in the input before the next key (the input method needs it there).
   const refocusSoon = useTerminalRefocus(inputRef, desktop && !readOnly);
@@ -231,8 +238,13 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
   useEffect(() => onDesktopCommand((command) => {
     if (command.kind === 'find' && !chat) terminalView.current?.openTools();
     if (command.kind === 'focus') setTimeout(() => { if (!readOnly) void inputRef.current?.focus(); }, 0);
+    // ⌘W closes the file tab on screen, else the terminal.
+    const file = fileTabs?.active();
+    if (command.kind === 'close' && file) { fileTabs!.close(file.id); return; }
+    if (command.kind === 'find' && !chat && !file) terminalView.current?.openTools();
+    if (command.kind === 'focus') setTimeout(() => { if (!readOnly) void inputRef.current?.focus(); }, 0);
     if (command.kind === 'close') closeShownTerminal(machine, actions, setTargetError);
-  }), [chat, readOnly, machine, actions]);
+  }), [chat, readOnly, machine, actions, fileTabs]);
 
   const siblings = target ? (surfaces[target.workspaceId] ?? known.surfaces[target.workspaceId] ?? []) : [];
   const surface = siblings.find((s) => s.id === target?.surfaceId);
@@ -275,7 +287,7 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
   // A terminal's tab: in the chip row on phones, in the header row on the desktop.
   const terminalChip = (item: SurfaceInfo) => {
     if (!target) return null;
-    const selected = item.id === target.surfaceId;
+    const selected = item.id === target.surfaceId && !shownFile;
     const itemActivity = activity[activityKey({ workspaceId: target.workspaceId, surfaceId: item.id })];
     const closable = canCloseTerminal(workspace, siblings.length);
     const busy = running !== null || Boolean(workspaceActionState.pending[target.workspaceId]);
@@ -297,6 +309,7 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
         ref={desktop ? hoverTitle(item.title) : undefined}
         onPress={() => {
           actions.clearError();
+          fileTabs?.activate(null);
           session.setTarget({ workspaceId: target.workspaceId, surfaceId: item.id });
           // Also for the tab already selected, where no terminal change refocuses.
           refocusSoon();
@@ -341,6 +354,24 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
       {desktopShell ? null : <Text style={styles.newChipText}>新建</Text>}
     </Pressable>
   ) : null;
+  // An open file's tab: italic while it is the preview tab, kept open by a double click.
+  const fileTabChip = (store: FileTabsStore, tab: FileTab, selected: boolean) => {
+    const name = tab.file.name;
+    const menuProps = contextMenuProps((point) => tabMenu.open(point, [
+      ...(!tab.pinned ? [{ label: '保持打开', onPress: () => store.pin(tab.id) }] : []),
+      { label: '关闭', onPress: () => store.close(tab.id) },
+      { label: '关闭其他', onPress: () => store.closeOthers(tab.id), disabled: tabsState.tabs.length < 2 },
+      { label: '全部关闭', onPress: () => store.closeAll() },
+    ]));
+    return <View key={tab.id} style={[styles.terminalChip, selected && styles.chipSelected]} {...menuProps}>
+      <Pressable ref={hoverTitle(tab.file.local ?? tab.file.path)} onPress={() => { store.activate(tab.id); if (secondClick(tab.id)) store.pin(tab.id); }}
+        hitSlop={CHIP_SLOP} style={styles.terminalChipLabel} accessibilityRole="tab" accessibilityLabel={tab.pinned ? name : `${name}（预览）`} accessibilityState={{ selected }}>
+        <Text style={[styles.fileTabKind, { color: fileKindColor(name) }]} numberOfLines={1}>{fileKindLabel(name)}</Text>
+        <Text style={[styles.chipText, selected && styles.chipTextSelected, !tab.pinned && styles.previewTab]} numberOfLines={1}>{name}</Text>
+      </Pressable>
+      <CloseButton label={`关闭 ${name}`} onPress={() => { store.close(tab.id); if (!store.active()) refocusSoon(); }} />
+    </View>;
+  };
   const wrapOn = desktop ? desktopTerminalWrap : terminalWrap;
   // The desktop window's single header row: tabs left, mode and tools right.
   const desktopHeader = desktopShell ? (
@@ -349,6 +380,8 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.desktopTabs} contentContainerStyle={styles.desktopTabsContent}>
           {target && siblings.length > 0 ? siblings.map(terminalChip) : <Text style={styles.desktopEmpty} numberOfLines={1}>{workspace?.title ?? '终端'}</Text>}
           {newTerminalChip}
+          {fileTabs && tabsState.tabs.length ? <View style={styles.tabDivider} /> : null}
+          {fileTabs ? tabsState.tabs.map((tab) => fileTabChip(fileTabs, tab, tab.id === tabsState.active)) : null}
         </ScrollView>
         <View style={styles.desktopTools}>
           {status.state !== 'open' ? <View ref={hoverTitle(statusLabel(status, guest))} style={styles.subtitleRow}>
@@ -476,11 +509,16 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
         {chat ? <Text style={styles.chatHint} numberOfLines={1}>直接发送到当前终端</Text> : null}
       </View> : null}
       {desktopShell ? <View style={styles.desktopBody}>
-        <View nativeID={DROP_ZONE} style={styles.desktopMain}>{mainColumn}{files ? <FilePreview store={files.preview} guest={shared} /> : null}</View>
+        <View style={styles.desktopMain}>
+          {/* Drops go to the terminal only: a file tab on screen covers it. */}
+          <View nativeID={DROP_ZONE} style={styles.fill}>{mainColumn}</View>
+          {shownFile ? <FilePreview key={shownFile.id} store={shownFile.store} guest={shared} /> : null}
+        </View>
         {fileTree && target ? <FileTreePanel key={fileTreeKey} store={fileTree} title={shared ? machine.computer?.share?.name ?? '分享目录' : ''} guest={shared} local={filesHere}
           connected={isOpen} width={desktopFilesWidth} onResize={(width) => setPrefs({ desktopFilesWidth: width })}
           onClose={() => { setPrefs({ desktopFilesPanel: false }); refocusSoon(); }} onShowChanges={shared ? undefined : () => setProjectOpen(true)}
-          onPreview={(file) => void files?.preview.show(file)} /> : null}
+          onPreview={(file) => { if (fileTabs && files) fileTabs.open(file, files.tree.source); }}
+          onKeep={(file) => { if (fileTabs && files) fileTabs.open(file, files.tree.source, { pin: true }); }} /> : null}
       </View> : mainColumn}
       {sharedFiles ? <SharedFilesSheet store={sharedFiles} visible={filesOpen} onClose={() => setFilesOpen(false)} /> : null}
       {projectOpen && target ? <ProjectBrowser key={`${machine.computer?.id}:${target.surfaceId}`} target={target} channel={channel} onClose={() => setProjectOpen(false)} /> : null}
@@ -522,8 +560,30 @@ function HeaderButton({ icon, label, title, active, onPress }: { icon: IconName;
   </Pressable>;
 }
 
-/** File trees and previews per connection and terminal, so a terminal shown again keeps its open folders. */
-type TerminalFiles = { tree: FileTreeStore; preview: FilePreviewStore };
+/** Open file tabs per connection and workspace (the shared window for a guest). */
+const NO_FILE_TABS = new FileTabsStore();
+const fileTabSets = new WeakMap<RpcChannel, Map<string, FileTabsStore>>();
+function fileTabsFor(channel: RpcChannel, key: string): FileTabsStore {
+  let all = fileTabSets.get(channel);
+  if (!all) fileTabSets.set(channel, all = new Map());
+  let tabs = all.get(key);
+  if (!tabs) {
+    if (all.size >= 24) all.delete(all.keys().next().value!);
+    all.set(key, tabs = new FileTabsStore(largeTextReader));
+  }
+  return tabs;
+}
+
+const FILE_KINDS: [RegExp, string, string][] = [
+  [/\.pdf$/i, 'PDF', colors.red], [/\.(docx?|rtf|pages|odt)$/i, 'DOC', colors.blue], [/\.(xlsx?|csv|tsv|numbers|ods)$/i, 'XLS', colors.green],
+  [/\.(pptx?|key|odp)$/i, 'PPT', colors.orange], [/\.(png|jpe?g|gif|webp|heic|svg|bmp|ico|avif)$/i, 'IMG', colors.magenta],
+  [/\.html?$/i, 'HTML', colors.orange], [/\.(md|markdown|txt|tex|bib|log)$/i, 'TXT', colors.cyan],
+];
+const fileKindLabel = (name: string) => FILE_KINDS.find(([pattern]) => pattern.test(name))?.[1] ?? 'FILE';
+const fileKindColor = (name: string) => FILE_KINDS.find(([pattern]) => pattern.test(name))?.[2] ?? colors.inkDim;
+
+/** File trees per connection and terminal, so a terminal shown again keeps its open folders. */
+type TerminalFiles = { tree: FileTreeStore };
 const terminalFiles = new WeakMap<RpcChannel, Map<string, TerminalFiles>>();
 function filesFor(channel: RpcChannel, key: string, source: () => FileSource): TerminalFiles {
   let all = terminalFiles.get(channel);
@@ -531,8 +591,7 @@ function filesFor(channel: RpcChannel, key: string, source: () => FileSource): T
   let files = all.get(key);
   if (!files) {
     if (all.size >= 24) all.delete(all.keys().next().value!);
-    const shared = source();
-    all.set(key, files = { tree: new FileTreeStore(shared), preview: new FilePreviewStore(shared, largeTextReader(shared)) });
+    all.set(key, files = { tree: new FileTreeStore(source()) });
   }
   return files;
 }
@@ -661,6 +720,10 @@ const styles = StyleSheet.create({
   bannerButtonText: { color: colors.blue, fontSize: 13, fontWeight: '600' },
   terminal: { flex: 1 },
   desktopBody: { flex: 1, flexDirection: 'row' },
+  fill: { flex: 1 },
+  tabDivider: { width: StyleSheet.hairlineWidth, height: 18, marginHorizontal: 4, backgroundColor: colors.divider, alignSelf: 'center' },
+  fileTabKind: { fontSize: 8, fontWeight: '700', fontFamily: fonts.mono, marginRight: 4 },
+  previewTab: { fontStyle: 'italic' },
   desktopMain: { flex: 1, minWidth: 0 },
   bottom: {
     backgroundColor: colors.surfaceSunken,

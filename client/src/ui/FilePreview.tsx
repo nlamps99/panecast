@@ -6,28 +6,17 @@ import { formatSize } from '../session/sharedFiles';
 import { useStore } from '../state/hooks';
 import { hoverTitle } from './ContextMenu';
 import { fileActions } from './fileActions';
-import { Icon } from './Icon';
 import { colors, fonts } from './theme';
 
 /**
- * A file's preview over the terminal (see session/filePreview): the selected
- * file of the tree or a path ⌘-clicked in the output. Esc or × closes it.
+ * An open file's tab content, where the terminal is (session/fileTabs and
+ * session/filePreview): a file of the tree or a path ⌘-clicked in the output.
  * A web page renders in a sandboxed frame: no scripts, forms or navigation,
  * and nothing it names is fetched from the network.
  */
 export function FilePreview({ store, guest }: { store: FilePreviewStore; guest: boolean }) {
   const state = useStore(store);
   const file = state.file;
-  useEffect(() => {
-    if (!file || typeof window === 'undefined') return;
-    const key = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.isComposing) return;
-      event.preventDefault(); event.stopPropagation();
-      store.close();
-    };
-    window.addEventListener('keydown', key, true);
-    return () => window.removeEventListener('keydown', key, true);
-  }, [file, store]);
   if (!file) return null;
   const actions = fileActions(store.source, store);
   const ref = { ...file, directory: false };
@@ -44,10 +33,6 @@ export function FilePreview({ store, guest }: { store: FilePreviewStore; guest: 
       <Button label="打开" onPress={() => void actions.open(ref)} />
       {actions.canDownload(ref) ? <Button label="下载" onPress={() => void actions.download(ref)} /> : null}
       {actions.canReveal(ref) ? <Button label="在 Finder 中显示" onPress={() => void actions.reveal(ref)} /> : null}
-      <Pressable onPress={() => store.close()} ref={hoverTitle('关闭预览（Esc）')} accessibilityRole="button" accessibilityLabel="关闭预览"
-        style={({ hovered }: { pressed: boolean; hovered?: boolean }) => [styles.close, hovered && styles.hovered]}>
-        <Icon name="close" size={12} color={colors.inkDim} />
-      </Pressable>
     </View>
     {state.message ? <Pressable onPress={() => store.dismiss()} accessibilityRole="button" accessibilityLabel="关闭提示">
       <Text style={[styles.message, state.message.error && styles.error]} numberOfLines={2}>{state.message.text}</Text>
@@ -102,7 +87,6 @@ const styles = StyleSheet.create({
   button: { paddingHorizontal: 9, height: 26, borderRadius: 6, justifyContent: 'center', backgroundColor: colors.surfaceRaised },
   buttonText: { color: colors.ink, fontSize: 12 },
   spinner: { transform: [{ scale: 0.6 }] },
-  close: { width: 26, height: 26, borderRadius: 6, alignItems: 'center', justifyContent: 'center' },
   hovered: { backgroundColor: colors.divider },
   message: { color: colors.inkDim, fontSize: 12, paddingHorizontal: 14, paddingVertical: 6, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.divider },
   error: { color: colors.red },

@@ -14,8 +14,8 @@ import { colors, fonts } from './theme';
 
 /**
  * The desktop's file tree, right of the terminal, as VS Code's explorer:
- * folders open in place, a click previews a file over the terminal, a double
- * click opens it with this computer's own app, and a file dragged onto the
+ * folders open in place, a click previews a file in a tab where the terminal
+ * is, a double click keeps that tab open, and a file dragged onto the
  * terminal or its input puts its path there. Dragged past the window's edge, the Mac app hands the real file to
  * Finder, Mail or a chat app (fetched first when it is on another computer).
  *
@@ -35,8 +35,10 @@ type Props = {
   onClose(): void;
   /** The owner's Git changes. */
   onShowChanges?: () => void;
-  /** A click on a file: its preview over the terminal. */
+  /** A click on a file: its preview tab, where the terminal is. */
   onPreview(file: FileRef): void;
+  /** A double click: a tab that stays open. */
+  onKeep(file: FileRef): void;
 };
 
 const REFRESH_MS = 5000;
@@ -59,7 +61,7 @@ function when(mtimeMs: number): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-export function FileTreePanel({ store, title, guest, local, connected, width, onResize, onClose, onShowChanges, onPreview }: Props) {
+export function FileTreePanel({ store, title, guest, local, connected, width, onResize, onClose, onShowChanges, onPreview, onKeep }: Props) {
   const state = useStore(store);
   const menu = useContextMenu();
 
@@ -82,7 +84,7 @@ export function FileTreePanel({ store, title, guest, local, connected, width, on
     if (justDragged()) return;
     if (entry.directory) { store.toggle(entry.path); return; }
     store.select(entry.path);
-    if (secondClick(entry.path)) void actions.open(refFor(entry));
+    if (secondClick(entry.path)) onKeep(refFor(entry));
     else onPreview(refFor(entry));
   };
 
@@ -91,6 +93,7 @@ export function FileTreePanel({ store, title, guest, local, connected, width, on
     return [
       ...(entry.directory ? [{ label: state.expanded[entry.path] ? '折叠' : '展开', onPress: () => store.toggle(entry.path) }] : [
         { label: '预览', onPress: () => onPreview(ref) },
+        { label: '在标签中打开', onPress: () => onKeep(ref) },
         ...(actions.canQuickLook ? [{ label: '快速查看', onPress: () => void actions.quickLook(ref), disabled: busy }] : []),
         { label: '打开', onPress: () => void actions.open(ref), disabled: busy },
       ]),
@@ -134,7 +137,7 @@ export function FileTreePanel({ store, title, guest, local, connected, width, on
     {state.message ? <Pressable onPress={() => store.dismiss()} accessibilityRole="button" accessibilityLabel="关闭提示">
       <Text style={[styles.message, state.message.error && styles.error]} numberOfLines={3}>{state.message.text}</Text>
     </Pressable> : null}
-    <Text style={styles.hint} numberOfLines={2}>单击预览 · 双击打开 · 拖到终端插入路径{canDragOutOfWindow() ? ' · 拖出窗口保存' : ''}</Text>
+    <Text style={styles.hint} numberOfLines={2}>单击预览 · 双击保持打开 · 拖到终端插入路径{canDragOutOfWindow() ? ' · 拖出窗口保存' : ''}</Text>
     {menu.element}
   </View>;
 }
@@ -148,7 +151,7 @@ type EntryRowProps = { entry: TreeEntry; depth: number; selected: boolean; expan
 function EntryRow({ entry, depth, selected, expanded, busy, onPress, onMenu, onPointerDown }: EntryRowProps) {
   const detail = [entry.path, entry.size !== undefined ? formatSize(entry.size) : '', entry.mtimeMs ? when(entry.mtimeMs) : ''].filter(Boolean).join(' · ');
   return <View ref={hoverTitle(detail)} {...contextMenuProps((point) => onMenu(point, entry))} {...pointerDown((event) => onPointerDown(event, entry))}>
-    <Pressable onPress={() => onPress(entry)} accessibilityRole="button" accessibilityLabel={entry.directory ? `${expanded ? '折叠' : '展开'}文件夹 ${entry.name}` : `文件 ${entry.name}，单击预览，双击打开`}
+    <Pressable onPress={() => onPress(entry)} accessibilityRole="button" accessibilityLabel={entry.directory ? `${expanded ? '折叠' : '展开'}文件夹 ${entry.name}` : `文件 ${entry.name}，单击预览，双击保持打开`}
       accessibilityState={{ selected, expanded: entry.directory ? expanded : undefined }}
       style={({ hovered }: { pressed: boolean; hovered?: boolean }) => [styles.row, { paddingLeft: 8 + depth * INDENT }, hovered && styles.rowHovered, selected && styles.rowSelected]}>
       <Text style={styles.chevron} selectable={false}>{entry.directory ? (expanded ? '▾' : '▸') : ''}</Text>

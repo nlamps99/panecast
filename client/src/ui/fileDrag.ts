@@ -29,10 +29,11 @@ const EDGE = 4;
 
 export type PointerLike = { clientX: number; clientY: number; button: number; pointerId?: number; preventDefault(): void };
 let active: { cancel(): void } | null = null;
-let releasedAt = 0;
+/** The press under way became a drag; a new press on a row starts over. */
+let dragging = false;
 
-/** Whether a press that just ended was a drag, so the row does not also take it as a click. */
-export function justDragged(): boolean { return Date.now() - releasedAt < 300; }
+/** Whether the press that just ended was a drag (into the window or out of it), so the row does not also take it as a click. */
+export function justDragged(): boolean { return dragging; }
 
 export function canDragOutOfWindow(): boolean { return Boolean(desktopBridge()?.startFileDrag); }
 
@@ -40,6 +41,7 @@ export function canDragOutOfWindow(): boolean { return Boolean(desktopBridge()?.
 export function pressFileRow(event: PointerLike, drag: FileDrag): void {
   if (event.button !== 0 || typeof window === 'undefined' || typeof document === 'undefined') return;
   active?.cancel();
+  dragging = false;
   const start = { x: event.clientX, y: event.clientY };
   let ghost: HTMLDivElement | null = null;
   let zone: Element | null = null;
@@ -49,6 +51,7 @@ export function pressFileRow(event: PointerLike, drag: FileDrag): void {
 
   const show = (text: string) => {
     if (!ghost) {
+      dragging = true;
       ghost = document.createElement('div');
       Object.assign(ghost.style, { position: 'fixed', zIndex: '2147483647', pointerEvents: 'none', padding: '4px 10px', borderRadius: '6px',
         background: colors.surfaceRaised, color: colors.ink, border: `1px solid ${colors.border}`, font: '12px -apple-system, system-ui, sans-serif',
@@ -120,7 +123,6 @@ export function pressFileRow(event: PointerLike, drag: FileDrag): void {
   }
   function up(e: PointerEvent) {
     if (!ghost) { finish(); return; }
-    releasedAt = Date.now();
     e.preventDefault();
     const over = preparing ? null : zone;
     finish();
