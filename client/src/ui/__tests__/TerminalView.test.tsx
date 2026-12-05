@@ -23,6 +23,11 @@ let mockZoom: number | null = null;
 type MockPan = { enabled?: boolean; onActivate?: () => void; onUpdate?: (event: { changeY: number }) => void; onDeactivate?: (event: { canceled: boolean; velocityY: number }) => void };
 let mockPan: MockPan = {};
 type MockPinch = { onActivate?: () => void; onDeactivate?: (event: { scale: number }) => void };
+/** The selection handles' drags, start then end, from the latest render. */
+type MockHandlePan = { onActivate: () => void; onUpdate: (event: { translationX: number; translationY: number }) => void; onDeactivate: () => void };
+let mockHandlePans: MockHandlePan[] = [];
+let mockLongPress: { enabled?: boolean; onActivate: (event: { x: number; y: number }) => void; onFinalize: () => void } = { onActivate: () => {}, onFinalize: () => {} };
+const mockClipboard = jest.fn(async (_text: string) => true);
 let mockPinch: MockPinch = {};
 let mockPlaceholder: { text: string | null; action: { label: string; onPress: () => void } | null } = { text: null, action: null };
 
@@ -46,10 +51,12 @@ jest.mock('react-native', () => {
     StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1, absoluteFill: {} } };
 });
 jest.mock('react-native-gesture-handler', () => ({ usePinchGesture: (config: MockPinch) => { mockPinch = config; return {}; }, useNativeGesture: () => ({}),
-  usePanGesture: (config: MockPan) => { mockPan = config; return {}; }, useSimultaneousGestures: () => ({}),
+  // The program drag has `enabled`; the selection handles do not.
+  useLongPressGesture: (config: typeof mockLongPress) => { mockLongPress = config; return {}; },
+  usePanGesture: (config: MockPan & MockHandlePan) => { if ('enabled' in config) mockPan = config; else mockHandlePans = [...mockHandlePans, config].slice(-2); return {}; }, useSimultaneousGestures: () => ({}),
   GestureDetector: ({ children }: { children: ReactNode }) => children }));
 jest.mock('../../state/prefs', () => ({ usePrefs: () => ({ terminalWrap: mockWrap, keyHaptics: false, extraKeyRow: true, desktopFontZoom: mockZoom }), setPrefs: jest.fn(), clampFontSize: (value: number) => value }));
-jest.mock('expo-haptics', () => ({}));
+jest.mock('expo-haptics', () => ({ selectionAsync: async () => undefined }));
 jest.mock('../../state/hooks', () => ({ useMachine: () => ({ computer: { id: 'test' } }) }));
 jest.mock('../../input/keyboardProfiles', () => {
   const actual = jest.requireActual('../../input/keyboardProfiles');
@@ -58,6 +65,7 @@ jest.mock('../../input/keyboardProfiles', () => {
 jest.mock('../KeyboardProfileEditor', () => ({ KeyboardProfileEditor: () => null }));
 jest.mock('../Sheet', () => ({ useSheet: () => ({ visible: false, open: jest.fn(), close: jest.fn(), onClosed: jest.fn() }) }));
 jest.mock('../TerminalTools', () => ({ TerminalTools: () => null }));
+jest.mock('../../platform/clipboard', () => ({ setStringAsync: (text: string) => mockClipboard(text) }));
 
 class Channel implements RpcChannel {
   isOpen = true;
@@ -92,7 +100,7 @@ beforeAll(() => {
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   mockOS = 'ios'; mockCompact = false; mockWrap = true; mockReadOnly = false; mockShowKeys = false; mockNative.clear(); mockScrollToOffset.mockClear(); mockScrollTo.mockClear();
-  mockPan = {}; mockPlaceholder = { text: null, action: null }; mockLineRenders.length = 0; mockFontSize = 13; mockZoom = null;
+  mockPan = {}; mockHandlePans = []; mockClipboard.mockClear(); mockPlaceholder = { text: null, action: null }; mockLineRenders.length = 0; mockFontSize = 13; mockZoom = null;
   container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
   channel = new Channel(); session = new TerminalSession(channel);
 });
@@ -735,4 +743,105 @@ it('follows the list to its new node when wrapping is switched', async () => {
   await act(async () => { node.querySelector('span')!.dispatchEvent(event); });
   expect(event.defaultPrevented).toBe(true);
   expect(mockScrollToOffset).toHaveBeenLastCalledWith({ offset: 40, animated: false });
+});
+
+/** The newest render of the line drawing `text` (one plain span). */
+const selectLine = (text: string) => mockLineRenders.filter((props) => props.children === text).at(-1)!;
+/** A long press on line `index` (from the bottom), `column` cells in: 480 pt viewport, 17 pt lines, 7.8 pt cells. */
+const longPressAt = (index: number, column: number) => act(async () => {
+  mockLongPress.onActivate({ x: 8 + column * 7.8 + 1, y: 480 - (4 + index * 17 + 8.5) });
+  mockLongPress.onFinalize();
+});
+
+describe('selecting text on phones', () => {
+  it('selects the word under a long press, freezes the screen and copies it', async () => {
+    await mount();
+    await longPressAt(2, 0);
+    expect(session.getState().browse).not.toBeNull();
+    expect(mockNative.get('terminal-selection-menu')).toBeDefined();
+    await act(async () => (mockNative.get('复制选中的文字')!.onPress as () => void)());
+    expect(mockClipboard).toHaveBeenCalledWith('line');
+    // Started on the live screen and still at the bottom: live again.
+    expect(session.getState().browse).toBeNull();
+    expect(mockNative.get('terminal-copy-notice')?.children).toBe('已复制');
+  });
+
+  it('extends the selection with a handle and copies whole rows', async () => {
+    await mount();
+    await longPressAt(2, 0);
+    const [, end] = mockHandlePans;
+    // Two lines down and past the end of the text, then let go.
+    await act(async () => { end.onActivate(); end.onUpdate({ translationX: 200, translationY: 34 }); end.onDeactivate(); });
+    await act(async () => (mockNative.get('复制选中的文字')!.onPress as () => void)());
+    expect(mockClipboard).toHaveBeenCalledWith('line 117\nline 118\nline 119');
+  });
+
+  it('ends the selection on a tap without passing the tap on, and selects all loaded text', async () => {
+    await mount(['alpha beta', 'gamma']);
+    await longPressAt(0, 0);
+    await act(async () => (mockNative.get('选择全部已加载的输出')!.onPress as () => void)());
+    await act(async () => (mockNative.get('复制选中的文字')!.onPress as () => void)());
+    // Freezing the screen loads history above it, as scrolling up does; 全选 takes all of it.
+    const copied = mockClipboard.mock.calls.at(-1)![0];
+    expect(copied.startsWith('older 0\nolder 1')).toBe(true);
+    expect(copied.endsWith('older 199\nalpha beta\ngamma')).toBe(true);
+    const now = jest.spyOn(Date, 'now').mockReturnValue(10_000);
+    await longPressAt(0, 0);
+    // The long press's own finger lifting on the line is not a tap.
+    await act(async () => (selectLine('gamma').onPress as () => void)());
+    expect(session.getState().browse).not.toBeNull();
+    now.mockReturnValue(10_500);
+    mockNative.delete('terminal-selection-menu');
+    await act(async () => (selectLine('gamma').onPress as () => void)());
+    expect(mockNative.get('terminal-selection-menu')).toBeUndefined();
+    expect(session.getState().browse).toBeNull();
+    now.mockRestore();
+  });
+
+  it('starts from the line the finger is on, not from a stale scroll offset', async () => {
+    await mount();
+    const pressed = lineProps(2) as { line: unknown; onPressIn: (line: unknown, x: number) => void };
+    await act(async () => pressed.onPressIn(pressed.line, 5.5 * 7.8));
+    // The offset math would land on the bottom line ("line 119").
+    await longPressAt(0, 0);
+    await act(async () => (mockNative.get('复制选中的文字')!.onPress as () => void)());
+    expect(mockClipboard).toHaveBeenCalledWith('117');
+  });
+
+  it('does not bring a selection back on a screen frozen again later', async () => {
+    await mount();
+    await longPressAt(2, 0);
+    await act(async () => session.resumeLive());
+    mockNative.delete('terminal-selection-menu');
+    await act(async () => session.startBrowsing());
+    expect(mockNative.get('terminal-selection-menu')).toBeUndefined();
+  });
+
+  it('ignores a long press above the text', async () => {
+    await mount(['only line']);
+    await longPressAt(5, 0);
+    expect(session.getState().browse).toBeNull();
+  });
+
+  it('keeps the selection when a drag ends back at the bottom', async () => {
+    await mount();
+    await longPressAt(2, 0);
+    await act(async () => {
+      callback('terminal-output-list', 'onScrollBeginDrag', scroll(0));
+      callback('terminal-output-list', 'onScroll', scroll(30));
+      callback('terminal-output-list', 'onScroll', scroll(0));
+      callback('terminal-output-list', 'onScrollEndDrag', scroll(0));
+    });
+    expect(session.getState().browse).not.toBeNull();
+    await act(async () => (mockNative.get('复制选中的文字')!.onPress as () => void)());
+    expect(mockClipboard).toHaveBeenCalledWith('line');
+    expect(session.getState().browse).toBeNull();
+  });
+
+  it('leaves selection to the browser on the desktop', async () => {
+    mockOS = 'web'; await mount();
+    expect(mockLongPress.enabled).toBe(false);
+    mockOS = 'ios'; await act(async () => root.render(<Harness />));
+    expect(mockLongPress.enabled).toBe(true);
+  });
 });

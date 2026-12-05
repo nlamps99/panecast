@@ -13,11 +13,12 @@ import {
   type TextStyle,
   type ScrollViewInstance,
 } from 'react-native';
-import { GestureDetector, useNativeGesture, usePanGesture, usePinchGesture, useSimultaneousGestures } from 'react-native-gesture-handler';
+import { GestureDetector, useLongPressGesture, useNativeGesture, usePanGesture, usePinchGesture, useSimultaneousGestures } from 'react-native-gesture-handler';
+import * as Haptics from 'expo-haptics';
 
 import type { TerminalSession, TerminalState } from '../session/terminalSession';
 import { DEFAULT_ATTR } from '../terminal/ansi';
-import { LayoutCache, type Span, type VisualLine } from '../terminal/layout';
+import { LayoutCache, type Span } from '../terminal/layout';
 import { cellRuns } from '../terminal/cellRuns';
 import { codePointWidth } from '../terminal/cellWidth';
 import { desktopBridge } from '../platform/desktop';
@@ -35,8 +36,16 @@ import { PROGRAM_ROWS_PER_UNIT, PROGRAM_TOUCH_MAX_QUEUED, programDragTravel, pro
 import { findNeedle, findRanges, firstLineOfRow, markSpans } from '../terminal/find';
 import { matchingRows, plainTerminalRows } from '../terminal/textTools';
 import { screenRepainted } from '../terminal/screenSwitch';
+import {
+  boundaryAtColumn, cellAtColumn, cellTexts, columnOfCell, comparePoints, drawnWidths, orderedSelection, selectionText, wordAt,
+  type SelectionPoint, type TerminalSelection,
+} from '../terminal/selection';
+import * as Clipboard from '../platform/clipboard';
+import { TerminalSelectionLayer, type SelectionGeometry, type SelectionHandle, type SelectionLayerHandle } from './TerminalSelectionLayer';
 
 const SIDE_PADDING = 8;
+/** The inverted list's `paddingTop`: space below its newest line. */
+const LIST_BOTTOM_PADDING = 4;
 
 /**
  * The terminal pane's last measured size. Switching terminals mounts a new
@@ -143,7 +152,39 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
   // One tap handler for every line, so a new `onTap` from the screen does not redraw them all.
   const tapRef = useRef(onTap);
   useLayoutEffect(() => { tapRef.current = onTap; });
-  const tap = useCallback(() => tapRef.current(), []);
+  // A tap while text is selected only ends the selection.
+  const endSelectionRef = useRef<(() => void) | null>(null);
+  // The touch that made a selection can still end as a tap on its line
+  // (the long press does not always cancel the line's own press): ignore it.
+  const longPressing = useRef(false);
+  const longPressEnded = useRef(0);
+  const tap = useCallback(() => {
+    if (longPressing.current || Date.now() - longPressEnded.current < LONG_PRESS_TAP_GUARD_MS) return;
+    if (endSelectionRef.current) endSelectionRef.current();
+    else tapRef.current();
+  }, []);
+  // The line under a finger that is down, from the line itself: a long press
+  // starts there, whatever the last scroll event said about the offset.
+  const pressedLine = useRef<{ line: PositionedLine; x: number; at: number } | null>(null);
+  const pressIn = useCallback((line: PositionedLine, x: number) => { pressedLine.current = { line, x, at: Date.now() }; }, []);
+  const pressOut = useCallback(() => { pressedLine.current = null; }, []);
+  // Phones and tablets: a long press selects text (the desktop selects as in a browser).
+  const nativeSelect = Platform.OS !== 'web';
+  // Kept with what it was made on: rewrapped lines, another terminal, input,
+  // or leaving the frozen screen ends it.
+  const [storedSelection, setStoredSelection] = useState<{ selection: TerminalSelection; key: string; session: TerminalSession; frozen: readonly string[] | null } | null>(null);
+  const selectionRef = useRef<TerminalSelection | null>(null);
+  const wasLiveBeforeSelect = useRef(false);
+  const autoScrollStep = useRef<() => void>(() => {});
+  const longPressHandler = useRef<(x: number, y: number) => void>(() => {});
+  const movingEnd = useRef<SelectionHandle>('end');
+  const selectionLayer = useRef<SelectionLayerHandle>(null);
+  const dragPoint = useRef<{ x: number; y: number } | null>(null);
+  const autoScroll = useRef<ReturnType<typeof setInterval> | null>(null);
+  /** The list's raw offset from the bottom, from every scroll event. */
+  const scrollOffset = useRef(0);
+  const [copyNotice, setCopyNotice] = useState<string | null>(null);
+  const copyNoticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   // The desktop's find bar (⌘F); phones keep the search and copy sheet.
   const inlineFind = !compact && Platform.OS === 'web';
   const [findOpen, setFindOpen] = useState(false);
@@ -213,6 +254,16 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
   const rawColumns = useMemo(() => terminalWrap ? 0 : allRows.reduce((max, row) => Math.max(max, cache.rowColumns(row)), 1), [allRows, terminalWrap, cache]);
   const contentWidth = terminalWrap ? width : Math.max(width, rawColumns * size * MONO_ADVANCE_EM + SIDE_PADDING * 2 + 2);
   const layoutKey = `${terminalWrap}:${columns}:${size}:${viewportHeight}`;
+  const selectionScope = `${terminalWrap}:${columns}:${size}:${state.inputRevision ?? 0}:${active}`;
+  // Back on the live screen the selection is gone for good: a screen frozen
+  // again later counts its rows from another bottom. So is a reloaded one.
+  const [wasFrozen, setWasFrozen] = useState(Boolean(browse));
+  if (wasFrozen !== Boolean(browse)) {
+    setWasFrozen(Boolean(browse));
+    if (!browse && storedSelection) setStoredSelection(null);
+  }
+  const selection = storedSelection && storedSelection.key === selectionScope && storedSelection.session === session
+    && browse && storedSelection.frozen === browse.frozenRows ? storedSelection.selection : null;
 
   const cursor = columns > 0 ? liveCursor(state, rows, (row) => cache.get(row, columns, terminalWrap).length === 1) : null;
   // A cursor on a blank last row keeps that row, which would otherwise be trimmed as padding.
@@ -314,7 +365,7 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
   // lazygit) scrolls itself, like a mouse wheel in any terminal. A wrapped
   // screen taller than the viewport scrolls locally first; only travel past
   // its edge goes to the program, one wheel unit per request.
-  const programTouch = Platform.OS !== 'web' && !desktop && !readOnly && active && !toolsOpen && applicationScroll?.record === false;
+  const programTouch = Platform.OS !== 'web' && !desktop && !readOnly && active && !toolsOpen && !selection && applicationScroll?.record === false;
   const sendProgramTravel = (pixels: number) => {
     const range = Math.max(scrollRange.current, lines.length * lineHeight - viewportHeight, 0);
     const travel = programDragTravel(pixels, lastFromBottom.current, range);
@@ -339,7 +390,28 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
     onUpdate: (event) => sendProgramTravel(event.changeY),
     onDeactivate: (event) => { if (!event.canceled) sendProgramTravel(programFlingTravel(event.velocityY, viewportHeight)); },
   });
-  const viewportGesture = useSimultaneousGestures(pinch, programPan);
+  // A long press selects text. The selection is drawn over the lines, never
+  // by redrawing them: a line redrawn under a held press kept that press
+  // open and swallowed the next tap (on 取消, say). The long press leaves the
+  // line's press alone (cancelling it could reach the next touch instead);
+  // that press ends as a tap on the line, which `tap` ignores.
+  const longPress = useLongPressGesture({
+    runOnJS: true,
+    enabled: nativeSelect,
+    minDuration: 450,
+    maxDistance: 10,
+    cancelsJSResponder: false,
+    simultaneousWith: nativeScroll,
+    onActivate: (event) => {
+      longPressing.current = true;
+      longPressHandler.current(event.x, event.y);
+    },
+    onFinalize: () => {
+      if (longPressing.current) longPressEnded.current = Date.now();
+      longPressing.current = false;
+    },
+  });
+  const viewportGesture = useSimultaneousGestures(pinch, programPan, longPress);
   const flashProgramNotice = (text: string) => {
     setProgramNotice(text);
     if (programNoticeTimer.current) clearTimeout(programNoticeTimer.current);
@@ -409,8 +481,14 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
     }, WEB_SCROLL_END_MS);
   };
 
+  /** Every scroll event, and the drag and momentum ends that carry the final offset. */
+  const noteOffset = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    scrollOffset.current = event.nativeEvent.contentOffset.y;
+    if (selectionRef.current) selectionLayer.current?.sync(scrollOffset.current, terminalWrap ? 0 : horizontalOffset.current);
+  };
   const onScroll = (event: NativeSyntheticEvent<NativeScrollEvent>) => {
     scrollRange.current = Math.max(0, event.nativeEvent.contentSize.height - event.nativeEvent.layoutMeasurement.height);
+    noteOffset(event);
     scheduleScrollEnd();
     if (session.getState().applicationScroll && session.getState().browse?.kind !== 'application' && !toolsOpen) {
       lastFromBottom.current = event.nativeEvent.contentOffset.y;
@@ -470,7 +548,8 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
     const gesture = dragging.current;
     dragging.current = false;
     const current = session.getState();
-    if (gesture && current.browse && !shortHistory.current && !current.restoringReading && !toolsOpen && !findOpen && lastFromBottom.current <= 2) {
+    // A selection keeps the screen frozen until it ends, even back at the bottom.
+    if (gesture && current.browse && !shortHistory.current && !current.restoringReading && !toolsOpen && !findOpen && !selectionRef.current && lastFromBottom.current <= 2) {
       jumpToLive();
       return;
     }
@@ -535,7 +614,15 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
     const id = expandable.get(allRows.length - 1 - line.rowFromBottom);
     if (!id) return undefined;
     let handler = expanders.current.get(id);
-    if (!handler) { handler = () => session.expandRecordItem(id); expanders.current.set(id, handler); }
+    if (!handler) {
+      // As `tap`: not the end of a long press, and a tap with text selected only ends the selection.
+      handler = () => {
+        if (longPressing.current || Date.now() - longPressEnded.current < LONG_PRESS_TAP_GUARD_MS) return;
+        if (endSelectionRef.current) endSelectionRef.current();
+        else session.expandRecordItem(id);
+      };
+      expanders.current.set(id, handler);
+    }
     return handler;
   };
 
@@ -574,6 +661,162 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
   };
   const openTools = () => (inlineFind ? openFind() : openOutput());
   useImperativeHandle(ref, () => ({ openTools, openOutput }));
+
+  // Selection: a long press on a line selects the word under it and freezes
+  // the screen, as reading history does, so live output cannot move the
+  // text. The handles change it; 复制 copies it as the computer's rows.
+  /** Where each cell of a line is drawn: points per cell. */
+  const drawn = (line: PositionedLine) => drawnWidths(cellTexts(line.plain), size, MONO_ADVANCE_EM);
+  const stopAutoScroll = () => {
+    if (autoScroll.current) clearInterval(autoScroll.current);
+    autoScroll.current = null;
+  };
+  const clearSelection = () => {
+    stopAutoScroll();
+    dragPoint.current = null;
+    endSelectionRef.current = null;
+    selectionRef.current = null;
+    setStoredSelection(null);
+  };
+  const endSelection = () => {
+    if (!selectionRef.current) return;
+    clearSelection();
+    // As closing the find bar: opened on the live screen and left there, live again.
+    if (wasLiveBeforeSelect.current && session.getState().browse && (lastFromBottom.current <= 2 || session.getState().applicationScroll?.record === false)) jumpToLive();
+    else savePosition();
+    wasLiveBeforeSelect.current = false;
+  };
+  const choose = (next: TerminalSelection) => {
+    endSelectionRef.current = endSelection;
+    selectionRef.current = next;
+    setStoredSelection({ selection: next, key: selectionScope, session, frozen: session.getState().browse?.frozenRows ?? null });
+  };
+  /** The line at height `y` in the viewport and its index, or null above or below the text. */
+  const lineAt = (y: number) => {
+    const index = Math.floor((viewportHeight - y + scrollOffset.current - LIST_BOTTOM_PADDING) / lineHeight);
+    return lineHeight > 0 && index >= 0 && index < lines.length ? lines[index] : null;
+  };
+  /** Points from the left of the text to `x` in the viewport. */
+  const textX = (x: number) => x + (terminalWrap ? 0 : horizontalOffset.current) - SIDE_PADDING;
+  const startSelection = (x: number, y: number) => {
+    // The press-in of this touch (a fling stopped by the touch gives none).
+    const pressed = pressedLine.current && Date.now() - pressedLine.current.at < PRESSED_LINE_MS ? pressedLine.current : null;
+    const line = pressed?.line ?? lineAt(y);
+    const range = line ? wordAt(line, cellAtColumn(drawn(line), pressed ? pressed.x : textX(x))) : null;
+    if (!line || !range) return;
+    if (!selectionRef.current) wasLiveBeforeSelect.current = !session.getState().browse;
+    session.stopApplicationScroll();
+    session.startBrowsing({ freezeApplication: true });
+    const at = (cell: number): SelectionPoint => ({ row: line.rowFromBottom, segment: line.segmentFromBottom, cell });
+    choose({ start: at(range[0]), end: at(range[1]) });
+    void Haptics.selectionAsync().catch(() => undefined);
+  };
+
+  /** The place between characters at (x, y) in the viewport; above or below the text, its first or last line. */
+  const pointAt = (x: number, y: number): SelectionPoint | null => {
+    if (!lines.length || lineHeight <= 0) return null;
+    const fromBottom = viewportHeight - y + scrollOffset.current - LIST_BOTTOM_PADDING;
+    const line = lines[Math.max(0, Math.min(lines.length - 1, Math.floor(fromBottom / lineHeight)))];
+    return { row: line.rowFromBottom, segment: line.segmentFromBottom, cell: boundaryAtColumn(drawn(line), textX(x)) };
+  };
+  /** How hard a held handle pulls the list: positive at the top edge (older text), negative at the bottom. */
+  const edgePull = (y: number) => {
+    const edge = Math.min(48, viewportHeight / 4);
+    if (y < edge) return Math.min(1, (edge - y) / edge);
+    if (y > viewportHeight - edge) return -Math.min(1, (y - (viewportHeight - edge)) / edge);
+    return 0;
+  };
+  const dragHandle = (handle: SelectionHandle, x: number, y: number) => {
+    const current = selectionRef.current;
+    if (!current) return;
+    if (!dragPoint.current) movingEnd.current = handle;
+    dragPoint.current = { x, y };
+    const point = pointAt(x, y);
+    const fixed = movingEnd.current === 'start' ? current.end : current.start;
+    if (point && comparePoints(point, fixed) !== 0) {
+      // Dragged past the other end: the ends swap.
+      movingEnd.current = comparePoints(point, fixed) < 0 ? 'start' : 'end';
+      const next = orderedSelection(point, fixed);
+      if (comparePoints(next.start, current.start) !== 0 || comparePoints(next.end, current.end) !== 0) choose(next);
+    }
+    // Held near the top or bottom edge, the list keeps moving, as in text views.
+    if (!edgePull(y)) stopAutoScroll();
+    else if (!autoScroll.current) autoScroll.current = setInterval(() => autoScrollStep.current(), AUTO_SCROLL_MS);
+  };
+  const stepAutoScroll = () => {
+    const point = dragPoint.current;
+    const pull = point && selectionRef.current ? edgePull(point.y) : 0;
+    if (!point || !pull) { stopAutoScroll(); return; }
+    const range = Math.max(scrollRange.current, lines.length * lineHeight - viewportHeight, 0);
+    const offset = Math.max(0, Math.min(range, scrollOffset.current + pull * lineHeight));
+    if (offset === scrollOffset.current) return;
+    scrollOffset.current = offset;
+    lastFromBottom.current = offset;
+    requestedOffset.current = null;
+    list.current?.scrollToOffset({ offset, animated: false });
+    selectionLayer.current?.sync(offset, terminalWrap ? 0 : horizontalOffset.current);
+    dragHandle(movingEnd.current, point.x, point.y);
+    if (pull > 0) ensureHistoryRunway();
+  };
+  // A selection that shows (or shows again) starts its layer at the list's offset.
+  useLayoutEffect(() => {
+    if (selection) selectionLayer.current?.sync(scrollOffset.current, terminalWrap ? 0 : horizontalOffset.current);
+  }, [selection, terminalWrap]);
+  useLayoutEffect(() => {
+    selectionRef.current = selection;
+    autoScrollStep.current = stepAutoScroll;
+    longPressHandler.current = startSelection;
+    // Taps end the selection through the newest closure.
+    endSelectionRef.current = selectionRef.current ? endSelection : null;
+  });
+  const dragEnded = () => {
+    stopAutoScroll();
+    dragPoint.current = null;
+  };
+  const selectAll = () => {
+    if (!lines.length) return;
+    const top = lines[lines.length - 1], bottom = lines[0];
+    choose({ start: { row: top.rowFromBottom, segment: top.segmentFromBottom, cell: 0 }, end: { row: bottom.rowFromBottom, segment: bottom.segmentFromBottom, cell: cellTexts(bottom.plain).length } });
+  };
+  const flashCopyNotice = (text: string) => {
+    setCopyNotice(text);
+    if (copyNoticeTimer.current) clearTimeout(copyNoticeTimer.current);
+    copyNoticeTimer.current = setTimeout(() => setCopyNotice(null), 1600);
+  };
+  const copySelection = () => {
+    const current = selectionRef.current;
+    if (!current) return;
+    const text = selectionText(lines, allRows, current);
+    endSelection();
+    if (!text.trim()) { flashCopyNotice('没有选中文字'); return; }
+    // A selection ending at the start of the next line ends in a line break, not another line.
+    const count = text.replace(/\n$/, '').split('\n').length;
+    void Clipboard.setStringAsync(text)
+      .then((ok) => flashCopyNotice(ok ? (count > 1 ? `已复制 ${count} 行` : '已复制') : '复制失败'))
+      .catch(() => flashCopyNotice('复制失败'));
+  };
+  useEffect(() => () => {
+    if (autoScroll.current) clearInterval(autoScroll.current);
+    if (copyNoticeTimer.current) clearTimeout(copyNoticeTimer.current);
+  }, []);
+  const selectionLine = (point: SelectionPoint) => {
+    const first = firstLineOfRow(lines, point.row);
+    const index = first < 0 ? -1 : first + point.segment;
+    return index >= 0 && index < lines.length && lines[index].rowFromBottom === point.row && lines[index].segmentFromBottom === point.segment ? index : -1;
+  };
+  let geometry: SelectionGeometry | null = null;
+  if (selection) {
+    const startIndex = selectionLine(selection.start), endIndex = selectionLine(selection.end);
+    if (startIndex >= 0 && endIndex >= 0) {
+      geometry = {
+        startIndex, endIndex,
+        startX: columnOfCell(drawn(lines[startIndex]), selection.start.cell),
+        endX: columnOfCell(drawn(lines[endIndex]), selection.end.cell),
+      };
+    }
+  }
+  /** How far a line's text reaches, in points: a fully selected line is highlighted that far. */
+  const lineWidth = (index: number) => (index >= 0 && index < lines.length ? drawn(lines[index]).reduce((sum, width) => sum + width, 0) : 0);
 
   // Matches: logical rows, newest first. Each match's lines are marked in the list.
   const needle = findOpen ? findNeedle(findQuery) : '';
@@ -618,7 +861,8 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
   // at the bottom left, shown only while there is something to say; so is the
   // desktop window, whose header holds the tools.
   const floating = compact || toolsInHeader;
-  const historyStatus = !floating || browse;
+  // A selection freezes the screen as browsing does, without its status or 回到底部.
+  const historyStatus = !floating || (browse && !selection);
   const statusText = floating ? styles.floatingStatusText : styles.historyStatusText;
   // Phones: ↑↓ float at the right edge, away from a program's bottom-left
   // mode line; dragging the terminal does the same.
@@ -655,7 +899,7 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
   // Unchanged lines keep their object, key and props, so a screen diff only redraws the lines it changed.
   const renderLine = ({ item }: { item: PositionedLine }) => {
     const match = hitRows.has(item.rowFromBottom);
-    return <TerminalLine line={item} style={lineStyle} size={size} onPress={expanderFor(item) ?? tap}
+    return <TerminalLine line={item} style={lineStyle} size={size} onPress={expanderFor(item) ?? tap} onPressIn={nativeSelect ? pressIn : undefined} onPressOut={nativeSelect ? pressOut : undefined}
       cursor={cursor && item.rowFromBottom === cursor.rowFromBottom && item.segmentFromBottom === 0 ? cursor.column : undefined}
       findNeedle={match ? needle : undefined} findCurrent={match && item.rowFromBottom === currentMatchFromBottom} />;
   };
@@ -680,11 +924,12 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
       onScrollBeginDrag={beginDrag}
       onContentSizeChange={(_, height) => { scrollRange.current = Math.max(0, height - viewportHeight); restoreOffset(); ensureHistoryRunway(); }}
       onLayout={restoreOffset}
-      onScrollEndDrag={settle}
+      onScrollEndDrag={(event) => { noteOffset(event); settle(); }}
       onMomentumScrollBegin={() => { dragging.current = true; }}
-      onMomentumScrollEnd={settle}
+      onMomentumScrollEnd={(event) => { noteOffset(event); settle(); }}
       nestedScrollEnabled
-      scrollEventThrottle={32}
+      // Every frame at 60 Hz: a long press right after a fling finds its line from the last offset.
+      scrollEventThrottle={16}
       alwaysBounceVertical
       keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled"
@@ -695,18 +940,26 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
     </GestureDetector>
   );
 
+  // The selection layer sits beside the viewport, not inside it: holding a
+  // handle or a menu button must not start another long press.
   const viewport = (
+    <View style={[styles.fill, styles.clip]}>
     <GestureDetector gesture={viewportGesture}>
       <View testID="terminal-viewport" style={styles.fill} onLayout={onViewportLayout}>
         {terminalWrap ? terminalList : (
           <ScrollView ref={horizontal} testID="terminal-horizontal-scroll" horizontal directionalLockEnabled nestedScrollEnabled alwaysBounceVertical={false} style={styles.fill}
             contentContainerStyle={{ width: contentWidth, height: viewportHeight }}
-            onScroll={(event) => { horizontalOffset.current = event.nativeEvent.contentOffset.x; scheduleScrollEnd(); }} onScrollEndDrag={savePosition} scrollEventThrottle={32}>
+            onScroll={(event) => { horizontalOffset.current = event.nativeEvent.contentOffset.x; if (selectionRef.current) selectionLayer.current?.sync(scrollOffset.current, horizontalOffset.current); scheduleScrollEnd(); }} onScrollEndDrag={savePosition} scrollEventThrottle={32}>
             <View testID="terminal-raw-frame" style={{ width: contentWidth, height: viewportHeight }}>{terminalList}</View>
           </ScrollView>
         )}
       </View>
     </GestureDetector>
+        {nativeSelect ? <TerminalSelectionLayer ref={selectionLayer} geometry={geometry} lineWidth={lineWidth} lineHeight={lineHeight}
+          inset={SIDE_PADDING} bottomInset={LIST_BOTTOM_PADDING} viewportHeight={viewportHeight}
+          onDrag={dragHandle} onDragEnd={dragEnded} onCopy={copySelection} onSelectAll={selectAll} onCancel={endSelection} /> : null}
+        {copyNotice ? <View style={styles.copyNotice} pointerEvents="none"><Text testID="terminal-copy-notice" style={styles.copyNoticeText}>{copyNotice}</Text></View> : null}
+    </View>
   );
 
   return (
@@ -751,7 +1004,7 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
           </Text>
         </View>
       ) : null}
-      {browse ? (
+      {browse && !selection ? (
         <Pressable style={styles.jump} hitSlop={JUMP_SLOP} onPress={jumpToLive} accessibilityRole="button" accessibilityLabel="回到最新输出">
           <Text style={styles.jumpText}>{browse.liveChanged ? '有新输出' : '回到底部'} ↓</Text>
         </Pressable>
@@ -762,15 +1015,21 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
 }
 
 type LineProps = {
-  line: VisualLine; style: TextStyle; size: number; onPress: () => void; cursor?: number;
+  line: PositionedLine; style: TextStyle; size: number; onPress: () => void; cursor?: number;
+  /** Phones: where a finger is down on the line, for a long press to start from. */
+  onPressIn?: (line: PositionedLine, x: number) => void; onPressOut?: () => void;
   /** Find bar: the normalized query, on lines of matching rows only; `findCurrent` on the selected match. */
   findNeedle?: string; findCurrent?: boolean;
 };
 
-const TerminalLine = memo(function TerminalLine({ line, style, size, onPress, cursor, findNeedle: needle, findCurrent = false }: LineProps) {
+const TerminalLine = memo(function TerminalLine({ line, style, size, onPress, onPressIn, onPressOut, cursor, findNeedle: needle, findCurrent = false }: LineProps) {
   const web = Platform.OS === 'web';
   // react-native-web gives a Text with `onPress` a pointing hand; a click handler keeps the text cursor.
-  const press = (web ? { onClick: onPress } : { onPress }) as object;
+  // No grey press highlight on iOS: a long press selects instead.
+  const press = (web ? { onClick: onPress } : {
+    onPress, onPressOut, suppressHighlighting: true,
+    onPressIn: onPressIn ? (event: { nativeEvent: { locationX: number } }) => onPressIn(line, event.nativeEvent.locationX) : undefined,
+  }) as object;
   const text = { style, ...press, selectable: web, allowFontScaling: false, ...TERMINAL_LINE_DATA };
   if (cursor !== undefined) {
     const { before, at, after } = splitAtCursor(line.spans, cursor);
@@ -878,6 +1137,12 @@ export function splitAtCursor(spans: readonly Span[], column: number): { before:
 
 /** Gestures on the web: a pause in scroll events this long ends one. */
 const WEB_SCROLL_END_MS = 150;
+/** A line pressed this recently is where a long press starts (it takes 450 ms). */
+const PRESSED_LINE_MS = 1500;
+/** A tap on a line this soon after a long press ends belongs to that long press. */
+const LONG_PRESS_TAP_GUARD_MS = 400;
+/** While a selection handle is held at the top or bottom edge, the list moves up to a line this often. */
+const AUTO_SCROLL_MS = 32;
 /** A full repaint is checked once its frames settle, and at most this often. */
 const REPAINT_SETTLE_MS = 250;
 const REPAINT_INTERVAL_MS = 750;
@@ -931,6 +1196,8 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
   },
   floatingStatusText: { flexShrink: 1, color: colors.muted, fontSize: 12, lineHeight: 17 },
+  copyNotice: { position: 'absolute', bottom: 12, alignSelf: 'center', paddingHorizontal: 14, paddingVertical: 7, borderRadius: 16, backgroundColor: colors.surfaceRaised, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
+  copyNoticeText: { color: colors.ink, fontSize: 13 },
   floatingNotice: { maxWidth: '100%', paddingLeft: 10, paddingRight: 10, paddingTop: 6, paddingBottom: 6, borderRadius: 8, backgroundColor: colors.surface, overflow: 'hidden' },
   historyLoad: { paddingHorizontal: 9, paddingVertical: 6, borderRadius: 6, backgroundColor: colors.surfaceRaised },
   historyLoadText: { color: colors.blue, fontSize: 12 },
@@ -938,7 +1205,9 @@ const styles = StyleSheet.create({
   toolsText: { color: colors.muted, fontSize: 12 },
   container: { flex: 1, backgroundColor: colors.canvas },
   fill: { flex: 1, minHeight: 0 },
-  content: { paddingHorizontal: SIDE_PADDING, paddingTop: 4 },
+  // The selection layer draws handles and highlight past the lines on screen.
+  clip: { overflow: 'hidden' },
+  content: { paddingHorizontal: SIDE_PADDING, paddingTop: LIST_BOTTOM_PADDING },
   edge: { minHeight: 48, paddingVertical: 2, alignItems: 'center', justifyContent: 'center' },
   edgeButton: { minHeight: 44, paddingHorizontal: 16, justifyContent: 'center' },
   edgeText: { color: colors.muted, fontSize: 12 },

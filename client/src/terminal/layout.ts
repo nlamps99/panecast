@@ -4,7 +4,8 @@ import { DEFAULT_ATTR, FLAG_HIDDEN, FLAG_INVERSE, parseAnsiRow, type Attr, type 
 export type Span = { text: string; attr: Attr };
 
 /** One line on the phone: a wrapped piece of a terminal row. */
-export type VisualLine = { spans: readonly Span[]; plain: string };
+/** `indent`: blank cells put in front of a continuation line (not in the row's text). */
+export type VisualLine = { spans: readonly Span[]; plain: string; indent?: number };
 
 export const EMPTY_LINE: VisualLine = { spans: [], plain: '' };
 
@@ -315,7 +316,7 @@ function toVisualLine(cells: Cell[], indent = 0): VisualLine {
     if (last && last.attr === cell.attr) last.text += text;
     else spans.push({ text, attr: cell.attr });
   }
-  return { spans, plain };
+  return indent > 0 ? { spans, plain, indent } : { spans, plain };
 }
 
 /**
