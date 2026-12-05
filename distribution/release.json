@@ -260,36 +260,37 @@
     }
   ],
   "desktop": {
-    "version": "0.2.22",
+    "version": "0.2.23",
     "platform": "macOS",
     "architecture": "arm64",
     "framework": "Tauri 2",
-    "file": "panecast-desktop-0.2.22-mac-arm64.dmg",
-    "size": 4692597,
-    "sha256": "d2cf512d6b921b53ba3ad277dca7b184225d48b258cff2395d75cc8889c6b09f",
+    "file": "panecast-desktop-0.2.23-mac-arm64.dmg",
+    "size": 4678539,
+    "sha256": "e802c859b25deddf9be06942522918f69624ec117b5bceac70fe7d322d19d39b",
     "archive": {
-      "file": "panecast-desktop-0.2.22-mac-arm64.zip",
-      "size": 4423486,
-      "sha256": "7f4d5ea69660d233e71222c8e00c5d83783d89539ec1ff8d6ac9a4106e305cbb"
+      "file": "panecast-desktop-0.2.23-mac-arm64.zip",
+      "size": 4408388,
+      "sha256": "5831b4f06f98606693ba855f127b71ac61d0502973a71ac5486dc09302891b8b"
     },
     "installer": {
-      "file": "install-desktop-0.2.22-mac-arm64.sh",
+      "file": "install-desktop-0.2.23-mac-arm64.sh",
       "size": 5632,
-      "sha256": "eb8541d3fa181ff42e6969b824e4dfdcfb5bdc09e1541e877c7efa2714313a08"
+      "sha256": "6819e0a7bec861c9a9a1fb0ee4d75417aaaf4d2f53037097461c3947a0c34ac7"
     },
     "update": {
-      "file": "panecast-desktop-0.2.22-mac-arm64.app.tar.gz",
-      "size": 4418636,
-      "sha256": "f6810bda797894cb899da9dd4800e17a5c44ed990727035b3e73c8a77d3f3462",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaXBkTnBZNVRxQ2VmTTJvdWlZTEFDVzl4dnUxN3R2aEUwOEJ4VjRINEtreHhTYUtUTE9GMkJVdXpNSmNzZnBtWWVpV2M1WWkwRHF6YWo2cUlQSG10SHlMUzEwUW9NYWdZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDg3NDI1CWZpbGU6cGFuZWNhc3QtZGVza3RvcC0wLjIuMjItbWFjLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjIuMjIKaXh2cEhmMWNLOUppWCtCaERpTC90N0N1TnJIQitwSUxyRUgxNmY0YVZiMGxjVkJuRzZsSVVGd2N2ckFjaTVwN1Y1bmFzQ3lUWTlPTXJlNGZOeWtNRGc9PQo="
+      "file": "panecast-desktop-0.2.23-mac-arm64.app.tar.gz",
+      "size": 4403328,
+      "sha256": "71459fb39a9b1152d60d95354d140b5ae63ea68897f7746cecf5285262835fc4",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaXBkTnBZNVRxQ2N3M00ydGhBMzlJMnA4c2gyQzVzUU1nQS9yUTVRZi8xbFFpYWxrWTZlWkt3K2c1L1ZRNFpRQ1c0eTVVQzQzdEdEVlVtaHVacGk2ZW1VQlpCZWVrUWcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDg4MDc5CWZpbGU6cGFuZWNhc3QtZGVza3RvcC0wLjIuMjMtbWFjLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjIuMjMKUS92MDIyM3ZBVTFJU1ZQdXVsRklOLzV2RldVdXN0dXV4K2hkcXFIM2J5eUNRUkFGUGZNSDVicElacmwvODRycUxmd2cxc3QyZE5CQ3E1QlJjYXh3Q2c9PQo="
     },
     "minimumMacOS": "13.0",
     "date": "2026-12-05",
     "notarized": false,
-    "sourceCommit": "acc4975163f93cce3fd2bfdfc2d1bf99c7d3d563",
+    "sourceCommit": "a1adb19d669b5d124e01492a11c3302a8c8f7533",
     "notes": [
-      "侧栏刷新运行状态只取摘要，打开的对话只取变化的部分，切换终端和对话更快，多个 Claude 同时在跑时也不卡",
-      "分享者可以用 panecast share lock 不让访客新建终端"
+      "新的「纯净」模式：只显示你说的话和 Claude 写的文字（标题、列表、代码块正常排版），一串工具调用折成一行灰字，点开看每一步，再点看输出；底部显示正在做什么",
+      "对话模式和纯净模式都不再显示 Claude Code 自己插进来的消息（后台任务通知、本地命令输出），/命令 按原样显示",
+      "浅色主题打开时不再先闪一下深色；文件标签页上按 ⌘F 不再打开终端的搜索"
     ]
   },
   "windows": {
