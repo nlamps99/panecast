@@ -260,37 +260,37 @@
     }
   ],
   "desktop": {
-    "version": "0.2.20",
+    "version": "0.2.21",
     "platform": "macOS",
     "architecture": "arm64",
     "framework": "Tauri 2",
-    "file": "panecast-desktop-0.2.20-mac-arm64.dmg",
-    "size": 4669501,
-    "sha256": "d61a8cd4ef786e8acdf10d4659588a8a73af6d7775d715eb9eca1081e20e6d8c",
+    "file": "panecast-desktop-0.2.21-mac-arm64.dmg",
+    "size": 4681323,
+    "sha256": "d1c9d7f0a4243f5b0e35ccceb7b82ec1855efdd1b5e9917d457e00e36d63fff8",
     "archive": {
-      "file": "panecast-desktop-0.2.20-mac-arm64.zip",
-      "size": 4398684,
-      "sha256": "dfbade14ec08cb94317d01cb3e55e0a710a5f51c14ffc282b5b6b7b9bdd0bd50"
+      "file": "panecast-desktop-0.2.21-mac-arm64.zip",
+      "size": 4411663,
+      "sha256": "2759a63be322801d873a2e59c0d6054f7e6e36f0f3ca59c9b34a1cb8d7198a3a"
     },
     "installer": {
-      "file": "install-desktop-0.2.20-mac-arm64.sh",
+      "file": "install-desktop-0.2.21-mac-arm64.sh",
       "size": 5632,
-      "sha256": "816da3f428f77b0a3bb4e95f8cabe47e52f8b8c649d40b2adcfafaf9cc88c85d"
+      "sha256": "adfbf0adcc18ecb56e7a9a765f55decbfb4f2431ead2d2daf95aa50631830ce4"
     },
     "update": {
-      "file": "panecast-desktop-0.2.20-mac-arm64.app.tar.gz",
-      "size": 4396481,
-      "sha256": "ea6424ba60a60dd30b7543cacc50c0291f03d61891080ea68965d1db46b397a2",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaXBkTnBZNVRxQ2RSNmJ4QlVmMjM5TGhGK3RUN3BKaDA3bFM2TE40YXBiblJYWjZjMnhNR0xYemFZQ3RJOVpyczljWWRHS0RSaEpaNUxUZlVIaHpaOGl5ckQycjRkSGcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDg1MjEwCWZpbGU6cGFuZWNhc3QtZGVza3RvcC0wLjIuMjAtbWFjLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjIuMjAKdU0zdWRRdWRNZmR6a2dQc05VeGJobG00VS9nblhLNXVZdVdZZkZjRm1wekZVcGFxMXdTbjVZT0JUMjZwNWl1cUdENlBDYzd0TmszK2hDaWVvK0hpQWc9PQo="
+      "file": "panecast-desktop-0.2.21-mac-arm64.app.tar.gz",
+      "size": 4407043,
+      "sha256": "c343ebe8f2ae486368ee519d0a072296ffa8229ac1c1b03f787a052e5e52776b",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaXBkTnBZNVRxQ2RZaktVVkFlNjZjNUhJdXJWSWNMQTc1Y1JlYkJBODdheUNJUkhOc3l4SlNhSUNjOVVvNjNEdVRFQjJrck81eEFyM3cvc1NPMWUxbVY1S3VkQ2ViR0FNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDg2OTQzCWZpbGU6cGFuZWNhc3QtZGVza3RvcC0wLjIuMjEtbWFjLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjIuMjEKcEUvUTNxci9MZFZYaXYwTVU2RlVSR2FUZnd3R1Z6MFY4aHlBOGdHd3V5b25YWFZtd204OEpGKzhQSk0wTFllSDVHZXIxMmF1RnZRdU84cVU3eWpvREE9PQo="
     },
     "minimumMacOS": "13.0",
     "date": "2026-12-05",
     "notarized": false,
-    "sourceCommit": "a57b4fe7e75c90abe0d8b81a762d8e8738f29602",
+    "sourceCommit": "a35a2a94e80c8d5fe58fb2eb4e117f043ae02526",
     "notes": [
-      "文件树里单击文件，就在终端上方预览：文本、代码、图片直接显示，网页按原样排版（不运行脚本）；Word、PDF、表格等用「快速查看」",
-      "在终端输出里按住 ⌘ 点击文件路径（如 /Users/…/确认书.html）就能预览，超过 4 MB 的网页也能看",
-      "右键「下载到本电脑」，文件存到「下载/Panecast」"
+      "打开的文件像 VS Code 一样排在终端标签后面：点文件标签看文件，点终端标签回到终端，可以同时开多个",
+      "单击文件（或按住 ⌘ 点击终端里的路径）打开斜体的预览标签，下一次单击会替换它；双击让标签一直保留；⌘W 关闭当前文件标签",
+      "用本机应用打开改到文件页的「打开」按钮和右键菜单"
     ]
   },
   "windows": {
