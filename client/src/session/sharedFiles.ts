@@ -1,7 +1,5 @@
-import { Linking, Platform } from 'react-native';
-
 import type { ConnectionStatus } from '../protocol/connection';
-import { desktopBridge } from '../platform/desktop';
+import { pullLink } from '../platform/pullFile';
 import { describeError, type RpcChannel } from './terminalSession';
 
 /**
@@ -10,7 +8,7 @@ import { describeError, type RpcChannel } from './terminalSession';
  * browser) open it, so Panecast has no viewer of its own.
  */
 export type SharedFile = { path: string; name: string; size: number; mtimeMs: number };
-export type SharedLink = { url: string; name: string; size: number; expiresAt: string };
+export type SharedLink = { url: string; name: string; size: number; expiresAt: string; type?: string };
 export type SharedFilesState = {
   files: SharedFile[];
   /** Files changed since this screen first listed the folder. */
@@ -41,7 +39,7 @@ export function parseSharedLink(value: unknown): SharedLink {
   const v = (value ?? {}) as Record<string, unknown>;
   if (typeof v.url !== 'string' || !/^https:\/\//.test(v.url)) throw new Error('对方电脑返回的下载链接无效');
   return { url: v.url, name: typeof v.name === 'string' && v.name ? v.name : 'file', size: typeof v.size === 'number' ? v.size : 0,
-    expiresAt: typeof v.expires_at === 'string' ? v.expires_at : '' };
+    expiresAt: typeof v.expires_at === 'string' ? v.expires_at : '', ...(typeof v.type === 'string' && /^[\w.+-]+\/[\w.+-]+$/.test(v.type) ? { type: v.type } : {}) };
 }
 
 export function formatSize(bytes: number): string {
@@ -50,20 +48,9 @@ export function formatSize(bytes: number): string {
   return `${(bytes / 1024 / 1024).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`;
 }
 
-/** Opens a link with the platform's own apps. Desktop downloads it and uses the default app. */
-export async function openSharedLink(link: SharedLink, opened?: Window | null): Promise<string> {
-  const desktop = desktopBridge();
-  if (desktop?.openSharedFile) {
-    const result = await desktop.openSharedFile(link.url, link.name);
-    return result.opened ? `已打开：${result.path}` : `已下载到：${result.path}`;
-  }
-  if (Platform.OS === 'web') {
-    // A window opened during the click is not blocked; one opened after the request would be.
-    if (opened && !opened.closed) opened.location.href = link.url; else window.open(link.url, '_blank', 'noopener');
-    return `已在浏览器打开 ${link.name}`;
-  }
-  await Linking.openURL(link.url);
-  return `已打开 ${link.name}`;
+/** Opens a link with the platform's own apps: the Mac app downloads it, a browser opens it, a phone downloads and shows it. */
+export function openSharedLink(link: SharedLink, opened?: Window | null): Promise<string> {
+  return pullLink(link, { opened });
 }
 
 export class SharedFilesStore {
@@ -74,7 +61,7 @@ export class SharedFilesStore {
   private inFlight = false;
   private baseline: Map<string, number> | null = null;
 
-  constructor(private readonly channel: RpcChannel) {}
+  constructor(readonly channel: RpcChannel) {}
 
   getState = (): SharedFilesState => this.state;
 

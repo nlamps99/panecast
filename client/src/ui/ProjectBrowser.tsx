@@ -1,82 +1,95 @@
 import * as Clipboard from '../platform/clipboard';
-import { Image } from 'expo-image';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { parseProjectFile, saveProjectFile, type ProjectFile } from '../input/saveProjectFile';
+import { ProjectFileSource, RemoteFilesStore } from '../session/remoteFiles';
 import { describeError, type RpcChannel, type SurfaceTarget } from '../session/terminalSession';
+import { platformPuller, RemoteFileList } from './RemoteFileList';
 import { Sheet } from './Sheet';
 import { colors, fonts } from './theme';
 
-type Directory = { root: string; path: string; entries: { name: string; directory: boolean; size: number }[]; truncated?: boolean };
 type Diff = { root: string; working: string; staged: string; truncated: boolean };
+
+/** The folder the terminal is in: its files, pulled to this device, and its uncommitted Git changes. */
 export function ProjectBrowser({ target, channel, onClose }: { target: SurfaceTarget; channel: RpcChannel; onClose(): void }) {
   const [tab, setTab] = useState<'files' | 'diff'>('files');
-  const [directory, setDirectory] = useState<Directory | null>(null);
+  const files = useMemo(() => new RemoteFilesStore(new ProjectFileSource(channel, { workspaceId: target.workspaceId, surfaceId: target.surfaceId }), platformPuller),
+    [channel, target.workspaceId, target.surfaceId]);
+  useEffect(() => {
+    void files.open('');
+    return () => files.dispose();
+  }, [files]);
+  return <Sheet visible title="终端目录里的文件" onClose={onClose}>
+    <View style={s.body}>
+      <View style={s.tabs} accessibilityRole="tablist">
+        <Tab label="文件" selected={tab === 'files'} onPress={() => setTab('files')} />
+        <Tab label="Git 改动" selected={tab === 'diff'} onPress={() => setTab('diff')} />
+      </View>
+      {tab === 'files' ? <RemoteFileList store={files} /> : <GitChanges target={target} channel={channel} />}
+    </View>
+  </Sheet>;
+}
+
+function GitChanges({ target, channel }: { target: SurfaceTarget; channel: RpcChannel }) {
   const [diff, setDiff] = useState<Diff | null>(null);
-  const [file, setFile] = useState<ProjectFile | null>(null);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
   const generation = useRef(0);
-  const params = { workspace_id: target.workspaceId, surface_id: target.surfaceId };
-  const read = async (method: string, path = '') => {
-    const token = ++generation.current;
+  const load = (token: number) => channel.call<Diff>('project.diff', { workspace_id: target.workspaceId, surface_id: target.surfaceId, path: '' }, 20_000)
+    .then((result) => { if (token === generation.current) setDiff(result); })
+    .catch((failure: unknown) => { if (token === generation.current) setError(`读取失败：${describeError(failure)}`); })
+    .finally(() => { if (token === generation.current) setBusy(false); });
+  const read = () => {
     setBusy(true); setError('');
-    try {
-      const result = await channel.call(method, { ...params, path }, 20_000);
-      if (token !== generation.current) return;
-      if (method === 'project.list') { setDirectory(result as Directory); setFile(null); }
-      else if (method === 'project.diff') setDiff(result as Diff);
-      else setFile(parseProjectFile(result));
-    } catch (failure) {
-      if (token === generation.current) setError(`读取失败：${describeError(failure)}。这个功能需要更新电脑上的 Panecast。`);
-    } finally { if (token === generation.current) setBusy(false); }
+    void load(++generation.current);
   };
   useEffect(() => {
-    const token = ++generation.current;
-    void channel.call<Directory>('project.list', { workspace_id: target.workspaceId, surface_id: target.surfaceId, path: '' }, 20_000)
-      .then((result) => { if (token === generation.current) setDirectory(result); })
-      .catch((failure: unknown) => { if (token === generation.current) setError(`读取失败：${describeError(failure)}。这个功能需要更新电脑上的 Panecast。`); })
-      .finally(() => { if (token === generation.current) setBusy(false); });
+    void load(++generation.current);
     return () => { generation.current = -1; };
+    // Read once per terminal; 刷新 reads again.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [channel, target.workspaceId, target.surfaceId]);
   const copy = async (text: string) => {
     try { if (!await Clipboard.setStringAsync(text)) setError('复制失败'); }
     catch { setError('复制失败'); }
   };
-  return <Sheet visible title="项目文件与改动" onClose={onClose}>
-    <View style={s.body}>
-      <View style={s.row}>
-        <Button label="文件" onPress={() => { setTab('files'); if (!directory) void read('project.list'); }} />
-        <Button label="Git 改动" onPress={() => { setTab('diff'); void read('project.diff'); }} />
-        <Button label="刷新" onPress={() => void read(tab === 'diff' ? 'project.diff' : 'project.list', directory?.path)} disabled={busy} />
-      </View>
-      <Text selectable style={s.note}>{tab === 'files' ? directory?.root : diff?.root}</Text>
-      {busy ? <ActivityIndicator color={colors.green} /> : null}
-      {error ? <Text style={s.error}>{error}</Text> : null}
-      {tab === 'diff' && diff ? <>
-        <Button label="复制差异" onPress={() => void copy(`未暂存\n${diff.working}\n已暂存\n${diff.staged}`)} />
-        {diff.truncated ? <Text style={s.note}>差异过大，电脑只返回了部分内容。</Text> : null}
-        <DiffText title="未暂存" text={diff.working} /><DiffText title="已暂存" text={diff.staged} />
-      </> : null}
-      {tab === 'files' && file ? <>
-        <Button label="返回文件列表" onPress={() => setFile(null)} />
-        <Text style={s.title}>{file.name} · {Math.ceil(file.size / 1024)} KB</Text>
-        {['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(file.mime_type) ? <Image source={{ uri: `data:${file.mime_type};base64,${file.data_base64}` }} contentFit="contain" style={s.image} /> : null}
-        {file.text !== undefined ? <><Button label="复制文件内容" onPress={() => void copy(file.text!)} /><Text selectable style={s.code}>{file.text.slice(0, 80_000)}</Text>{file.text.length > 80_000 ? <Text style={s.note}>预览显示前 80,000 个字符，保存可获取完整文件。</Text> : null}</> : <Text style={s.note}>可保存到手机，再使用对应应用打开。</Text>}
-        <Button label="保存／分享文件" onPress={() => void saveProjectFile(file).catch((failure: unknown) => setError(failure instanceof Error ? failure.message : '保存失败'))} />
-      </> : tab === 'files' && directory ? <>
-        <Text selectable style={s.title}>{directory.path || '/'}</Text>
-        {directory.path ? <Button label="返回上级" onPress={() => void read('project.list', directory.path.split('/').slice(0, -1).join('/'))} /> : null}
-        {directory.entries.map((entry) => <Pressable key={entry.name} disabled={busy} style={s.entry} onPress={() => void read(entry.directory ? 'project.list' : 'project.read', [directory.path, entry.name].filter(Boolean).join('/'))} accessibilityRole="button"><Text style={s.label}>{entry.directory ? '▸ ' : ''}{entry.name}</Text><Text style={s.note}>{entry.directory ? '文件夹' : `${Math.ceil(entry.size / 1024)} KB`}</Text></Pressable>)}
-        {!directory.entries.length ? <Text style={s.note}>这个目录没有文件</Text> : null}
-        {directory.truncated ? <Text style={s.note}>目录过大，仅显示前 500 项。</Text> : null}
-      </> : null}
+  return <View style={s.diffBody}>
+    <View style={s.row}>
+      <Button label="刷新" onPress={read} disabled={busy} />
+      {diff ? <Button label="复制差异" onPress={() => void copy(`未暂存\n${diff.working}\n已暂存\n${diff.staged}`)} /> : null}
     </View>
-  </Sheet>;
+    {diff?.root ? <Text selectable style={s.note}>{diff.root}</Text> : null}
+    {busy ? <ActivityIndicator color={colors.green} /> : null}
+    {error ? <Text style={s.error}>{error}</Text> : null}
+    {diff ? <>
+      {diff.truncated ? <Text style={s.note}>差异过大，电脑只返回了部分内容。</Text> : null}
+      <DiffText title="未暂存" text={diff.working} /><DiffText title="已暂存" text={diff.staged} />
+    </> : null}
+  </View>;
 }
+
 function DiffText({ title, text }: { title: string; text: string }) {
   return <View style={s.diff}><Text style={s.title}>{title}</Text><Text selectable style={s.code}>{text ? text.slice(0, 80_000).split('\n').map((line, i) => <Text key={i} style={line.startsWith('+') ? s.added : line.startsWith('-') ? s.removed : undefined}>{line}{'\n'}</Text>) : '没有改动'}</Text>{text.length > 80_000 ? <Text style={s.note}>预览已截断，可以复制完整返回内容。</Text> : null}</View>;
 }
+function Tab({ label, selected, onPress }: { label: string; selected: boolean; onPress(): void }) {
+  return <Pressable style={[s.tab, selected && s.tabSelected]} onPress={onPress} accessibilityRole="tab" accessibilityState={{ selected }}>
+    <Text style={[s.label, selected && s.labelSelected]}>{label}</Text>
+  </Pressable>;
+}
 function Button({ label, onPress, disabled }: { label: string; onPress(): void; disabled?: boolean }) { return <Pressable style={s.button} onPress={onPress} disabled={disabled} accessibilityRole="button"><Text style={s.label}>{label}</Text></Pressable>; }
-const s = StyleSheet.create({ body: { padding: 14, gap: 12 }, row: { flexDirection: 'row', gap: 8 }, button: { padding: 10, borderRadius: 8, backgroundColor: colors.surfaceRaised, alignSelf: 'flex-start' }, title: { color: colors.ink, fontSize: 14, fontWeight: '600' }, label: { color: colors.ink, fontSize: 13 }, note: { color: colors.muted, fontSize: 12 }, error: { color: colors.red, fontSize: 13 }, code: { color: colors.inkDim, fontFamily: fonts.mono, fontSize: 12, lineHeight: 18 }, entry: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 12, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.divider }, image: { width: '100%', height: 260 }, diff: { gap: 8 }, added: { color: colors.green }, removed: { color: colors.red } });
+const s = StyleSheet.create({
+  body: { paddingTop: 6, gap: 8 },
+  tabs: { flexDirection: 'row', gap: 4, marginHorizontal: 14, padding: 3, borderRadius: 9, backgroundColor: colors.surfaceSunken, alignSelf: 'flex-start' },
+  tab: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 7 },
+  tabSelected: { backgroundColor: colors.surfaceRaised },
+  labelSelected: { fontWeight: '600' },
+  diffBody: { paddingHorizontal: 14, paddingBottom: 12, gap: 12 },
+  row: { flexDirection: 'row', gap: 8 },
+  button: { padding: 10, borderRadius: 8, backgroundColor: colors.surfaceRaised, alignSelf: 'flex-start' },
+  title: { color: colors.ink, fontSize: 14, fontWeight: '600' },
+  label: { color: colors.ink, fontSize: 13 },
+  note: { color: colors.muted, fontSize: 12 },
+  error: { color: colors.red, fontSize: 13 },
+  code: { color: colors.inkDim, fontFamily: fonts.mono, fontSize: 12, lineHeight: 18 },
+  diff: { gap: 8 }, added: { color: colors.green }, removed: { color: colors.red },
+});

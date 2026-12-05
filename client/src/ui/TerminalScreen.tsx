@@ -475,7 +475,7 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
             accessibilityLabel={`切换到终端 ${item.title}`}
             onPress={() => menu.close(() => { actions.clearError(); session.setTarget({ workspaceId: target.workspaceId, surfaceId: item.id }); })} />
         )) : null}
-        {target ? <SheetRow title={shared ? '分享目录里的文件' : '项目文件与 Git 改动'} detail={shared ? '点文件用本机应用打开' : '浏览目录，查看未提交的改动'} divided={landscape && siblings.length > 1} onPress={() => menu.close(showFiles)} /> : null}
+        {target ? <SheetRow title={shared ? '分享目录里的文件' : '项目文件与 Git 改动'} detail={shared ? '只含分享目录，点文件取回到手机' : '终端所在目录，点文件取回到手机；Git 改动'} divided={landscape && siblings.length > 1} onPress={() => menu.close(showFiles)} /> : null}
         {!chat ? <>
           <SheetRow icon="search" title="搜索 · 复制输出" divided={Boolean(target)} accessibilityLabel="搜索和复制终端输出" onPress={() => menu.close(() => terminalView.current?.openTools())} />
           <SheetRow title="自动折行" detail={terminalWrap ? '按手机宽度折行，续行与上一行的正文对齐' : '保留电脑上的原始列宽，左右滑动查看'}
