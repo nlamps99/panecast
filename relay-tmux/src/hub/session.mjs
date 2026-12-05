@@ -30,8 +30,10 @@ export function cmuxProblem(error) {
 }
 
 export class HubSession extends RelaySession {
-  constructor(registry, config, send, close, notify) {
+  /** `fileLinks`: download links through the broker's file relay (share-files.mjs), for project.file.link. */
+  constructor(registry, config, send, close, notify, { fileLinks = null } = {}) {
     super(registry, config, send, close, notify);
+    this.fileLinks = fileLinks;
     this.registry = registry; this.clients = new Map(); this.savedSubscriptions = new Map(); this.restoreNeeded = new Set(); this.restoring = new Set(); this.retryAt = new Map();
     this.watchedThreads = new Map();
     this.unlisten = registry.onEvent((frame) => {
@@ -173,6 +175,7 @@ export class HubSession extends RelaySession {
       return result;
     }
     if (method === 'terminal.conversation.batch') return this.conversationBatch(p);
+    if (method === 'project.file.link') return this.projectFileLink(p);
     if (!READS.has(method) && !WRITES.has(method)) throw new RpcError('method_not_found', '统一网关不支持这个操作');
     if (method === 'window.list') {
       const lists = await Promise.all(this.terminals().map(async (source) => {
@@ -272,6 +275,26 @@ export class HubSession extends RelaySession {
       result.workspaces = (result.workspaces ?? []).map((w) => ({ ...w, source_id: id, access: source.config.access }));
     }
     return result;
+  }
+
+  /**
+   * A download link for a file of a terminal's folder (project.list's root),
+   * of any size the file relay takes, as a share's guests get for theirs:
+   * project.read carries at most 4 MB in the reply. Only for terminals of this
+   * computer, whose folder the hub reads itself.
+   */
+  async projectFileLink(p) {
+    if (!this.fileLinks) throw new RpcError('file_links_unavailable', '这台电脑没有配置中转服务器，不能发送文件');
+    const { source: id } = targetParams(p);
+    if (!id || !p.workspace_id || !p.surface_id) throw new RpcError('invalid_target', '请选择当前终端');
+    const source = this.registry.get(id);
+    if (!TERMINAL_TYPES.includes(source.config.type) && !(source.config.type === 'cmux' && localConversationSource(source.config.url))) {
+      throw new RpcError('method_not_found', '这个终端来源不支持取文件');
+    }
+    if (typeof p.path !== 'string' || !p.path || p.path.startsWith('/') || p.path.split(/[\\/]/).includes('..')) throw new RpcError('invalid_params', '文件路径无效');
+    const { root } = await this.dispatch('project.list', { source_id: p.source_id, workspace_id: p.workspace_id, surface_id: p.surface_id, path: '' });
+    if (typeof root !== 'string' || !root.startsWith('/')) throw new RpcError('not_found', '终端没有提供项目目录');
+    return this.fileLinks.link(root, p.path, { owner: true });
   }
 
   /**

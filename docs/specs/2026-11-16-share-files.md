@@ -32,6 +32,16 @@
 
 同一版本的文件在链接还剩 10 分钟以上时复用，不重复上传。
 
+### 文件树（2026-12-05）
+
+桌面版右侧的文件树一次只读一个文件夹：`share.dir.list {path}`，`path` 相对分享目录，空字符串是分享目录本身。返回 `{path, entries: [{name, directory, size?, mtime_ms?}], truncated}`，文件夹在前，最多 500 项。
+
+- 和平铺列表一样，不列隐藏项、链接、`node_modules`、`__pycache__`。
+- 路径里任何一级是链接，即使指向分享目录里面，也一律拒绝。
+- 文件夹用 `O_DIRECTORY|O_NOFOLLOW` 打开，读完后再 realpath 一次，并核对 (dev, ino)。
+
+`relay.info` 的 `share.files.tree: true` 表示网关支持这个方法。旧网关上，客户端改用 `share.files.list` 的平铺列表自己拼出树。访客仍然不能调用 `project.*`：分享工作区里的终端，工作目录可能在分享目录外面。
+
 ## 中转服务器
 
 放在 nzx2，不用 COS 也不走 ningzx.cn。实测下载速度：

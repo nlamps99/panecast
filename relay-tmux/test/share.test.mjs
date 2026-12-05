@@ -53,6 +53,7 @@ async function cmux(t) {
       else if (m.params.client_id) fx.reports.set(id, { columns: m.params.viewport_columns, rows: m.params.viewport_rows });
       result = { workspace_id: m.params.workspace_id, surface_id: id, ...(m.params.clear ? {} : grid(id)) };
     }
+    if (m.method === 'project.list') result = { root: fx.projectRoot, path: m.params.path, entries: [] };
     if (m.method === 'surface.create') { const id = `%${100 + fx.created++}`; fx.added[m.params.workspace_id]?.push(id); result = { surface_id: id, workspace_id: m.params.workspace_id, type: 'terminal' }; }
     if (m.method === 'surface.close') fx.closed.add(m.params.surface_id);
     if (m.method === 'surface.subscribe') ws.send(JSON.stringify({ type: 'screen.full', surface_id: m.params.surface_id, rev: 1, rows: ['claude'], cols: 80, rowsCount: 1, cursor: { x: 0, y: 0 } }));
@@ -129,7 +130,7 @@ test('a guest sees one source, one workspace and one terminal', async (t) => {
   assert.deepEqual(sources.sources.map((s) => [s.id, s.name, s.status, s.capabilities.create]), [['cmux', '论文', 'online', false]]);
   assert.equal(JSON.stringify(sources).includes('upstream-secret'), false);
   const info = await relay.call('g', 'relay.info');
-  assert.deepEqual(info.share, { id: 's1', name: '论文', ...own, max_terminals: 5, files: { list: true, links: true, upload: true } });
+  assert.deepEqual(info.share, { id: 's1', name: '论文', ...own, max_terminals: 5, files: { list: true, tree: true, links: true, upload: true } });
   const { windows } = await relay.call('g', 'window.list');
   assert.equal(windows.length, 1);
   const listing = await relay.call('g', 'workspace.list', { window_id: windows[0].id });
@@ -158,7 +159,7 @@ test('a guest cannot reach any other terminal or management call', async (t) => 
     ['workspace.create', { source_id: 'cmux', title: 'x' }], ['workspace.close', { workspace_id: own.workspace_id }], ['surface.close', owners], ['surface.close', other],
     ['surface.create', { workspace_id: other.workspace_id }], ['surface.create', { workspace_id: own.workspace_id, type: 'browser', url: 'https://example.com' }],
     ['surface.create', { workspace_id: own.workspace_id, pane_id: scoped('cmux', '%0') }], ['workspace.rename', { workspace_id: own.workspace_id, title: 'x' }],
-    ['file.upload', { ...other, data_base64: 'aGk=' }], ['notification.create', own], ['project.read', { ...own, path: 'a.txt' }], ['project.list', own], ['agent.threads', { source_id: 'cmux' }],
+    ['file.upload', { ...other, data_base64: 'aGk=' }], ['notification.create', own], ['project.read', { ...own, path: 'a.txt' }], ['project.list', own], ['project.file.link', { ...own, path: 'a.txt' }], ['agent.threads', { source_id: 'cmux' }],
     ['workspace.list', { source_id: 'other' }], ['surface.subscribe', { ...own, pane_id: scoped('cmux', '%0') }],
     ['surface.action', { ...own, action: 'rename', title: '改名' }], ['surface.action', { ...own, action: 'clear_name' }],
   ]) await assert.rejects(relay.call('g', method, params), { code: 'forbidden' }, method);
@@ -458,6 +459,41 @@ test('a guest lists, links and uploads files of the shared directory only', asyn
   const viaLink = await relay.call('g', 'file.upload', { ...own, filename: 'key.txt', data_base64: 'aGk=' });
   assert.equal(viaLink.path, './key (2).txt', 'an existing link is never written through');
   assert.equal(await readFile(join(outside, 'id_rsa'), 'utf8'), 'secret');
+});
+
+test('a guest browses the shared directory one folder at a time and nothing outside it', async (t) => {
+  const outside = await mkdtemp(join(tmpdir(), 'panecast-outside-')); t.after(() => rm(outside, { recursive: true, force: true }));
+  const folder = await realpath(await mkdtemp(join(tmpdir(), 'panecast-shared-'))); t.after(() => rm(folder, { recursive: true, force: true }));
+  await writeFile(join(outside, 'id_rsa'), 'secret');
+  await mkdir(join(folder, '图表')); await writeFile(join(folder, '图表', 'plot.png'), 'png');
+  await writeFile(join(folder, '论文.docx'), 'paper');
+  await mkdir(join(folder, '.claude')); await symlink(outside, join(folder, 'home'));
+  const { relay } = await setup(t, [{ ...SHARE, directory: folder }]);
+  relay.open('g', 'guest-a', { share_id: 's1' });
+  const top = await relay.call('g', 'share.dir.list', {});
+  assert.deepEqual(top.entries.map((e) => [e.name, e.directory]), [['图表', true], ['论文.docx', false]]);
+  assert.equal(top.entries[1].size, 5);
+  assert.deepEqual((await relay.call('g', 'share.dir.list', { path: '图表' })).entries.map((e) => e.name), ['plot.png']);
+  for (const path of ['..', '../', 'home', '.claude', '图表/../..', outside]) {
+    await assert.rejects(relay.call('g', 'share.dir.list', { path }), (error) => ['forbidden', 'not_found'].includes(error.code), path);
+  }
+});
+
+test('the owner gets a download link for a file of a terminal\'s folder, inside it only', async (t) => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'panecast-project-'))); t.after(() => rm(root, { recursive: true, force: true }));
+  const linked = [];
+  const fileLinks = { link: async (folder, path, options) => { linked.push([folder, path, options]); return { url: 'https://files.example/y', name: path, path, size: 1, type: 'x', expires_at: '' }; } };
+  const { relay, upstream } = await setup(t, [SHARE], { fileLinks });
+  upstream.projectRoot = root;
+  relay.open('o', 'owner-phone');
+  const other = { workspace_id: scoped('cmux', '$0'), surface_id: scoped('cmux', '%0') };
+  assert.equal((await relay.call('o', 'project.file.link', { ...other, path: 'out/报告.pdf' })).url, 'https://files.example/y');
+  assert.deepEqual(linked, [[root, 'out/报告.pdf', { owner: true }]], 'the folder is the one project.list names');
+  for (const path of ['', '/etc/hosts', '../x', 'a/../../x']) {
+    await assert.rejects(relay.call('o', 'project.file.link', { ...other, path }), { code: 'invalid_params' }, path);
+  }
+  upstream.projectRoot = undefined;
+  await assert.rejects(relay.call('o', 'project.file.link', { ...other, path: 'a.txt' }), { code: 'not_found' });
 });
 
 test('typing and listing go on while a file is still on its way to the file relay', async (t) => {

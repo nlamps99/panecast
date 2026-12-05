@@ -7,7 +7,7 @@ import { UPLOAD_CHUNK_BYTES } from '../upload.mjs';
 import { HubSession } from './session.mjs';
 import { scoped, scopeResult } from './ids.mjs';
 import { SHARE_MAX_TERMINALS, sharesDirectory, shareTerminalCommand, shareTerminals } from './share.mjs';
-import { listShareFiles, MAX_UPLOAD_BYTES, mimeFor, saveUpload, saveUploadChunk } from './share-files.mjs';
+import { listShareDirectory, listShareFiles, MAX_UPLOAD_BYTES, mimeFor, saveUpload, saveUploadChunk } from './share-files.mjs';
 import { TASK_AGENTS } from './share-tasks.mjs';
 import { shareViewports } from './share-viewport.mjs';
 
@@ -303,7 +303,7 @@ export class GuestSession extends HubSession {
     const own = this.target(share);
     if (method === 'relay.info') {
       const info = { backend: 'hub', protocol_version: 1, sources: [this.info(share)], share: { id: share.id, name: share.name, workspace_id: own.workspace_id, surface_id: own.surface_id,
-        max_terminals: SHARE_MAX_TERMINALS, files: { list: true, links: Boolean(this.fileLinks), upload: true }, ...(share.full === true ? { full: true } : {}), ...(share.network === 'open' ? { network: 'open' } : {}),
+        max_terminals: SHARE_MAX_TERMINALS, files: { list: true, tree: true, links: Boolean(this.fileLinks), upload: true }, ...(share.full === true ? { full: true } : {}), ...(share.network === 'open' ? { network: 'open' } : {}),
         ...(share.tasks === true && this.tasks ? { tasks: true, task_agents: TASK_AGENTS } : {}) } };
       if (p.source_id !== undefined || p.workspace_id !== undefined || p.surface_id !== undefined) {
         this.check(p, own);
@@ -349,6 +349,8 @@ export class GuestSession extends HubSession {
     }
     // Files of the shared directory only. A guest's own apps open the files from a download link.
     if (method === 'share.files.list') return listShareFiles(share.directory);
+    // One folder at a time, for the file tree (share-files.mjs). project.* stays out: a terminal's folder may lie outside the share.
+    if (method === 'share.dir.list') return listShareDirectory(share.directory, p.path ?? '');
     if (method === 'share.file.link') {
       if (!this.fileLinks) throw new RpcError('file_links_unavailable', '这台电脑没有配置中转服务器，不能发送文件');
       return this.fileLinks.link(share.directory, p.path);

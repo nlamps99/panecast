@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { link, mkdir, mkdtemp, readFile, realpath, rm, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { listShareFiles, mimeFor, openInside, ShareFileLinks, uploadName } from '../src/hub/share-files.mjs';
+import { listShareDirectory, listShareFiles, mimeFor, openInside, ShareFileLinks, uploadName } from '../src/hub/share-files.mjs';
 
 async function folder(t) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'panecast-share-files-')));
@@ -47,6 +47,43 @@ test('only regular files inside the directory open', async (t) => {
   }
   await assert.rejects(openInside(root, 'pipe.docx'), { code: 'invalid_params' }, 'a FIFO neither opens nor blocks');
   await assert.rejects(openInside(root, 'missing.docx'), { code: 'not_found' });
+});
+
+test('a folder lists folders first and refuses any way out of the directory', async (t) => {
+  const { root, outside } = await folder(t);
+  await mkdir(join(root, 'b-figures')); await writeFile(join(root, 'b-figures', 'plot.png'), 'png');
+  await mkdir(join(root, 'a-data'));
+  await writeFile(join(root, 'paper 10.tex'), 'ten'); await writeFile(join(root, 'paper 9.tex'), 'nine');
+  await mkdir(join(root, '.claude')); await writeFile(join(root, '.env'), 'x');
+  await mkdir(join(root, 'node_modules'));
+  await symlink(join(outside, 'id_rsa'), join(root, 'key.txt'));
+  await symlink(outside, join(root, 'home'));
+  await symlink(join(root, 'b-figures'), join(root, 'figures-link'));
+  const top = await listShareDirectory(root);
+  assert.deepEqual(top.entries.map((e) => e.name), ['a-data', 'b-figures', 'paper 9.tex', 'paper 10.tex'], 'folders first, numbers in order; no hidden entries or links');
+  assert.deepEqual(top.entries[3], { name: 'paper 10.tex', directory: false, size: 3, mtime_ms: top.entries[3].mtime_ms });
+  assert.equal(top.path, '');
+  const sub = await listShareDirectory(root, 'b-figures/');
+  assert.deepEqual([sub.path, sub.entries.map((e) => e.name)], ['b-figures', ['plot.png']]);
+  for (const path of ['home', 'figures-link', '.claude', 'node_modules', '..', 'b-figures/../..', outside, 'key.txt', 'paper 9.tex', 'a\\b']) {
+    await assert.rejects(listShareDirectory(root, path), (error) => ['forbidden', 'not_found', 'invalid_params'].includes(error.code), path);
+  }
+  await assert.rejects(listShareDirectory(root, 'missing'), { code: 'not_found' });
+});
+
+test('the owner may take hidden and hard-linked files of the folder, but nothing outside it', async (t) => {
+  const { root, outside } = await folder(t);
+  await mkdir(join(root, '.config')); await writeFile(join(root, '.config', 'a.json'), '{}');
+  await link(join(outside, 'id_rsa'), join(root, 'copy.txt'));
+  await symlink(join(outside, 'id_rsa'), join(root, 'key.txt'));
+  for (const path of ['.config/a.json', 'copy.txt']) {
+    const opened = await openInside(root, path, { owner: true });
+    await opened.handle.close();
+    await assert.rejects(openInside(root, path), { code: 'forbidden' }, `a guest still may not take ${path}`);
+  }
+  for (const path of ['key.txt', '../x', join(outside, 'id_rsa')]) {
+    await assert.rejects(openInside(root, path, { owner: true }), (error) => ['forbidden', 'not_found'].includes(error.code), path);
+  }
 });
 
 test('a link is uploaded once per file version and reused', async (t) => {

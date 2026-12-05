@@ -51,6 +51,12 @@ broker。APNs 内容保持通用提示，仅附带工作区、终端和 relay ID
 | `project.list` | `workspace_id, surface_id, path` | `root, path, entries, truncated` |
 | `project.read` | 同上 | `name, mime_type, size, data_base64, text?` |
 | `project.diff` | `workspace_id, surface_id` | `root, working, staged, truncated` |
+| `project.file.link` | `workspace_id, surface_id, path` | `url, name, path, size, type, expires_at` |
+
+`project.file.link`（2026-12-05）由统一网关自己处理：先用 `project.list` 取终端的目录，
+再像分享文件一样把文件传到中转服务，返回 1 小时有效的下载链接，最大 50 MB。只支持这台电脑上
+的终端；没有配置 broker 时返回 `file_links_unavailable`，旧网关返回 `method_not_found`，
+客户端这时改用 `project.read`。
 
 项目文件最多 4 MB，文本预览最多 512 KB；手机长文本预览显示前 80,000 个字符。
 目录最多 500 项，忽略 `.git`、`node_modules`、`.build`。Git 操作禁用外部 diff 和

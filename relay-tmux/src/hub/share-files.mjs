@@ -37,6 +37,7 @@ export function mimeFor(name) {
 }
 
 const outside = () => new RpcError('forbidden', '只能打开分享目录里的文件');
+const MAX_DIRECTORY_ENTRIES = 500;
 
 /** Files under `root`, newest first. Hidden entries, links and tool folders are left out. */
 export async function listShareFiles(root, { limit = 300, scan = 5000, depth = 8 } = {}) {
@@ -65,15 +66,65 @@ export async function listShareFiles(root, { limit = 300, scan = 5000, depth = 8
   return { files: files.slice(0, limit), truncated: truncated || files.length > limit };
 }
 
-/** Opens a regular file inside `root`. `path` is relative to it, or absolute as Claude reports it. */
-export async function openInside(root, path) {
-  if (typeof path !== 'string' || !path || path.length > 4096 || path.includes('\0')) throw new RpcError('invalid_params', '文件路径无效');
+/**
+ * One folder of the shared directory, for a guest's file tree: folders first,
+ * then files, by name. `path` is relative to the directory ('' is the
+ * directory itself). Hidden entries, links and tool folders are left out, as
+ * in the flat listing, and a path through any of them is refused. The folder
+ * is opened without following a final link and checked again after reading,
+ * so one swapped for a link while it was read shows up as changed.
+ */
+export async function listShareDirectory(root, path = '') {
+  if (typeof path !== 'string' || path.length > 4096 || path.includes('\0') || path.includes('\\')) throw new RpcError('invalid_params', '目录路径无效');
+  const parts = path.split('/').filter(Boolean);
+  if (parts.some((part) => part === '..' || part.startsWith('.') || SKIP.has(part))) throw outside();
   const base = await realpath(root).catch(() => { throw new RpcError('not_found', '分享目录不存在'); });
+  let directory = base;
+  // Every step a real folder: a link, even to a folder inside, is not followed.
+  for (const part of parts) {
+    directory = join(directory, part);
+    const info = await lstat(directory).catch(() => null);
+    if (!info) throw new RpcError('not_found', '找不到这个文件夹，可能已被移动或删除');
+    if (!info.isDirectory()) throw outside();
+  }
+  const resolved = await realpath(directory).catch(() => null);
+  if (resolved !== directory) throw outside();
+  let handle;
+  try { handle = await open(directory, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW); }
+  catch (error) { throw error.code === 'ELOOP' || error.code === 'ENOTDIR' ? outside() : new RpcError('not_found', '找不到这个文件夹，可能已被移动或删除'); }
+  let entries, opened;
+  try {
+    opened = await handle.stat();
+    entries = await readdir(directory, { withFileTypes: true });
+  } finally { await handle.close().catch(() => {}); }
+  const again = await realpath(directory).catch(() => null);
+  const named = again === directory ? await stat(directory).catch(() => null) : null;
+  if (!named || named.ino !== opened.ino || named.dev !== opened.dev) throw new RpcError('file_changed', '文件夹正在变化，请稍后再试');
+  const visible = entries.filter((entry) => !entry.name.startsWith('.') && !SKIP.has(entry.name) && (entry.isDirectory() || entry.isFile()));
+  const listed = [];
+  for (const entry of visible.slice(0, MAX_DIRECTORY_ENTRIES)) {
+    if (entry.isDirectory()) { listed.push({ name: entry.name, directory: true }); continue; }
+    const info = await lstat(join(directory, entry.name)).catch(() => null);
+    if (info?.isFile()) listed.push({ name: entry.name, directory: false, size: info.size, mtime_ms: Math.floor(info.mtimeMs) });
+  }
+  listed.sort((a, b) => Number(b.directory) - Number(a.directory) || a.name.localeCompare(b.name, 'zh-Hans-CN', { numeric: true }));
+  return { path: parts.join('/'), entries: listed, truncated: visible.length > MAX_DIRECTORY_ENTRIES };
+}
+
+/**
+ * Opens a regular file inside `root`. `path` is relative to it, or absolute as Claude reports it.
+ * `owner`: the computer's owner asks for a file of a terminal's own folder, so hidden and
+ * hard-linked files are theirs to take; the file must still be inside the folder.
+ */
+export async function openInside(root, path, { owner = false } = {}) {
+  if (typeof path !== 'string' || !path || path.length > 4096 || path.includes('\0')) throw new RpcError('invalid_params', '文件路径无效');
+  const outside = () => new RpcError('forbidden', owner ? '只能取当前项目目录里的文件' : '只能打开分享目录里的文件');
+  const base = await realpath(root).catch(() => { throw new RpcError('not_found', owner ? '项目目录不存在' : '分享目录不存在'); });
   let file;
   try { file = await realpath(isAbsolute(path) ? path : join(base, path)); } catch { throw new RpcError('not_found', '找不到这个文件，可能已被移动或删除'); }
   const rel = relative(base, file);
   if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw outside();
-  if (rel.split(sep).some((part) => part.startsWith('.'))) throw outside();
+  if (!owner && rel.split(sep).some((part) => part.startsWith('.'))) throw outside();
   let handle;
   // Non-blocking, so a FIFO placed in the directory cannot stall the gateway.
   try { handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK); }
@@ -82,7 +133,7 @@ export async function openInside(root, path) {
     const info = await handle.stat();
     if (!info.isFile()) throw new RpcError('invalid_params', '只能打开普通文件');
     // A file hard-linked into the directory could be any file of this user.
-    if (info.nlink > 1) throw outside();
+    if (!owner && info.nlink > 1) throw outside();
     // A parent swapped for a link between the checks and the open shows up here.
     const again = await realpath(file).catch(() => null);
     const named = again === file ? await stat(file).catch(() => null) : null;
@@ -119,12 +170,13 @@ export class ShareFileLinks {
     Object.assign(this, { broker, fetch: fetchImpl, now, maxBytes, cache: new Map(), pending: new Map() });
   }
 
-  async link(root, path) {
-    const opened = await openInside(root, path);
+  /** `owner`: see openInside. */
+  async link(root, path, { owner = false } = {}) {
+    const opened = await openInside(root, path, { owner });
     const { info } = opened;
     let closeHere = true;
     try {
-      if (info.size > this.maxBytes) throw new RpcError('too_large', `文件超过 ${Math.round(this.maxBytes / 1024 / 1024)} MB，请让分享者用别的方式发给你`);
+      if (info.size > this.maxBytes) throw new RpcError('too_large', `文件超过 ${Math.round(this.maxBytes / 1024 / 1024)} MB，${owner ? '请在电脑上直接取' : '请让分享者用别的方式发给你'}`);
       const key = [root, opened.path, info.size, info.mtimeMs, info.ino].join('\0');
       const cached = this.cache.get(key);
       // A link that is still valid for a while is reused: the file has not changed.

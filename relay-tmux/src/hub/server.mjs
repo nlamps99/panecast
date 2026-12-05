@@ -37,7 +37,7 @@ export async function createHub(config, options = {}) {
     allowInboxEvent: (frame) => !frame.payload?.source_id || registry.sources.has(frame.payload.source_id),
     createSession: ({ send, close, notify, meta = {} }) => meta.guest
       ? new GuestSession(registry, effective, send, close, notify, { shares, fileLinks, tasks, viewports, deviceId: meta.deviceId, shareId: meta.guest.shareId })
-      : new HubSession(registry, effective, send, close, notify) });
+      : new HubSession(registry, effective, send, close, notify, { fileLinks }) });
   const supervisor = new SupervisorRuntime(registry, effective, options.supervisor);
   const weixin = new WeixinRuntime(registry, effective, relay.journal, { ...options.weixin, supervisor });
   const monitors = new Map();
