@@ -55,7 +55,7 @@ export function SharedFilesSheet({ store, visible, onClose }: { store: SharedFil
 }
 
 function SharedFolder({ store }: { store: SharedFilesStore }) {
-  const folder = useMemo(() => new RemoteFilesStore(new ShareFileSource(store.channel), platformPuller), [store]);
+  const folder = useMemo(() => new RemoteFilesStore(new ShareFileSource(store.channel), platformPuller, (path) => store.markSeen(path)), [store]);
   useEffect(() => {
     void folder.open('');
     return () => folder.dispose();

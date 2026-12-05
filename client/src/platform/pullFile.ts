@@ -15,28 +15,58 @@ export type PullOptions = {
   opened?: Window | null;
 };
 
-/** One path component that keeps what the user sees (spaces, CJK, brackets) but cannot leave its folder. */
+const utf8Bytes = (char: string) => { const code = char.codePointAt(0)!; return code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4; };
+/** The first characters of `text` that fit in `budget` UTF-8 bytes, never half a character. */
+function fitBytes(text: string, budget: number): string {
+  let out = '', used = 0;
+  for (const char of text) {
+    used += utf8Bytes(char);
+    if (used > budget) break;
+    out += char;
+  }
+  return out;
+}
+
+/**
+ * One path component that keeps what the user sees (spaces, CJK, brackets)
+ * but cannot leave its folder. Long names are cut before the extension to
+ * 200 UTF-8 bytes (Android allows 255 bytes per name).
+ */
 export function localName(name: string): string {
   const clean = String(name).replace(/[\u0000-\u001f\u007f/\\:]/g, '_').replace(/^[.\s]+/, '').trim();
-  return clean.slice(-160) || 'download';
+  if (!clean) return 'download';
+  const dot = clean.lastIndexOf('.');
+  const extension = dot > 0 && clean.length - dot <= 16 ? clean.slice(dot) : '';
+  const stem = clean.slice(0, clean.length - extension.length);
+  const budget = 200 - [...extension].reduce((sum, char) => sum + utf8Bytes(char), 0);
+  return (fitBytes(stem, budget).trimEnd() || 'download') + extension;
 }
 
 const FOLDER = 'panecast-pulled';
+/** Folders of pulls still downloading or on screen: a new pull removes only the others. */
+const active = new Set<string>();
+let sequence = 0;
 
-/** A new folder for each pull, so the file keeps its own name; earlier pulls are removed. */
+/** A new folder for each pull, so the file keeps its own name; finished pulls are removed. */
 function freshFolder(): Directory {
   const root = new Directory(Paths.cache, FOLDER);
-  try { if (root.exists) root.delete(); } catch { /* A file still open elsewhere stays until the next pull. */ }
-  const folder = new Directory(root, String(Date.now()));
+  try {
+    if (root.exists) for (const entry of root.list()) if (!active.has(entry.name)) entry.delete();
+  } catch { /* A file still open elsewhere stays until a later pull. */ }
+  const name = `${Date.now()}-${++sequence}`;
+  active.add(name);
+  const folder = new Directory(root, name);
   folder.create({ intermediates: true, idempotent: true });
   return folder;
 }
+const release = (folder: Directory) => { active.delete(folder.name); };
 
 /** Quick Look on iOS, the viewer app on Android; the share sheet for what neither can show. */
 async function present(file: File, mimeType: string | undefined): Promise<string> {
   try {
-    if (await file.canPreview(mimeType ? { mimeType } : undefined)) {
-      await file.preview();
+    const options = mimeType ? { mimeType } : undefined;
+    if (await file.canPreview(options)) {
+      await file.preview(options);
       return `已取回 ${file.name}`;
     }
   } catch { /* Fall back to the share sheet. */ }
@@ -62,7 +92,8 @@ export async function pullLink(link: PulledLink, options: PullOptions = {}): Pro
     if (opened && !opened.closed) opened.location.href = link.url; else window.open(link.url, '_blank', 'noopener');
     return `已在浏览器打开 ${link.name}`;
   }
-  const target = new File(freshFolder(), localName(link.name));
+  const folder = freshFolder();
+  const target = new File(folder, localName(link.name));
   // The legacy download: the new API reads the finished file's size natively,
   // which crashed the app on iOS (expo-file-system 58.0.13, simulator 26).
   const download = createDownloadResumable(link.url, target.uri, {}, ({ totalBytesWritten, totalBytesExpectedToWrite }) =>
@@ -75,11 +106,15 @@ export async function pullLink(link: PulledLink, options: PullOptions = {}): Pro
     if (options.signal?.aborted) throw new Error('已取消');
     if (!result) throw new Error('下载没有完成，请重试');
     if (result.status < 200 || result.status >= 300) throw new Error(result.status === 404 || result.status === 410 ? '下载链接已过期，请重试' : `下载失败（${result.status}）`);
+    return await present(target, viewerType(link.type));
   } finally {
     options.signal?.removeEventListener('abort', cancel);
+    release(folder);
   }
-  return present(target, link.type);
 }
+
+/** The catch-all type would make Android look for an app for "any file" instead of the file's own kind. */
+const viewerType = (type: string | undefined) => (type && type !== 'application/octet-stream' ? type : undefined);
 
 /** The same for a file read whole through the connection (`project.read`). */
 export async function pullData(data: PulledData): Promise<string> {
@@ -90,8 +125,13 @@ export async function pullData(data: PulledData): Promise<string> {
     a.click();
     return `已下载 ${data.name}`;
   }
-  const file = new File(freshFolder(), localName(data.name));
-  file.create();
-  await file.write(data.data_base64, { encoding: 'base64' });
-  return present(file, data.mime_type === 'application/octet-stream' ? undefined : data.mime_type);
+  const folder = freshFolder();
+  try {
+    const file = new File(folder, localName(data.name));
+    file.create();
+    await file.write(data.data_base64, { encoding: 'base64' });
+    return await present(file, viewerType(data.mime_type));
+  } finally {
+    release(folder);
+  }
 }

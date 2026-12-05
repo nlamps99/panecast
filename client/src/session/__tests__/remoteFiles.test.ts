@@ -106,7 +106,7 @@ describe('the owner’s terminal folder', () => {
     expect(channel.calls.map((c) => c.method)).toEqual(['project.file.link', 'project.read', 'project.read']);
     expect(pull.pulled).toEqual(['data:a.pdf', 'data:b.pdf']);
     await store.pull(entry('big.zip', 5 * 1024 * 1024));
-    expect(store.getState().message).toEqual({ text: '没能取回 big.zip：电脑上的 Panecast 需要更新，才能取回超过 4 MB 的文件', error: true });
+    expect(store.getState().message).toEqual({ text: '没能取回 big.zip：电脑上的 Panecast 需要更新，只能取回 4 MB 以内的文件', error: true });
     expect(channel.calls).toHaveLength(3);
   });
 
@@ -135,6 +135,57 @@ describe('the owner’s terminal folder', () => {
     release({ path: 'slow', entries: [] });
     await slow;
     expect(store.getState().listing?.path).toBe('fast');
+  });
+
+  it('says why links are missing when updating would not help', async () => {
+    const channel = new FakeChannel({ 'project.file.link': () => { throw new RpcCallError('file_links_unavailable', '这台电脑没有配置中转服务器，不能发送文件'); } });
+    const store = new RemoteFilesStore(new ProjectFileSource(channel, target), puller());
+    await store.pull(entry('big.zip', 5 * 1024 * 1024));
+    expect(store.getState().message?.text).toBe('没能取回 big.zip：这台电脑没有连接中转服务器，只能取回 4 MB 以内的文件');
+    expect(await store.link(entry('a.pdf'))).toBeNull();
+    expect(store.getState()).toMatchObject({ linking: null, message: { text: '不能生成下载链接：这台电脑没有连接中转服务器', error: true } });
+  });
+
+  it('cancels at once while the computer is still preparing the link', async () => {
+    const channel = new FakeChannel({ 'project.file.link': () => new Promise(() => {}) });
+    const pulled: string[] = [];
+    const store = new RemoteFilesStore(new ProjectFileSource(channel, target), puller(), (path) => pulled.push(path));
+    const pulling = store.pull(entry('huge.mov', 40 * 1024 * 1024));
+    expect(store.getState().pulling?.phase).toBe('link');
+    store.cancelPull();
+    await pulling;
+    expect(store.getState()).toMatchObject({ pulling: null, message: { text: '已取消', error: false } });
+    expect(pulled).toEqual([]);
+  });
+
+  it('reports pulled files and throttles progress', async () => {
+    const channel = new FakeChannel({ 'project.file.link': () => link('a.pdf', 100) });
+    const pulled: string[] = [];
+    let updates = 0;
+    const store = new RemoteFilesStore(new ProjectFileSource(channel, target), {
+      link: async (_l, { onProgress }) => { for (let i = 1; i <= 100; i++) onProgress(i, 100); return 'ok'; },
+      data: async () => '',
+    }, (path) => pulled.push(path));
+    store.subscribe(() => { if (store.getState().pulling?.phase === 'download') updates++; });
+    await store.pull(entry('a.pdf', 100));
+    // The phase change, the first chunk and the last one.
+    expect(updates).toBe(3);
+    expect(pulled).toEqual(['a.pdf']);
+  });
+
+  it('retries the folder that failed, not the one on screen', async () => {
+    let fail = true;
+    const channel = new FakeChannel({ 'project.list': ({ path }) => {
+      if (path === 'out' && fail) throw new RpcCallError('not_found', '目录不存在');
+      return { path, entries: [] };
+    } });
+    const store = new RemoteFilesStore(new ProjectFileSource(channel, target), puller());
+    await store.open('');
+    await store.open('out');
+    expect(store.getState()).toMatchObject({ error: '读取失败：目录不存在', listing: { path: '' } });
+    fail = false;
+    await store.retry();
+    expect(store.getState()).toMatchObject({ error: null, listing: { path: 'out' } });
   });
 
   it('cancels a pull', async () => {

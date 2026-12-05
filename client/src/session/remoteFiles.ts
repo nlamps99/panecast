@@ -87,6 +87,16 @@ export function linksUnavailable(error: unknown): boolean {
   return code === 'internal_error' && /不支持/.test(String((error as Error).message));
 }
 
+/** Why links are missing, in words that say what would help. */
+function noLinksReason(error: unknown): string {
+  const code = errorCode(error);
+  if (code === 'file_links_unavailable') return '这台电脑没有连接中转服务器';
+  // The gateway before links answers its generic refusal; a source it cannot read files of says so itself.
+  if (code === 'method_not_found' && /统一网关不支持这个操作/.test(String((error as Error).message))) return '电脑上的 Panecast 需要更新';
+  if (code === 'internal_error') return '电脑上的 Panecast 需要更新';
+  return describeError(error);
+}
+
 /** The folder the owner's terminal is in. */
 export class ProjectFileSource implements RemoteFileSource {
   readonly rootLabel = '终端目录';
@@ -138,6 +148,8 @@ export type RemoteFilesState = {
   error: string | null;
   /** The file being pulled, and how far. */
   pulling: PullProgress | null;
+  /** The file whose download link is being made for 链接. */
+  linking: string | null;
   /** A text file shown in place of the listing. */
   preview: { entry: RemoteEntry; file: ProjectFile } | null;
   message: { text: string; error: boolean } | null;
@@ -150,14 +162,18 @@ export type Puller = {
 
 /** One folder at a time, with the file being pulled. */
 export class RemoteFilesStore {
-  private state: RemoteFilesState = { listing: null, loading: false, error: null, pulling: null, preview: null, message: null };
+  private state: RemoteFilesState = { listing: null, loading: false, error: null, pulling: null, linking: null, preview: null, message: null };
   private listeners = new Set<() => void>();
   private generation = 0;
   private abort: AbortController | null = null;
-  /** Set once the computer turns out not to hand out links: small files are read whole from then on. */
-  private noLinks = false;
+  /** Why the computer hands out no links, once it turns out so: small files are read whole from then on. */
+  private noLinks: string | null = null;
+  /** The folder last asked for, which 重试 asks for again. */
+  private requested = '';
+  private progressAt = 0;
 
-  constructor(readonly source: RemoteFileSource, private readonly puller: Puller) {}
+  /** `onPulled`: a file reached this device (the shared files bar clears its 刚改过 mark). */
+  constructor(readonly source: RemoteFileSource, private readonly puller: Puller, private readonly onPulled?: (path: string) => void) {}
 
   getState = (): RemoteFilesState => this.state;
   subscribe = (listener: () => void): (() => void) => {
@@ -171,6 +187,7 @@ export class RemoteFilesStore {
 
   async open(path = ''): Promise<void> {
     const token = ++this.generation;
+    this.requested = path;
     this.set({ loading: true, error: null, preview: null });
     try {
       const listing = await this.source.list(path);
@@ -184,6 +201,8 @@ export class RemoteFilesStore {
   }
 
   refresh(): Promise<void> { return this.open(this.state.listing?.path ?? ''); }
+  /** The folder that failed to open, or the one on screen. */
+  retry(): Promise<void> { return this.open(this.state.error ? this.requested : this.state.listing?.path ?? ''); }
 
   /** The folder above, or nothing at the top. */
   up(): Promise<void> | null {
@@ -211,29 +230,34 @@ export class RemoteFilesStore {
     if (this.state.pulling || entry.directory) return;
     const abort = new AbortController();
     this.abort = abort;
+    // The computer may take minutes to prepare a large file: 取消 must not wait for it.
+    const cancelled = new Promise<never>((_resolve, reject) => abort.signal.addEventListener('abort', () => reject(new Error('已取消')), { once: true }));
+    cancelled.catch(() => {});
+    const unlessCancelled = <T,>(work: Promise<T>) => Promise.race([work, cancelled]);
     this.set({ pulling: { path: entry.path, name: entry.name, received: 0, total: entry.size, phase: 'link' }, message: null });
     try {
       let text: string;
-      const link = this.noLinks ? null : await this.source.link(entry.path).catch((error: unknown) => {
+      const link = this.noLinks !== null ? null : await unlessCancelled(this.source.link(entry.path).catch((error: unknown) => {
         if (!this.source.canRead || !linksUnavailable(error)) throw error;
-        this.noLinks = true;
+        this.noLinks = noLinksReason(error);
         return null;
-      });
+      }));
       if (abort.signal.aborted) throw new Error('已取消');
       if (link) {
         this.set({ pulling: { path: entry.path, name: entry.name, received: 0, total: link.size || entry.size, phase: 'download' } });
         text = await this.puller.link(link, {
           signal: abort.signal, opened,
-          onProgress: (received, total) => { if (this.state.pulling?.path === entry.path) this.set({ pulling: { ...this.state.pulling, received, total } }); },
+          onProgress: (received, total) => this.progress(entry.path, received, total),
         });
       } else {
         opened?.close();
-        if (entry.size > READ_MAX_BYTES) throw new Error('电脑上的 Panecast 需要更新，才能取回超过 4 MB 的文件');
-        const file = await this.source.read(entry.path);
+        if (entry.size > READ_MAX_BYTES) throw new Error(`${this.noLinks}，只能取回 4 MB 以内的文件`);
+        const file = await unlessCancelled(this.source.read(entry.path));
         if (abort.signal.aborted) throw new Error('已取消');
         text = await this.puller.data(file);
       }
       this.set({ pulling: null, message: { text, error: false } });
+      this.onPulled?.(entry.path);
     } catch (error) {
       opened?.close();
       const text = abort.signal.aborted ? '已取消' : `没能取回 ${entry.name}：${describeError(error)}`;
@@ -243,14 +267,28 @@ export class RemoteFilesStore {
     }
   }
 
+  /** At most ten updates a second: every row re-renders with each. */
+  private progress(path: string, received: number, total: number): void {
+    const pulling = this.state.pulling;
+    if (pulling?.path !== path) return;
+    const now = Date.now();
+    if (received < total && now - this.progressAt < 100) return;
+    this.progressAt = now;
+    this.set({ pulling: { ...pulling, received, total } });
+  }
+
   cancelPull(): void { this.abort?.abort(); }
 
   /** The download link alone, to paste somewhere else. */
   async link(entry: RemoteEntry): Promise<SharedLink | null> {
+    if (this.state.linking) return null;
+    this.set({ linking: entry.path, message: { text: `电脑正在准备 ${entry.name} 的下载链接…`, error: false } });
     try {
-      return await this.source.link(entry.path);
+      const link = await this.source.link(entry.path);
+      this.set({ linking: null, message: null });
+      return link;
     } catch (error) {
-      this.set({ message: { text: linksUnavailable(error) ? '这台电脑不能生成下载链接（需要更新 Panecast 或连接中转服务器）' : `没能生成链接：${describeError(error)}`, error: true } });
+      this.set({ linking: null, message: { text: linksUnavailable(error) ? `不能生成下载链接：${noLinksReason(error)}` : `没能生成链接：${describeError(error)}`, error: true } });
       return null;
     }
   }

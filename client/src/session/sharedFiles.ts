@@ -49,8 +49,8 @@ export function formatSize(bytes: number): string {
 }
 
 /** Opens a link with the platform's own apps: the Mac app downloads it, a browser opens it, a phone downloads and shows it. */
-export function openSharedLink(link: SharedLink, opened?: Window | null): Promise<string> {
-  return pullLink(link, { opened });
+export function openSharedLink(link: SharedLink, opened?: Window | null, signal?: AbortSignal): Promise<string> {
+  return pullLink(link, { opened, signal });
 }
 
 export class SharedFilesStore {
@@ -58,6 +58,8 @@ export class SharedFilesStore {
   private listeners = new Set<() => void>();
   private timer: ReturnType<typeof setInterval> | null = null;
   private unsubscribeStatus: (() => void) | null = null;
+  /** A pull from the bar, stopped when the terminal leaves the screen so its preview cannot appear elsewhere. */
+  private pull: AbortController | null = null;
   private inFlight = false;
   private baseline: Map<string, number> | null = null;
 
@@ -87,6 +89,7 @@ export class SharedFilesStore {
     this.timer = null;
     this.unsubscribeStatus?.();
     this.unsubscribeStatus = null;
+    this.pull?.abort();
   }
 
   async refresh(): Promise<void> {
@@ -109,18 +112,31 @@ export class SharedFilesStore {
 
   /** Asks the shared computer for a link, then opens it. `opened` is a browser window made during the click. */
   async open(file: SharedFile, opened?: Window | null): Promise<void> {
-    if (this.state.busy) return;
+    if (this.state.busy) { opened?.close(); return; }
+    const pull = new AbortController();
+    this.pull = pull;
     this.set({ busy: file.path, message: { text: `正在从对方电脑取回 ${file.name}（${formatSize(file.size)}）…`, error: false } });
     try {
       const link = parseSharedLink(await this.channel.call('share.file.link', { path: file.path }, LINK_TIMEOUT_MS));
-      const text = await openSharedLink(link, opened);
+      if (pull.signal.aborted) throw new Error('已取消');
+      const text = await openSharedLink(link, opened, pull.signal);
       const changed = { ...this.state.changed };
       delete changed[file.path];
       this.set({ busy: null, changed, message: { text, error: false } });
     } catch (error) {
       opened?.close();
-      this.set({ busy: null, message: { text: `没能打开 ${file.name}：${describeError(error)}`, error: true } });
+      this.set({ busy: null, message: pull.signal.aborted ? null : { text: `没能打开 ${file.name}：${describeError(error)}`, error: true } });
+    } finally {
+      if (this.pull === pull) this.pull = null;
     }
+  }
+
+  /** A file opened elsewhere (the folder sheet) loses its 刚改过 mark. */
+  markSeen(path: string): void {
+    if (!this.state.changed[path]) return;
+    const changed = { ...this.state.changed };
+    delete changed[path];
+    this.set({ changed });
   }
 
   /** The link alone, to paste into a chat or a browser. */

@@ -23,6 +23,7 @@ async function copyLink(store: RemoteFilesStore, entry: RemoteEntry): Promise<vo
 
 /** In a browser, a window opened during the tap survives the wait for the link. */
 function pull(store: RemoteFilesStore, entry: RemoteEntry): void {
+  if (store.getState().pulling) return;
   const placeholder = Platform.OS === 'web' && !desktopBridge() ? window.open('', '_blank') : null;
   void store.pull(entry, placeholder);
 }
@@ -38,7 +39,7 @@ function progressText(name: string, phase: 'link' | 'download', received: number
  * first, with its contents to copy.
  */
 export function RemoteFileList({ store }: { store: RemoteFilesStore }) {
-  const { listing, loading, error, pulling, preview } = useStore(store);
+  const { listing, loading, error, pulling, linking, preview } = useStore(store);
   const { source } = store;
   const path = listing?.path ?? '';
   const crumbs = path ? path.split('/') : [];
@@ -80,7 +81,7 @@ export function RemoteFileList({ store }: { store: RemoteFilesStore }) {
     <Status store={store} />
     {error ? <View style={s.errorRow}>
       <Text style={s.error}>{error}</Text>
-      <Button label="重试" onPress={() => void store.refresh()} />
+      <Button label="重试" onPress={() => void store.retry()} />
     </View> : null}
     {loading && !listing ? <ActivityIndicator color={colors.green} style={s.loading} /> : null}
     {listing ? <View style={loading && s.dim}>
@@ -95,7 +96,7 @@ export function RemoteFileList({ store }: { store: RemoteFilesStore }) {
             <Text style={s.name} numberOfLines={1}>{entry.name}</Text>
             <Text style={s.chevron}>›</Text>
           </Pressable>
-        : <FileRow key={entry.path} entry={entry} busy={pulling?.path === entry.path} disabled={pulling !== null}
+        : <FileRow key={entry.path} entry={entry} busy={pulling?.path === entry.path} disabled={pulling !== null} linking={linking === entry.path} linkDisabled={pulling !== null || linking !== null}
             onPress={() => tapFile(entry)} onCopyLink={() => void copyLink(store, entry)} />)}
       {listing.entries.length === 0 ? <Text style={s.note}>这个文件夹是空的。</Text> : null}
       {listing.flat ? <Text style={s.note}>对方电脑上的 Panecast 较旧，只列出最近改动的文件，不能按文件夹浏览。</Text> : null}
@@ -105,7 +106,7 @@ export function RemoteFileList({ store }: { store: RemoteFilesStore }) {
   </View>;
 }
 
-function FileRow({ entry, busy, disabled, onPress, onCopyLink }: { entry: RemoteEntry; busy: boolean; disabled: boolean; onPress(): void; onCopyLink(): void }) {
+function FileRow({ entry, busy, disabled, linking, linkDisabled, onPress, onCopyLink }: { entry: RemoteEntry; busy: boolean; disabled: boolean; linking: boolean; linkDisabled: boolean; onPress(): void; onCopyLink(): void }) {
   const [label, color] = fileKind(entry.name);
   const detail = [formatSize(entry.size), entry.mtimeMs !== null ? fileTime(entry.mtimeMs) : ''].filter(Boolean).join(' · ');
   return <View style={s.entry}>
@@ -117,8 +118,9 @@ function FileRow({ entry, busy, disabled, onPress, onCopyLink }: { entry: Remote
         <Text style={s.detail} numberOfLines={1}>{detail}</Text>
       </View>
     </Pressable>
-    <Pressable onPress={onCopyLink} disabled={disabled} hitSlop={6} style={s.copy} accessibilityRole="button" accessibilityLabel={`复制 ${entry.name} 的下载链接`}>
-      <Text style={[s.link, disabled && s.dim]}>链接</Text>
+    <Pressable onPress={onCopyLink} disabled={linkDisabled} hitSlop={6} style={s.copy} accessibilityRole="button" accessibilityLabel={`复制 ${entry.name} 的下载链接`}
+      accessibilityState={{ busy: linking, disabled: linkDisabled }}>
+      {linking ? <ActivityIndicator size="small" color={colors.blue} /> : <Text style={[s.link, linkDisabled && s.dim]}>链接</Text>}
     </Pressable>
   </View>;
 }

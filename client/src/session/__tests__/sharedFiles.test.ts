@@ -63,6 +63,32 @@ describe('shared files', () => {
     expect(store.getState()).toMatchObject({ busy: null, changed: {}, message: { text: '已打开：/Users/me/Downloads/Panecast/a.pdf', error: false } });
   });
 
+  it('drops a pull from the bar when the terminal leaves the screen, and clears marks opened elsewhere', async () => {
+    const opened: string[] = [];
+    (window as unknown as { panecastDesktop: unknown }).panecastDesktop = {
+      version: 1, openSharedFile: async (url: string) => { opened.push(url); return { path: '/x', opened: true }; },
+    };
+    const channel = new FakeChannel();
+    let answer: (value: unknown) => void = () => {};
+    channel.call = (async (method: string) => {
+      if (method === 'share.files.list') return { files: channel.files };
+      return new Promise((resolve) => { answer = resolve as (value: unknown) => void; });
+    }) as typeof channel.call;
+    const store = new SharedFilesStore(channel);
+    channel.files = [file('a.pdf', 1)];
+    await store.refresh();
+    channel.files = [file('a.pdf', 2)];
+    await store.refresh();
+    const pulling = store.open({ path: 'a.pdf', name: 'a.pdf', size: 10, mtimeMs: 2 });
+    store.stop();
+    answer(channel.linkResult);
+    await pulling;
+    expect(opened).toEqual([]);
+    expect(store.getState()).toMatchObject({ busy: null, message: null, changed: { 'a.pdf': true } });
+    store.markSeen('a.pdf');
+    expect(store.getState().changed).toEqual({});
+  });
+
   it('explains failures and stops polling an old gateway', async () => {
     const channel = new FakeChannel();
     const store = new SharedFilesStore(channel);
