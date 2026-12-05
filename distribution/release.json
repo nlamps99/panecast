@@ -260,37 +260,37 @@
     }
   ],
   "desktop": {
-    "version": "0.2.23",
+    "version": "0.2.24",
     "platform": "macOS",
     "architecture": "arm64",
     "framework": "Tauri 2",
-    "file": "panecast-desktop-0.2.23-mac-arm64.dmg",
-    "size": 4678539,
-    "sha256": "e802c859b25deddf9be06942522918f69624ec117b5bceac70fe7d322d19d39b",
+    "file": "panecast-desktop-0.2.24-mac-arm64.dmg",
+    "size": 4713069,
+    "sha256": "ac4445cbbf39dca3dfef4a74f922cd12393d03385306244ea1be4d1b267fbdd4",
     "archive": {
-      "file": "panecast-desktop-0.2.23-mac-arm64.zip",
-      "size": 4408388,
-      "sha256": "5831b4f06f98606693ba855f127b71ac61d0502973a71ac5486dc09302891b8b"
+      "file": "panecast-desktop-0.2.24-mac-arm64.zip",
+      "size": 4442012,
+      "sha256": "8136d8b365618d640ab7beeabd526895ea08fca6992f87efee1cf0cf703f29e7"
     },
     "installer": {
-      "file": "install-desktop-0.2.23-mac-arm64.sh",
+      "file": "install-desktop-0.2.24-mac-arm64.sh",
       "size": 5632,
-      "sha256": "6819e0a7bec861c9a9a1fb0ee4d75417aaaf4d2f53037097461c3947a0c34ac7"
+      "sha256": "4c558f555765756fda05349089f8d4fea108ea85606818104a4b212cbf2e4649"
     },
     "update": {
-      "file": "panecast-desktop-0.2.23-mac-arm64.app.tar.gz",
-      "size": 4403328,
-      "sha256": "71459fb39a9b1152d60d95354d140b5ae63ea68897f7746cecf5285262835fc4",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaXBkTnBZNVRxQ2N3M00ydGhBMzlJMnA4c2gyQzVzUU1nQS9yUTVRZi8xbFFpYWxrWTZlWkt3K2c1L1ZRNFpRQ1c0eTVVQzQzdEdEVlVtaHVacGk2ZW1VQlpCZWVrUWcwPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDg4MDc5CWZpbGU6cGFuZWNhc3QtZGVza3RvcC0wLjIuMjMtbWFjLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjIuMjMKUS92MDIyM3ZBVTFJU1ZQdXVsRklOLzV2RldVdXN0dXV4K2hkcXFIM2J5eUNRUkFGUGZNSDVicElacmwvODRycUxmd2cxc3QyZE5CQ3E1QlJjYXh3Q2c9PQo="
+      "file": "panecast-desktop-0.2.24-mac-arm64.app.tar.gz",
+      "size": 4437391,
+      "sha256": "320f4d7fcb787867c1492f4477b88baa3fd5ed5c6161b24d379a4c94a727471f",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaXBkTnBZNVRxQ1NjdU9oeVg2ZjJWQlhWVnhuQURwNzJaRFhGZ2dqY2pjVXZXRTREWGczZCtVeFNITFg2ektUeHhaL2x6KzNMUVhqcHl1UmxEeERnREhRRHhscHJ4VFFzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDg4OTU0CWZpbGU6cGFuZWNhc3QtZGVza3RvcC0wLjIuMjQtbWFjLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjIuMjQKemxBNUl4OElPdnJ6ckMxcit0UVdaeXNwaEJHeklCbGJDM0FnWE91bTdUWFFyeW1xZ0dVWk9nRHNCc3BVSTBDTVB4Wkp3KzB0UklabFhEdlNmM3lqQ2c9PQo="
     },
     "minimumMacOS": "13.0",
     "date": "2026-12-05",
     "notarized": false,
-    "sourceCommit": "a1adb19d669b5d124e01492a11c3302a8c8f7533",
+    "sourceCommit": "cfb313e6c9e4e8d074e7f3cdab1fa8c18c26977b",
     "notes": [
-      "新的「纯净」模式：只显示你说的话和 Claude 写的文字（标题、列表、代码块正常排版），一串工具调用折成一行灰字，点开看每一步，再点看输出；底部显示正在做什么",
-      "对话模式和纯净模式都不再显示 Claude Code 自己插进来的消息（后台任务通知、本地命令输出），/命令 按原样显示",
-      "浅色主题打开时不再先闪一下深色；文件标签页上按 ⌘F 不再打开终端的搜索"
+      "新增「外观」设置（设置 → 外观）：六套主题，夜蓝、纯黑、暗紫、浅色、暖纸、豆沙绿，整个界面一起换色",
+      "终端可以单独选背景色、文字色、字体（Geist Mono 或系统等宽）和行距，改了马上生效；对话模式的文字大小也能调",
+      "浅色背景下，Claude Code、git 等按深色终端配色的淡色字和深色色块会自动调成看得清的颜色"
     ]
   },
   "windows": {
