@@ -19,7 +19,7 @@ const SAMPLE: Run[][] = [
   [['+ const theme = themeById(id);', intern(ansi(2), rgb(0x1f3d2b), 0)]],
   [['- const theme = NIGHT;', intern(ansi(1), rgb(0x4a1f24), 0)]],
   [['✓ 1035 项测试通过', intern(rgb(0x999999), null, 0)], ['  ', null], ['ctrl+o 展开', intern(null, null, FLAG_DIM)]],
-  [['提示：', intern(ansi(3), null, 0)], ['双指捏合也能调整字号', null]],
+  [['提示：', intern(ansi(3), null, 0)], ['颜色和字体改了马上生效', null]],
   [['> ', null]],
 ];
 

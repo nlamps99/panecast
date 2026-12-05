@@ -92,7 +92,7 @@ export default function AppearanceScreen() {
 function ThemeCard({ theme, selected, width, onPress }: { theme: Theme; selected: boolean; width: DimensionValue; onPress(): void }) {
   const c = theme.colors;
   return <Pressable onPress={onPress} style={({ pressed }) => [s.card, { width, backgroundColor: c.canvas, borderColor: selected ? colors.green : c.divider }, selected && s.cardSelected, pressed && s.pressed]}
-    accessibilityRole="button" accessibilityLabel={`主题：${theme.name}，${theme.description}`} accessibilityState={{ selected }}>
+    accessibilityRole="button" accessibilityLabel={`主题：${theme.name}，${theme.description}`} aria-selected={selected}>
     <View style={[s.cardTerminal, { backgroundColor: theme.terminalBackground, borderColor: c.divider }]}>
       <Text style={[s.cardCode, { color: theme.ansi[4] }]} numberOfLines={1}>~/app <Text style={{ color: c.terminalText }}>$ ls</Text></Text>
       <Text style={[s.cardCode, { color: theme.ansi[2] }]} numberOfLines={1}>✓ <Text style={{ color: c.terminalText }}>已完成</Text></Text>
@@ -115,7 +115,7 @@ function ChoiceRow<T extends string | number>({ title, value, options, onChange,
       {options.map((option) => {
         const selected = option.value === value;
         return <Pressable key={String(option.value)} onPress={() => onChange(option.value)} style={[s.segmentItem, selected && s.segmentSelected]}
-          accessibilityRole="radio" accessibilityState={{ selected }} accessibilityLabel={`${title}：${option.label}`}>
+          accessibilityRole="radio" aria-checked={selected} accessibilityLabel={`${title}：${option.label}`}>
           <Text style={[s.segmentText, selected && s.segmentTextSelected]}>{option.label}</Text>
         </Pressable>;
       })}
@@ -134,12 +134,12 @@ function ColorRow({ title, value, themeValue, swatches, onChange }: { title: str
       <Text style={settingsStyles.rowValue}>{value ?? `跟随主题 ${themeValue}`}</Text>
     </View>
     <View style={s.swatches}>
-      <Pressable onPress={() => onChange(null)} style={[s.follow, value === null && s.swatchSelected]} accessibilityRole="radio" accessibilityState={{ selected: value === null }} accessibilityLabel={`${title}：跟随主题`}>
+      <Pressable onPress={() => onChange(null)} style={[s.follow, value === null && s.swatchSelected]} accessibilityRole="radio" aria-checked={value === null} accessibilityLabel={`${title}：跟随主题`}>
         <View style={[s.followDot, { backgroundColor: themeValue }]} />
         <Text style={s.followText}>主题</Text>
       </Pressable>
       {swatches.map((hex) => <Pressable key={hex} onPress={() => onChange(hex)} style={[s.swatch, { backgroundColor: hex }, value === hex && s.swatchSelected]}
-        accessibilityRole="radio" accessibilityState={{ selected: value === hex }} accessibilityLabel={`${title}：${hex}`} />)}
+        accessibilityRole="radio" aria-checked={value === hex} accessibilityLabel={`${title}：${hex}`} />)}
     </View>
     <View style={s.hexRow}>
       <TextInput value={draft} onChangeText={setDraft} onSubmitEditing={apply} placeholder="自定义，如 #1e1e2e" placeholderTextColor={colors.muted}
