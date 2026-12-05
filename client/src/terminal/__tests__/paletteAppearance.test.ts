@@ -47,6 +47,13 @@ describe('terminal colours from the appearance settings', () => {
     expect(styleForAttr(intern(null, null, FLAG_BOLD))).toMatchObject({ fontFamily: 'Menlo-Bold' });
   });
 
+  it('picks readable text for a background the theme\'s text does not read on, unless the text was chosen', () => {
+    setAppearance({ terminalBackground: '#ffffff' });
+    expect(terminalColors().fg).toBe('#1f2328');
+    setAppearance({ terminalText: '#f8f8f2' });
+    expect(terminalColors().fg).toBe('#f8f8f2');
+  });
+
   it('mixes a colour toward black until it reads', () => {
     expect(readable('#000000', '#ffffff', 4.5)).toBe('#000000');
     expect(contrast(readable('#ffff00', '#ffffff', 4.5), '#ffffff')).toBeGreaterThanOrEqual(4.5);

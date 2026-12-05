@@ -21,9 +21,14 @@ import {
  */
 export type TerminalColors = { fg: string; bg: string; light: boolean; adapt: boolean; font: { mono: string; monoBold: string } };
 
+/** Text for a background the theme's own text does not read on (a light one on a dark theme, say). */
+export const AUTO_TEXT = { light: '#1f2328', dark: '#f1f2f8' } as const;
+
 function resolve(appearance: Appearance): TerminalColors {
   const bg = appearance.terminalBackground ?? activeTheme.terminalBackground;
-  const fg = appearance.terminalText ?? activeTheme.colors.terminalText;
+  let fg = appearance.terminalText ?? activeTheme.colors.terminalText;
+  // Text left to the theme follows the background; a colour picked by hand stays as picked.
+  if (appearance.terminalText === null && contrast(fg, bg) < 4.5) fg = isLight(bg) ? AUTO_TEXT.light : AUTO_TEXT.dark;
   return { fg, bg, light: isLight(bg), adapt: appearance.adaptColors, font: terminalFonts(appearance.font) };
 }
 

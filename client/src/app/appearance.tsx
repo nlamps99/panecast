@@ -64,7 +64,7 @@ export default function AppearanceScreen() {
 
       <Section title="终端颜色" footnote={ratio < 4.5 ? `当前文字和背景的对比度是 ${ratio.toFixed(1)}，有点低，可能看不清。` : '不选就跟随主题。'}>
         <ColorRow title="背景" value={appearance.terminalBackground} themeValue={activeTheme.terminalBackground} swatches={BACKGROUNDS} onChange={(terminalBackground) => setAppearance({ terminalBackground })} />
-        <ColorRow title="文字" value={appearance.terminalText} themeValue={activeTheme.colors.terminalText} swatches={TEXTS} onChange={(terminalText) => setAppearance({ terminalText })} />
+        <ColorRow title="文字" value={appearance.terminalText} themeValue={tint.fg} automatic={tint.fg !== activeTheme.colors.terminalText} swatches={TEXTS} onChange={(terminalText) => setAppearance({ terminalText })} />
         <View style={[settingsStyles.row, settingsStyles.divided]}>
           <View style={settingsStyles.rowText}>
             <Text style={settingsStyles.rowTitle}>浅色背景自动调色</Text>
@@ -124,14 +124,14 @@ function ChoiceRow<T extends string | number>({ title, value, options, onChange,
 }
 
 /** 跟随主题, a row of colours, and a hex field for any other. */
-function ColorRow({ title, value, themeValue, swatches, onChange }: { title: string; value: string | null; themeValue: string; swatches: string[]; onChange(value: string | null): void }) {
+function ColorRow({ title, value, themeValue, automatic = false, swatches, onChange }: { title: string; value: string | null; themeValue: string; automatic?: boolean; swatches: string[]; onChange(value: string | null): void }) {
   const [draft, setDraft] = useState('');
   const typed = normalizeHex(draft);
   const apply = () => { if (typed) { onChange(typed); setDraft(''); } };
   return <View style={[settingsStyles.row, settingsStyles.divided, s.colorRow]}>
     <View style={s.colorHeader}>
       <Text style={settingsStyles.rowTitle}>{title}</Text>
-      <Text style={settingsStyles.rowValue}>{value ?? `跟随主题 ${themeValue}`}</Text>
+      <Text style={settingsStyles.rowValue}>{value ?? (automatic ? `自动（配合背景）${themeValue}` : `跟随主题 ${themeValue}`)}</Text>
     </View>
     <View style={s.swatches}>
       <Pressable onPress={() => onChange(null)} style={[s.follow, value === null && s.swatchSelected]} accessibilityRole="radio" aria-checked={value === null} accessibilityLabel={`${title}：跟随主题`}>
