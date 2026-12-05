@@ -127,6 +127,7 @@ test('file tree calls reach their native commands with the given arguments only'
   await bridge.downloadFile('https://files.example/b.docx', 'b.docx');
   await bridge.quickLook('/cache/a.pdf');
   await bridge.readTextFile('/cache/a.html');
+  await bridge.setWindowBackground('#f5f1e8');
   assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
     { command: 'fetch_drag_file', args: { url: 'https://files.example/a.pdf', name: 'a.pdf' } },
     { command: 'start_file_drag', args: { path: '/cache/a.pdf' } },
@@ -134,5 +135,6 @@ test('file tree calls reach their native commands with the given arguments only'
     { command: 'download_shared_file', args: { url: 'https://files.example/b.docx', name: 'b.docx' } },
     { command: 'quick_look', args: { path: '/cache/a.pdf' } },
     { command: 'read_text_file', args: { path: '/cache/a.html' } },
+    { command: 'set_window_background', args: { color: '#f5f1e8' } },
   ]);
 });

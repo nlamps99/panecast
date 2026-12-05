@@ -75,7 +75,9 @@ mod mac {
 
     impl Controller {
         fn new(mtm: MainThreadMarker) -> Retained<Self> {
-            let this = Self::alloc(mtm).set_ivars(Ivars { item: RefCell::new(None) });
+            let this = Self::alloc(mtm).set_ivars(Ivars {
+                item: RefCell::new(None),
+            });
             unsafe { msg_send![super(this), init] }
         }
     }
@@ -92,16 +94,24 @@ mod mac {
         }
         // SAFETY: Tauri's handle to the window's NSWindow, used on the main thread while the window exists.
         let window: &NSWindow = unsafe { &*(ns_window as *const NSWindow) };
-        let controller = CONTROLLER.with(|slot| slot.borrow_mut().get_or_insert_with(|| Controller::new(mtm)).clone());
+        let controller = CONTROLLER.with(|slot| {
+            slot.borrow_mut()
+                .get_or_insert_with(|| Controller::new(mtm))
+                .clone()
+        });
         // After the window's own responders, once.
         unsafe {
             let next = window.nextResponder();
-            if next.as_deref().map(|n| n as *const NSResponder) != Some(&**controller as *const NSResponder) {
+            if next.as_deref().map(|n| n as *const NSResponder)
+                != Some(&**controller as *const NSResponder)
+            {
                 controller.setNextResponder(next.as_deref());
                 window.setNextResponder(Some(&controller));
             }
         }
-        *controller.ivars().item.borrow_mut() = Some(NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy())));
+        *controller.ivars().item.borrow_mut() = Some(NSURL::fileURLWithPath(&NSString::from_str(
+            &path.to_string_lossy(),
+        )));
         let class = AnyClass::get(c"QLPreviewPanel").ok_or("这台 Mac 没有快速查看")?;
         unsafe {
             let panel: Option<Retained<AnyObject>> = msg_send![class, sharedPreviewPanel];

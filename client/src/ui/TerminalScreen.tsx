@@ -38,6 +38,7 @@ import { isGuest, statusBanner, statusColor, statusLabel } from './status';
 import { Sheet, SheetRow, useSheet } from './Sheet';
 import { terminalColumns, TerminalView, type TerminalViewHandle } from './TerminalView';
 import { TerminalChatView } from './TerminalChatView';
+import { TerminalCleanView } from './TerminalCleanView';
 import { colors, fonts } from './theme';
 import { useKeyboardVisible } from './useKeyboardVisible';
 import { WorkspaceSidebar } from './WorkspaceSidebar';
@@ -60,7 +61,7 @@ import { bannerAction, placeholderLabel, staleScreenNotice, terminalPlaceholder,
  * In the chip row, "+" opens a new terminal in the workspace and × (or a long
  * press) closes one on the computer. The title row shows the Mac's battery.
  *
- * On a phone the title row also holds the chat/terminal switch and a "⋯"
+ * On a phone the title row also holds the 纯净/对话/终端 switch and a "⋯"
  * menu (files, search and copy, wrapping, text size), so the rows that held
  * them go to the terminal. The desktop window, whose sidebar already names
  * the workspace, has one row: the terminal tabs, then the switch and icon
@@ -100,7 +101,9 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
   const landscape = compact && !sidebar && windowWidth > windowHeight && windowHeight < 500;
   const menu = useSheet();
   const terminalView = useRef<TerminalViewHandle>(null);
-  const chat = terminalPresentation === 'chat';
+  // 对话 and 纯净 both show the conversation record (TerminalChatView, TerminalCleanView) and send whole lines.
+  const chat = terminalPresentation !== 'terminal';
+  const clean = terminalPresentation === 'clean';
   const conversation = useMemo(() => new TerminalConversationStore(channel, session, machine.terminalRepository), [channel, session, machine.terminalRepository]);
   const inputRef = useRef<TerminalInputHandle>(null);
   const desktopShell = useDesktopShell();
@@ -236,8 +239,6 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
     return () => window.removeEventListener('focus', regained);
   }, [desktop, terminalActive, focusInput]);
   useEffect(() => onDesktopCommand((command) => {
-    if (command.kind === 'find' && !chat) terminalView.current?.openTools();
-    if (command.kind === 'focus') setTimeout(() => { if (!readOnly) void inputRef.current?.focus(); }, 0);
     // ⌘W closes the file tab on screen, else the terminal.
     const file = fileTabs?.active();
     if (command.kind === 'close' && file) { fileTabs!.close(file.id); return; }
@@ -275,12 +276,12 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
   // The last reading stays in the store while disconnected; it is stale, so hide it.
   const showBattery = isOpen && battery !== null;
   const side = { paddingLeft: insets.left, paddingRight: insets.right };
-  const presentationTabs = (['chat', 'terminal'] as const).map(mode => <Pressable key={mode} onPress={() => { setTerminalPresentation(mode); refocusSoon(); }}
+  const presentationTabs = (['clean', 'chat', 'terminal'] as const).map(mode => <Pressable key={mode} onPress={() => { setTerminalPresentation(mode); refocusSoon(); }}
     // The segment is 30 pt tall; the slop makes each half a 44 pt target.
     hitSlop={compact ? SEGMENT_SLOP : undefined}
     style={[compact || desktopShell ? styles.segmentTab : styles.presentationTab, mode === terminalPresentation && styles.presentationSelected]} accessibilityRole="tab" accessibilityState={{ selected: mode === terminalPresentation }}
-    accessibilityLabel={mode === 'chat' ? '对话模式' : '终端模式'}>
-    <Text style={[styles.presentationText, mode === terminalPresentation && styles.presentationTextSelected]}>{mode === 'chat' ? '对话' : '终端'}</Text>
+    accessibilityLabel={PRESENTATIONS[mode].label}>
+    <Text style={[styles.presentationText, mode === terminalPresentation && styles.presentationTextSelected]}>{PRESENTATIONS[mode].title}</Text>
   </Pressable>);
   const changeFontSize = (delta: number) => setPrefs({ fontSize: clampFontSize(fontSize + delta) });
   const chipsShown = !keyboardVisible && !landscape && Boolean(target) && siblings.length > 0;
@@ -419,7 +420,8 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
         </Pressable> : null}
       </View> : null}
       <View style={[styles.terminal, side]}>
-        {chat ? <TerminalChatView store={conversation} session={session} connected={isOpen} readOnly={readOnly} active={terminalActive} onShowTerminal={() => setTerminalPresentation('terminal')} /> : <TerminalView
+        {clean ? <TerminalCleanView store={conversation} session={session} connected={isOpen} readOnly={readOnly} active={terminalActive} onShowTerminal={() => setTerminalPresentation('terminal')} />
+        : chat ? <TerminalChatView store={conversation} session={session} connected={isOpen} readOnly={readOnly} active={terminalActive} onShowTerminal={() => setTerminalPresentation('terminal')} /> : <TerminalView
           ref={terminalView}
           compact={compact}
           toolsInHeader={desktopShell}
@@ -443,7 +445,7 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
         {readOnly ? <Text style={[styles.readOnly, landscape && styles.landscapeReadOnly]}>这个来源只允许读取</Text> : null}
         {sharedFiles && target ? <SharedFilesBar store={sharedFiles} onShowAll={() => desktopShell ? setPrefs({ desktopFilesPanel: true }) : setFilesOpen(true)} /> : null}
         <InputBar key={`${machine.computer?.id ?? 'demo'}:${target?.workspaceId}:${target?.surfaceId}:${terminalPresentation}:${desktop ? desktopInputMode : inputMode}`} session={session} disabled={!target || readOnly} error={state.input.error} inputRef={inputRef}
-          presentation={terminalPresentation} onSubmitLine={chat ? text => conversation.send(text) : undefined} compactHeight={landscape} />
+          presentation={chat ? 'chat' : 'terminal'} onSubmitLine={chat ? text => conversation.send(text) : undefined} compactHeight={landscape} />
       </View>
   </>;
 
@@ -559,6 +561,13 @@ function HeaderButton({ icon, label, title, active, onPress }: { icon: IconName;
     <Icon name={icon} size={17} color={active ? colors.green : colors.inkDim} />
   </Pressable>;
 }
+
+/** The three ways to show a terminal: its conversation as a clean log or as chat, or the screen itself. */
+const PRESENTATIONS = {
+  clean: { title: '纯净', label: '纯净模式：只显示对话文字，工具调用折叠' },
+  chat: { title: '对话', label: '对话模式' },
+  terminal: { title: '终端', label: '终端模式' },
+} as const;
 
 /** Open file tabs per connection and workspace (the shared window for a guest). */
 const NO_FILE_TABS = new FileTabsStore();

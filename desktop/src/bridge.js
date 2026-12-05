@@ -80,6 +80,7 @@
     downloadFile: (url, name) => invoke('download_shared_file', { url, name }),
     quickLook: path => invoke('quick_look', { path }),
     readTextFile: path => invoke('read_text_file', { path }),
+    setWindowBackground: color => invoke('set_window_background', { color }),
     onNotification: listener => {
       let disposed = false, unsubscribe;
       void window.__TAURI__.event.listen('panecast-notification', event => {

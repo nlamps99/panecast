@@ -67,10 +67,12 @@ pub use mac::start;
 mod mac {
     use objc2::rc::Retained;
     use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol, ProtocolObject};
-    use objc2::{define_class, msg_send, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly};
+    use objc2::{
+        define_class, msg_send, AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly,
+    };
     use objc2_app_kit::{
-        NSApp, NSDragOperation, NSDraggingContext, NSDraggingItem, NSDraggingSession, NSDraggingSource, NSEvent,
-        NSEventModifierFlags, NSEventType, NSWindow, NSWorkspace,
+        NSApp, NSDragOperation, NSDraggingContext, NSDraggingItem, NSDraggingSession,
+        NSDraggingSource, NSEvent, NSEventModifierFlags, NSEventType, NSWindow, NSWorkspace,
     };
     use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString, NSURL};
     use std::cell::RefCell;
@@ -91,7 +93,11 @@ mod mac {
 
         unsafe impl NSDraggingSource for Source {
             #[unsafe(method(draggingSession:sourceOperationMaskForDraggingContext:))]
-            fn operation_mask(&self, _session: &NSDraggingSession, context: NSDraggingContext) -> NSDragOperation {
+            fn operation_mask(
+                &self,
+                _session: &NSDraggingSession,
+                context: NSDraggingContext,
+            ) -> NSDragOperation {
                 // Back over the window the page handles the pointer itself; a
                 // file dropped there would only be uploaded to where it came from.
                 if context == NSDraggingContext::WithinApplication {
@@ -102,7 +108,12 @@ mod mac {
             }
 
             #[unsafe(method(draggingSession:endedAtPoint:operation:))]
-            fn ended(&self, _session: &NSDraggingSession, _point: NSPoint, operation: NSDragOperation) {
+            fn ended(
+                &self,
+                _session: &NSDraggingSession,
+                _point: NSPoint,
+                operation: NSDragOperation,
+            ) {
                 (self.ivars().ended)(operation != NSDragOperation::None);
             }
         }
@@ -125,7 +136,11 @@ mod mac {
     /// Starts dragging `path` from the window under the pointer. Main thread
     /// only. False when the mouse button is up already: the user let go
     /// before the file was ready, so nothing is dragged.
-    pub fn start(ns_window: *mut std::ffi::c_void, path: &Path, ended: Box<dyn Fn(bool)>) -> Result<bool, String> {
+    pub fn start(
+        ns_window: *mut std::ffi::c_void,
+        path: &Path,
+        ended: Box<dyn Fn(bool)>,
+    ) -> Result<bool, String> {
         let mtm = MainThreadMarker::new().ok_or("无法拖动文件")?;
         if NSEvent::pressedMouseButtons() & 1 == 0 {
             return Ok(false);
@@ -141,12 +156,21 @@ mod mac {
         let url = NSURL::fileURLWithPath(&name);
         let icon = NSWorkspace::sharedWorkspace().iconForFile(&name);
         icon.setSize(NSSize::new(ICON, ICON));
-        let frame = NSRect::new(NSPoint::new(location.x - ICON / 2.0, location.y - ICON / 2.0), NSSize::new(ICON, ICON));
-        let item = NSDraggingItem::initWithPasteboardWriter(NSDraggingItem::alloc(), ProtocolObject::from_ref(&*url));
+        let frame = NSRect::new(
+            NSPoint::new(location.x - ICON / 2.0, location.y - ICON / 2.0),
+            NSSize::new(ICON, ICON),
+        );
+        let item = NSDraggingItem::initWithPasteboardWriter(
+            NSDraggingItem::alloc(),
+            ProtocolObject::from_ref(&*url),
+        );
         let contents: &AnyObject = &icon;
         // SAFETY: an NSImage is what the dragging frame's contents take.
         unsafe { item.setDraggingFrame_contents(frame, Some(contents)) };
-        let timestamp = NSApp(mtm).currentEvent().map(|event| event.timestamp()).unwrap_or(0.0);
+        let timestamp = NSApp(mtm)
+            .currentEvent()
+            .map(|event| event.timestamp())
+            .unwrap_or(0.0);
         let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
             NSEventType::LeftMouseDragged,
             location,
@@ -161,7 +185,11 @@ mod mac {
         .ok_or("无法拖动文件")?;
         let source = Source::new(mtm, ended);
         let items = NSArray::from_retained_slice(&[item]);
-        let session = view.beginDraggingSessionWithItems_event_source(&items, &event, ProtocolObject::from_ref(&*source));
+        let session = view.beginDraggingSessionWithItems_event_source(
+            &items,
+            &event,
+            ProtocolObject::from_ref(&*source),
+        );
         session.setAnimatesToStartingPositionsOnCancelOrFail(true);
         CURRENT.with(|current| *current.borrow_mut() = Some(source));
         Ok(true)
@@ -177,9 +205,18 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         let file = folder.path().join("论文.docx");
         std::fs::write(&file, "x").unwrap();
-        assert_eq!(draggable(file.to_str().unwrap()).unwrap(), std::fs::canonicalize(&file).unwrap());
-        assert!(draggable(folder.path().to_str().unwrap()).is_ok(), "a folder of this Mac drags too");
-        assert!(draggable("论文.docx").is_err(), "relative paths are refused");
+        assert_eq!(
+            draggable(file.to_str().unwrap()).unwrap(),
+            std::fs::canonicalize(&file).unwrap()
+        );
+        assert!(
+            draggable(folder.path().to_str().unwrap()).is_ok(),
+            "a folder of this Mac drags too"
+        );
+        assert!(
+            draggable("论文.docx").is_err(),
+            "relative paths are refused"
+        );
         assert!(draggable(folder.path().join("missing").to_str().unwrap()).is_err());
     }
 
@@ -189,9 +226,15 @@ mod tests {
         let old = root.path().join("old");
         std::fs::create_dir(&old).unwrap();
         std::fs::create_dir(root.path().join("new")).unwrap();
-        sweep(root.path(), SystemTime::now() + Duration::from_secs(12 * 3600));
+        sweep(
+            root.path(),
+            SystemTime::now() + Duration::from_secs(12 * 3600),
+        );
         assert!(old.exists() && root.path().join("new").exists());
-        sweep(root.path(), SystemTime::now() + Duration::from_secs(25 * 3600));
+        sweep(
+            root.path(),
+            SystemTime::now() + Duration::from_secs(25 * 3600),
+        );
         assert!(!old.exists());
         let fresh = fresh_folder(root.path());
         assert!(fresh.starts_with(root.path()) && fresh != fresh_folder(root.path()));

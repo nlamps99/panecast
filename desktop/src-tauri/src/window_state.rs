@@ -123,3 +123,46 @@ mod tests {
         assert_eq!(load(&path), None);
     }
 }
+
+/// The window's colour before the page draws, in the app's theme: "#rrggbb".
+pub const DEFAULT_BACKGROUND: (u8, u8, u8) = (26, 27, 38);
+
+pub fn parse_color(value: &str) -> Option<(u8, u8, u8)> {
+    let hex = value.strip_prefix('#')?;
+    if hex.len() != 6 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let channel = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).ok();
+    Some((channel(0)?, channel(2)?, channel(4)?))
+}
+
+/// The theme colour saved by the page, so the next launch opens in it instead of flashing dark.
+pub fn load_background(path: &Path) -> (u8, u8, u8) {
+    std::fs::read_to_string(path).ok().and_then(|value| parse_color(value.trim())).unwrap_or(DEFAULT_BACKGROUND)
+}
+
+pub fn store_background(path: &Path, color: (u8, u8, u8)) {
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, format!("#{:02x}{:02x}{:02x}", color.0, color.1, color.2));
+}
+
+#[cfg(test)]
+mod background_tests {
+    use super::*;
+
+    #[test]
+    fn colours_parse_strictly_and_survive_a_restart() {
+        assert_eq!(parse_color("#F5F1E8"), Some((245, 241, 232)));
+        for bad in ["f5f1e8", "#fff", "#gggggg", "#f5f1e8 ", "rgb(1,2,3)"] {
+            assert_eq!(parse_color(bad), None, "{bad}");
+        }
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("window-background.txt");
+        assert_eq!(load_background(&path), DEFAULT_BACKGROUND);
+        store_background(&path, (1, 2, 3));
+        assert_eq!(load_background(&path), (1, 2, 3));
+    }
+}
+

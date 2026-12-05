@@ -13,6 +13,18 @@
     ? { '': [{ name: '图表', directory: true }, { name: '论文.docx', size: 2048, mtime_ms: 1 }], '图表': [{ name: 'plot.png', size: 900, mtime_ms: 1 }] }
     : { '': [{ name: 'src', directory: true }, { name: 'README.md', size: 120 }, { name: 'docs', directory: true }],
         src: [{ name: 'lib', directory: true }, { name: 'main.ts', size: 2000 }], 'src/lib': [{ name: 'util.ts', size: 10 }], docs: [] };
+  // A Claude conversation as the gateway reads it, with what Claude Code itself adds.
+  const conversation = { available: true, provider: 'claude', conversation_id: 'c1', generation: 'g', revision: 'r1', active: true, next_cursor: null, items: [
+    { id: 'u1', type: 'userMessage', sequence: 1, content: [{ type: 'text', text: '帮我把登录页的报错修一下' }] },
+    { id: 'a1', type: 'agentMessage', sequence: 2, phase: 'commentary', text: '先看一下**登录**相关的代码。' },
+    { id: 't1', type: 'commandExecution', sequence: 3, tool: 'Bash', command: 'git status', aggregatedOutput: 'On branch main\nnothing to commit', status: 'completed' },
+    { id: 't2', type: 'toolExecution', sequence: 4, tool: 'Read', command: 'src/login.ts', status: 'completed' },
+    { id: 't3', type: 'fileChange', sequence: 5, changes: [{ path: 'src/login.ts', diff: '-a\n+b' }], status: 'completed' },
+    { id: 'n1', type: 'userMessage', sequence: 6, content: [{ type: 'text', text: '<task-notification>\n<task-id>b9</task-id>\n<status>completed</status>\n</task-notification>' }] },
+    { id: 'u2', type: 'userMessage', sequence: 7, content: [{ type: 'text', text: '<command-name>/review</command-name>\n<command-message>review</command-message>\n<command-args>42</command-args>' }] },
+    { id: 'a2', type: 'agentMessage', sequence: 8, phase: 'final', text: '## 已修好\n- 报错来自 `token` 过期\n- 测试全部通过' },
+    { id: 't4', type: 'commandExecution', sequence: 9, tool: 'Bash', command: 'npm test -- --watch', status: 'inProgress' },
+  ] };
   let socket, revision = 0;
   const emit = event => { for (const listener of listeners) listener(event); };
   const frame = data => emit({ id: socket, type: 'message', data: JSON.stringify(data) });
@@ -24,7 +36,8 @@
     if (method === 'workspace.list') return { window_id: 'window', workspaces: [{ id: 'w-a', title: '项目 A', index: 0, ...(guest ? { access: 'shared' } : {}) }] };
     if (method === 'surface.list') return { surfaces: [{ id: 'a', title: '终端 A', type: 'terminal', focused: true }] };
     if (method === 'surface.subscribe') { setTimeout(() => frame({ type: 'screen.full', surface_id: 'a', rev: ++revision, rows: ['$ ls', 'README.md  src  docs', '已写入 /fixture/app/docs/确认书-v3.html （共 3 页）', '大文件：~/项目/心灯-确认书-v3.html', '$ '], cols: 90, rowsCount: 5, cursor: { x: 2, y: 4 } }), 30); return {}; }
-    if (method === 'terminal.conversation.batch') return { results: params.requests.map(() => ({ ok: true, result: { available: false } })) };
+    if (method === 'terminal.conversation.batch') return { results: params.requests.map(() => ({ ok: true, result: { ...conversation, items: conversation.items.slice(-3), summary: true } })) };
+    if (method === 'terminal.conversation') return conversation;
     if (method === 'inbox.sync') return { events: [], cursor: '0', head: '0', more: false };
     if (method.startsWith('project.')) {
       if (guest) throw fail('forbidden', '分享窗口不能使用这个操作');

@@ -54,6 +54,7 @@ describe('sanitizePrefs', () => {
     const { sanitizePrefs } = await freshPrefs();
     expect([100, 300.4, 9000, '300'].map((width) => sanitizePrefs({ desktopFilesWidth: width }).desktopFilesWidth)).toEqual([180, 300, 520, 260]);
     expect(sanitizePrefs({ desktopFilesPanel: 'yes' }).desktopFilesPanel).toBe(false);
+    expect(['clean', 'chat', 'other'].map((mode) => sanitizePrefs({ terminalPresentation: mode }).terminalPresentation)).toEqual(['clean', 'chat', 'terminal']);
   });
 
   it('rejects malformed values field by field', async () => {

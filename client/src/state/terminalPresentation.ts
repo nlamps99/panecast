@@ -2,7 +2,7 @@ import { useEffect, useSyncExternalStore } from 'react';
 
 import { setPrefs, usePrefs } from './prefs';
 
-export type TerminalPresentation = 'terminal' | 'chat';
+export type TerminalPresentation = 'terminal' | 'chat' | 'clean';
 
 type Storage = { getItem(key: string): Promise<string | null>; setItem(key: string, value: string): Promise<void> };
 
@@ -21,12 +21,12 @@ export function parsePresentations(value: unknown): [string, TerminalPresentatio
   const entries = (value as { entries?: unknown }).entries;
   if (!Array.isArray(entries)) return [];
   const valid = entries.filter((entry): entry is [string, TerminalPresentation] => Array.isArray(entry) && entry.length === 2
-    && typeof entry[0] === 'string' && entry[0].length <= 600 && (entry[1] === 'chat' || entry[1] === 'terminal'));
+    && typeof entry[0] === 'string' && entry[0].length <= 600 && (entry[1] === 'chat' || entry[1] === 'terminal' || entry[1] === 'clean'));
   return valid.slice(-MAX_REMEMBERED_TERMINALS);
 }
 
 /**
- * 对话/终端 per terminal: switching one terminal leaves the others as they
+ * 纯净/对话/终端 per terminal: switching one terminal leaves the others as they
  * were. A terminal never switched shows the saved default (`Prefs.terminalPresentation`).
  */
 export class TerminalPresentationStore {

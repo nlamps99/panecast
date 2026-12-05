@@ -18,7 +18,7 @@ export type Prefs = {
   desktopTerminalWrap: boolean;
   /** Desktop ⌘= / ⌘-: an explicit terminal text size over fitting the window; null fits (⌘0). */
   desktopFontZoom: number | null;
-  terminalPresentation: 'terminal' | 'chat';
+  terminalPresentation: 'terminal' | 'chat' | 'clean';
   tabletSidebar: boolean;
   /** Desktop: the file tree beside the terminal is open. */
   desktopFilesPanel: boolean;
@@ -87,7 +87,7 @@ export function sanitizePrefs(value: unknown): Prefs {
     terminalWrap: typeof v.terminalWrap === 'boolean' ? v.terminalWrap : DEFAULT_PREFS.terminalWrap,
     desktopTerminalWrap: typeof v.desktopTerminalWrap === 'boolean' ? v.desktopTerminalWrap : DEFAULT_PREFS.desktopTerminalWrap,
     desktopFontZoom: typeof v.desktopFontZoom === 'number' && Number.isFinite(v.desktopFontZoom) ? clampFontSize(v.desktopFontZoom) : null,
-    terminalPresentation: v.terminalPresentation === 'chat' ? 'chat' : 'terminal',
+    terminalPresentation: v.terminalPresentation === 'chat' || v.terminalPresentation === 'clean' ? v.terminalPresentation : 'terminal',
     tabletSidebar: typeof v.tabletSidebar === 'boolean' ? v.tabletSidebar : DEFAULT_PREFS.tabletSidebar,
     desktopFilesPanel: v.desktopFilesPanel === true,
     desktopFilesWidth: typeof v.desktopFilesWidth === 'number' ? clampFilesWidth(v.desktopFilesWidth) : DEFAULT_PREFS.desktopFilesWidth,

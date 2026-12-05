@@ -403,6 +403,19 @@ fn quick_look(window: WebviewWindow, path: String) -> Result<(), String> {
     }
 }
 
+/// The theme's background ("#rrggbb"): the window shows it at once and opens
+/// in it next time, so a light theme does not flash dark before the page draws.
+#[tauri::command]
+fn set_window_background(window: WebviewWindow, app: tauri::AppHandle, color: String) -> Result<(), String> {
+    require_app(&window)?;
+    let (r, g, b) = window_state::parse_color(&color).ok_or("颜色无效")?;
+    let _ = window.set_background_color(Some(tauri::window::Color(r, g, b, 255)));
+    if let Ok(dir) = app.path().app_data_dir() {
+        window_state::store_background(&dir.join("window-background.txt"), (r, g, b));
+    }
+    Ok(())
+}
+
 /// Fetches a file the user is about to drag out of the window: a copy of a
 /// download link's file in the app's cache, for files of a shared window or
 /// of another computer.
@@ -591,6 +604,8 @@ fn open_window(app: &tauri::AppHandle) -> tauri::Result<()> {
         .ok()
         .map(|dir| dir.join("window-state.json"));
     let saved = state_path.as_deref().and_then(window_state::load);
+    let background = app.path().app_data_dir().map(|dir| window_state::load_background(&dir.join("window-background.txt")))
+        .unwrap_or(window_state::DEFAULT_BACKGROUND);
     let displays: Vec<window_state::Area> = app
         .available_monitors()
         .unwrap_or_default()
@@ -624,7 +639,7 @@ fn open_window(app: &tauri::AppHandle) -> tauri::Result<()> {
     #[cfg(target_os = "macos")]
     let builder = builder.background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
     let window = builder
-        .background_color(tauri::window::Color(26, 27, 38, 255))
+        .background_color(tauri::window::Color(background.0, background.1, background.2, 255))
         // Let WebKit deliver OS-selected files to the shared HTML drop zone.
         .disable_drag_drop_handler()
         .on_navigation(move |url| {
@@ -953,6 +968,7 @@ fn main() {
             download_shared_file,
             quick_look,
             read_text_file,
+            set_window_background,
             update_status,
             update_check,
             update_restart

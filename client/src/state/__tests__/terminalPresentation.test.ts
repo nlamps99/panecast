@@ -55,8 +55,8 @@ describe('TerminalPresentationStore', () => {
 
 describe('parsePresentations', () => {
   it('keeps only well-formed entries', () => {
-    expect(parsePresentations({ version: 1, entries: [[presentationKey('mac', 'a'), 'chat'], ['x', 'other'], [1, 'chat'], 'bad'] }))
-      .toEqual([[presentationKey('mac', 'a'), 'chat']]);
+    expect(parsePresentations({ version: 1, entries: [[presentationKey('mac', 'a'), 'chat'], [presentationKey('mac', 'b'), 'clean'], ['x', 'other'], [1, 'chat'], 'bad'] }))
+      .toEqual([[presentationKey('mac', 'a'), 'chat'], [presentationKey('mac', 'b'), 'clean']]);
     expect(parsePresentations({ version: 2, entries: [] })).toEqual([]);
     expect(parsePresentations(null)).toEqual([]);
   });
