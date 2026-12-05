@@ -1,7 +1,8 @@
 import { memo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View, type TextStyle } from 'react-native';
 
 import type { AgentToolGroup } from '../session/agentTimeline';
+import { useAppearance } from '../state/appearance';
 import { itemText, type AgentItem } from '../session/sourceStore';
 import { colors, fonts } from './theme';
 
@@ -38,6 +39,7 @@ export const AgentToolsSummary = memo(function AgentToolsSummary({ group, onTogg
 
 export const AgentMessage = memo(function AgentMessage({ item, agentLabel = 'Codex', bubble = false }: { item: AgentItem; agentLabel?: string; bubble?: boolean }) {
   const [expanded, setExpanded] = useState(false);
+  const { chatScale } = useAppearance();
   const content = itemText(item);
   if (!content) return null;
   const code = ['commandExecution', 'fileChange', 'toolExecution'].includes(item.type);
@@ -48,11 +50,25 @@ export const AgentMessage = memo(function AgentMessage({ item, agentLabel = 'Cod
       <Text style={styles.meta}>{label}</Text>
       {FAILED.has(item.status ?? '') ? <Text style={[styles.meta, styles.failed]}>失败</Text> : RUNNING.has(item.status ?? '') ? <Text style={[styles.meta, styles.running]}>进行中</Text> : null}
     </View>
-    <Text testID={`codex-item-${item.id}`} selectable style={[styles.messageText, code && styles.code]}>{expanded ? content : content.slice(0, limit)}</Text>
+    <Text testID={`codex-item-${item.id}`} selectable style={[styles.messageText, code && styles.code, scaled(chatScale, code)]}>{expanded ? content : content.slice(0, limit)}</Text>
     {content.length > limit ? <Pressable onPress={() => setExpanded(!expanded)} style={styles.contentToggle} accessibilityRole="button" accessibilityState={{ expanded }}><Text style={styles.toggle}>{expanded ? '收起内容' : '展开内容'}</Text></Pressable> : null}
     {item.truncated ? <Text style={styles.meta}>内容过长，已保留片段；完整记录可在电脑查看。</Text> : null}
   </View>;
 });
+
+/** 对话文字大小 (appearance settings): the message text, scaled from its normal size. */
+const scaledStyles = new Map<string, TextStyle>();
+function scaled(scale: number, code: boolean): TextStyle | null {
+  if (scale === 1) return null;
+  const key = `${scale}:${code}`;
+  let style = scaledStyles.get(key);
+  if (!style) {
+    const [size, line] = code ? [12, 19] : [14, 22];
+    style = { fontSize: Math.round(size * scale), lineHeight: Math.round(line * scale) };
+    scaledStyles.set(key, style);
+  }
+  return style;
+}
 
 const styles = StyleSheet.create({
   tools: { paddingVertical: 12, paddingHorizontal: 14, borderRadius: 12, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, gap: 6 },

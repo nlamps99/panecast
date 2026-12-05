@@ -2,7 +2,7 @@ import { Stack, usePathname } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
-import { AppState, StyleSheet } from 'react-native';
+import { AppState, Appearance, Platform, StyleSheet } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { useNotificationRouting } from '../notifications/useNotificationRouting';
@@ -13,9 +13,12 @@ import { loadTerminalFonts } from '../platform/fonts';
 import { InboxToast } from '../ui/InboxToast';
 import { useDesktopShell } from '../ui/desktopShell';
 import { useDesktopMenu } from '../ui/useDesktopShortcuts';
-import { colors } from '../ui/theme';
+import { activeTheme, colors } from '../ui/theme';
 
 void SplashScreen.preventAutoHideAsync();
+// Switches, alerts and the keyboard follow the theme (app.json fixes them to dark).
+if (Platform.OS !== 'web') Appearance.setColorScheme(activeTheme.dark ? 'dark' : 'light');
+else if (typeof document !== 'undefined') document.documentElement.style.backgroundColor = colors.canvas;
 
 /**
  * Paired (or in the demo): the tabs. Otherwise the guard sends the stack to
@@ -56,13 +59,14 @@ export default function RootLayout() {
   // While SecureStore is read the splash stays up; `pair` is the route underneath.
   return (
     <GestureHandlerRootView style={styles.root}>
-      <StatusBar style="light" />
-      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.canvas } }}>
+      <StatusBar style={activeTheme.dark ? 'light' : 'dark'} />
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.canvas }, statusBarStyle: activeTheme.dark ? 'light' : 'dark' }}>
         <Stack.Protected guard={phase === 'ready'}>
           <Stack.Screen name="(tabs)" />
         </Stack.Protected>
         <Stack.Screen name="pair" options={{ presentation: 'modal' }} />
         <Stack.Screen name="account" />
+        <Stack.Screen name="appearance" />
       </Stack>
       {phase === 'ready' ? <InboxToast /> : null}
     </GestureHandlerRootView>

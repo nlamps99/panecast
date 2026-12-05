@@ -10,7 +10,7 @@ import { TerminalSection } from '../../ui/settings/TerminalSection';
 import { TransportPicker } from '../../ui/settings/TransportPicker';
 import { DiagnosticSection } from '../../ui/settings/DiagnosticSection';
 import { KeyboardProfileSection } from '../../ui/settings/KeyboardProfileSection';
-import { colors } from '../../ui/theme';
+import { activeTheme, colors } from '../../ui/theme';
 import { StatusBarScrim } from '../../ui/StatusBarScrim';
 import { router } from 'expo-router';
 import { ActionRow, Section } from '../../ui/settings/Section';
@@ -30,6 +30,7 @@ export default function SettingsScreen() {
       <Section title="账号"><ActionRow label={account ? `${account.user.username} · 管理账号与电脑` : '登录账号，同步电脑列表'} divided={false} onPress={() => router.push('/account')} /></Section>
       <ComputerSection />
       {computer ? <TransportPicker computerId={computer.id} /> : null}
+      <Section title="外观"><ActionRow label={`主题「${activeTheme.name}」· 颜色、字体、字号`} divided={false} onPress={() => router.push('/appearance')} /></Section>
       <TerminalSection />
       <KeyboardProfileSection />
       <NotificationSection />

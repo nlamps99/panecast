@@ -2,7 +2,7 @@ import { act, type ReactNode } from 'react';
 
 import { setPrefs } from '../../../state/prefs';
 import { showDesktopFontSize } from '../../terminalZoom';
-import { TerminalSection } from '../TerminalSection';
+import { FontSizeRow, fontSizeFootnote } from '../FontSizeRow';
 
 type StepperProps = { label: string; a11y: string; disabled?: boolean; onPress(): void };
 const mockSteppers = new Map<string, StepperProps>();
@@ -53,13 +53,13 @@ afterAll(() => dom.window.close());
 it('changes the size the desktop terminal shows, which may be fitted below the preference', async () => {
   (window as { panecastDesktop?: unknown }).panecastDesktop = { version: 1 };
   showDesktopFontSize(10);
-  await act(async () => root.render(<TerminalSection />));
+  await act(async () => root.render(<FontSizeRow />));
   expect(container.textContent).toContain('10 pt');
-  expect(container.querySelector('section')?.getAttribute('data-footnote')).toContain('恢复为适应窗口');
+  expect(fontSizeFootnote()).toContain('恢复为适应窗口');
   await act(async () => mockSteppers.get('A+')!.onPress());
   expect(setPrefs).toHaveBeenLastCalledWith({ desktopFontZoom: 11 });
   mockPrefs = { ...mockPrefs, desktopFontZoom: 15 };
-  await act(async () => root.render(<TerminalSection />));
+  await act(async () => root.render(<FontSizeRow />));
   expect(container.textContent).toContain('15 pt');
   // Steps from the explicit size, even when the terminal last showed another one.
   await act(async () => mockSteppers.get('A−')!.onPress());
@@ -67,7 +67,7 @@ it('changes the size the desktop terminal shows, which may be fitted below the p
 });
 
 it('changes the font-size preference on phones', async () => {
-  await act(async () => root.render(<TerminalSection />));
+  await act(async () => root.render(<FontSizeRow />));
   expect(container.textContent).toContain('13 pt');
   await act(async () => mockSteppers.get('A+')!.onPress());
   expect(setPrefs).toHaveBeenLastCalledWith({ fontSize: 14 });

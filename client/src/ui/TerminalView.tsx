@@ -25,9 +25,10 @@ import { desktopBridge } from '../platform/desktop';
 import { TERMINAL_LINE_DATA, useTerminalCopy } from '../input/terminalCopy';
 import { TERMINAL_CURSOR_DATA } from '../input/terminalFocus';
 import { makeReadingPosition, PositionedLineCache, positionedLineKey, restoredLineIndex, type PositionedLine, type ReadingPosition } from '../session/readingPosition';
-import { DEFAULT_FG, styleForAttr } from '../terminal/palette';
+import { styleForAttr, terminalColors, type TerminalColors } from '../terminal/palette';
+import { useAppearance } from '../state/appearance';
 import { clampFontSize, setPrefs, usePrefs } from '../state/prefs';
-import { colors, fonts, MONO_ADVANCE_EM } from './theme';
+import { colors, MONO_ADVANCE_EM } from './theme';
 import { TerminalTools } from './TerminalTools';
 import { TerminalFindBar } from './TerminalFindBar';
 import { desktopFontSize, showDesktopFontSize } from './terminalZoom';
@@ -211,7 +212,10 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
   useEffect(() => {
     if (desktop) showDesktopFontSize(size);
   }, [desktop, size]);
-  const lineHeight = Math.round(size * 1.3);
+  const look = useAppearance();
+  // The appearance object changes with every setting, so the colours are read again then.
+  const tint = useMemo(() => { void look; return terminalColors(); }, [look]);
+  const lineHeight = Math.round(size * look.lineHeight);
   const columns = width > 0 ? terminalColumns(width, size) : 0;
   const browse = state.browse;
   const wasBrowsing = useRef(Boolean(browse));
@@ -328,15 +332,16 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
 
   const lineStyle = useMemo<TextStyle>(
     () => ({
-      fontFamily: fonts.mono,
+      fontFamily: tint.font.mono,
       fontSize: size,
       lineHeight,
       height: lineHeight,
-      color: DEFAULT_FG,
+      color: tint.fg,
       includeFontPadding: false,
       ...(Platform.OS === 'web' ? WEB_LINE : null),
     }),
-    [size, lineHeight],
+    // A new style redraws every line, whose spans then read the new colours.
+    [size, lineHeight, tint],
   );
 
   const nativeScroll = useNativeGesture({});
@@ -963,7 +968,7 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
   );
 
   return (
-    <View testID="terminal-output" style={styles.container} onLayout={onLayout}>
+    <View testID="terminal-output" style={[styles.container, { backgroundColor: tint.bg }]} onLayout={onLayout}>
       {!floating ? <View style={styles.toolRow}>
         <Pressable style={styles.tools} onPress={() => setTerminalWrap(!terminalWrap)} accessibilityRole="button" accessibilityLabel={terminalWrap ? '切换为原始列宽' : '切换为自动折行'}><Text style={styles.toolsText}>{terminalWrap ? '自动折行' : '原始列宽 ↔'}</Text></Pressable>
         {inlineFind ? <View style={styles.toolGroup}>
@@ -1037,7 +1042,7 @@ const TerminalLine = memo(function TerminalLine({ line, style, size, onPress, on
       <Text {...text} numberOfLines={1} ellipsizeMode="clip">
         {before.map((span, index) => <SpanText key={`b${index}`} span={span} size={size} />)}
         {/* Web: marked so the input method can compose at the cursor (terminalCursorAnchor). */}
-        {web ? <Text {...TERMINAL_CURSOR_DATA}><SpanText span={at} size={size} mark={CURSOR_STYLE} /></Text> : <SpanText span={at} size={size} mark={CURSOR_STYLE} />}
+        {web ? <Text {...TERMINAL_CURSOR_DATA}><SpanText span={at} size={size} mark={cursorStyle()} /></Text> : <SpanText span={at} size={size} mark={cursorStyle()} />}
         {after.map((span, index) => <SpanText key={`a${index}`} span={span} size={size} />)}
       </Text>
     );
@@ -1062,7 +1067,14 @@ const TerminalLine = memo(function TerminalLine({ line, style, size, onPress, on
   );
 });
 
-const CURSOR_STYLE: TextStyle = { backgroundColor: colors.ink, color: colors.terminal };
+/** A block in the text colour, the character under it in the background colour. */
+const cursorStyles = new WeakMap<TerminalColors, TextStyle>();
+function cursorStyle(): TextStyle {
+  const tint = terminalColors();
+  let style = cursorStyles.get(tint);
+  if (!style) { style = { backgroundColor: tint.fg, color: tint.bg }; cursorStyles.set(tint, style); }
+  return style;
+}
 const MATCH_STYLE: TextStyle = { backgroundColor: 'rgba(224, 175, 104, 0.35)' };
 const CURRENT_MATCH_STYLE: TextStyle = { backgroundColor: colors.yellow, color: colors.terminal };
 /**

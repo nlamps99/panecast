@@ -1,8 +1,6 @@
 import { Switch, Text, View, useWindowDimensions } from 'react-native';
 
 import {
-  FONT_SIZE_MAX,
-  FONT_SIZE_MIN,
   HISTORY_LINES_MAX,
   HISTORY_LINES_MIN,
   HISTORY_LINES_STEP,
@@ -11,31 +9,19 @@ import {
 } from '../../state/prefs';
 import { colors } from '../theme';
 import { desktopBridge } from '../../platform/desktop';
-import { shortcutLabel } from '../desktopShell';
-import { desktopTerminalSize, zoomDesktopTerminal } from '../terminalZoom';
 import { Section, Stepper, settingsStyles as s } from './Section';
 
 /** Terminal display and input preferences. */
 export function TerminalSection() {
   const prefs = usePrefs();
-  const { fontSize, historyLines, keyHaptics, extraKeyRow, terminalWrap, tabletSidebar } = prefs;
+  const { historyLines, keyHaptics, extraKeyRow, terminalWrap, tabletSidebar } = prefs;
   const { width, height } = useWindowDimensions();
   const desktop = desktopBridge() !== null;
   // The split view needs a tablet-sized screen (see TerminalScreen), so a phone never uses it.
   const canSplit = desktop || Math.min(width, height) >= 600;
-  // The desktop terminal draws its own size (fitted to the window, or ⌘= / ⌘-): the steppers change that one.
-  const size = desktop ? desktopTerminalSize(prefs) : fontSize;
-  const step = (delta: 1 | -1) => (desktop ? zoomDesktopTerminal(delta) : setPrefs({ fontSize: fontSize + delta }));
-  const footnote = desktop ? `也可以用 ${shortcutLabel('=')} / ${shortcutLabel('-')} 调整字号，${shortcutLabel('0')} 恢复为适应窗口。` : '也可以在终端上双指捏合调整字号。';
   return (
-    <Section title="终端" footnote={footnote}>
+    <Section title="终端" footnote="字号、字体、行距和颜色在「外观」里设置。">
       <View style={s.row}>
-        <Text style={[s.rowTitle, s.grow]}>字号</Text>
-        <Text style={s.rowValue}>{size} pt</Text>
-        <Stepper label="A−" a11y="缩小字号" disabled={size <= FONT_SIZE_MIN} onPress={() => step(-1)} />
-        <Stepper label="A+" a11y="放大字号" disabled={size >= FONT_SIZE_MAX} onPress={() => step(1)} />
-      </View>
-      <View style={[s.row, s.divided]}>
         <View style={s.rowText}>
           <Text style={s.rowTitle}>实时行数</Text>
           <Text style={s.rowDetail}>实时刷新的行数，更早的内容往上滑时加载</Text>

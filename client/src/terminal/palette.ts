@@ -1,6 +1,8 @@
 import type { TextStyle } from 'react-native';
 
-import { colors, fonts } from '../ui/theme';
+import { getAppearance } from '../state/appearance';
+import { activeTheme, terminalFonts } from '../ui/theme';
+import { contrast, isLight, luminance } from '../ui/themes';
 import {
   FLAG_BOLD,
   FLAG_DIM,
@@ -12,25 +14,38 @@ import {
   type Color,
 } from './ansi';
 
-/** ANSI 0–15, mapped onto the app palette. */
-const BASE16 = [
-  colors.mutedDim, // black: visible on the dark background
-  colors.red,
-  colors.green,
-  colors.yellow,
-  colors.blue,
-  colors.magenta,
-  colors.cyan,
-  colors.inkDim,
-  colors.muted, // bright black
-  '#ff899d',
-  '#9fe044',
-  '#faba4a',
-  '#8db0ff',
-  '#c7a9ff',
-  '#a4daff',
-  colors.terminalText,
-];
+/**
+ * The terminal's colours: the theme's 16-colour palette and default text and
+ * background, which the appearance settings can override. They change live,
+ * without the reload a theme needs.
+ */
+export type TerminalColors = { fg: string; bg: string; light: boolean; adapt: boolean; font: { mono: string; monoBold: string } };
+
+function resolve(): TerminalColors {
+  const appearance = getAppearance();
+  const bg = appearance.terminalBackground ?? activeTheme.terminalBackground;
+  const fg = appearance.terminalText ?? activeTheme.colors.terminalText;
+  return { fg, bg, light: isLight(bg), adapt: appearance.adaptColors, font: terminalFonts(appearance.font) };
+}
+
+const BASE16: readonly string[] = activeTheme.ansi;
+const styleCache = new Map<string, TextStyle | null>();
+let resolvedFor = getAppearance();
+let terminal = resolve();
+
+/** The colours for the appearance now; a change starts a new style cache. */
+export function terminalColors(): TerminalColors {
+  const appearance = getAppearance();
+  if (appearance !== resolvedFor) {
+    resolvedFor = appearance;
+    const next = resolve();
+    if (next.fg !== terminal.fg || next.bg !== terminal.bg || next.adapt !== terminal.adapt || next.font !== terminal.font) {
+      terminal = next;
+      styleCache.clear();
+    }
+  }
+  return terminal;
+}
 
 const CUBE_LEVELS = [0, 95, 135, 175, 215, 255];
 
@@ -62,16 +77,37 @@ function blend(fgHex: string, bgHex: string, amount: number): string {
   return rgbHex(mix(16), mix(8), mix(0));
 }
 
-export const DEFAULT_FG = colors.terminalText;
-export const DEFAULT_BG = colors.canvas;
+/** The terminal's default text colour now. */
+export function defaultFg(): string { return terminalColors().fg; }
+/** Behind the terminal's text now. */
+export function defaultBg(): string { return terminalColors().bg; }
 
-const styleCache = new Map<string, TextStyle | null>();
+/**
+ * A colour that reads on `against`: mixed toward black (or white) until it
+ * reaches `ratio`. Used only on light backgrounds, for output meant for a
+ * dark terminal.
+ */
+export function readable(color: string, against: string, ratio: number): string {
+  if (contrast(color, against) >= ratio) return color;
+  const target = luminance(against) > 0.4 ? '#000000' : '#ffffff';
+  for (let step = 1; step <= 10; step++) {
+    const mixed = blend(color, target, step / 10);
+    if (contrast(mixed, against) >= ratio) return mixed;
+  }
+  return target;
+}
+
+/** A dark bar (a diff line, a selected row) turned into a light tint of the same hue. */
+function lightTint(color: string, background: string): string {
+  return luminance(color) < 0.25 ? blend(color, background, 0.78) : color;
+}
 
 /**
  * The style for a span with these attributes, or null for the default (the
  * line's base style applies). Cached per interned attribute key.
  */
 export function styleForAttr(attr: Attr): TextStyle | null {
+  terminalColors();
   const cached = styleCache.get(attr.key);
   if (cached !== undefined) return cached;
   const style = computeStyle(attr);
@@ -82,20 +118,29 @@ export function styleForAttr(attr: Attr): TextStyle | null {
 
 function computeStyle(attr: Attr): TextStyle | null {
   if (attr.fg === null && attr.bg === null && attr.flags === 0) return null;
-  let fg = attr.fg ? colorHex(attr.fg) : DEFAULT_FG;
+  const { fg: defaultText, bg: background, light, adapt, font } = terminal;
+  let fg = attr.fg ? colorHex(attr.fg) : defaultText;
   let bg: string | undefined = attr.bg ? colorHex(attr.bg) : undefined;
   if (attr.flags & FLAG_INVERSE) {
-    const swappedFg = bg ?? DEFAULT_BG;
+    const swappedFg = bg ?? background;
     bg = fg;
     fg = swappedFg;
   }
+  const adapting = adapt && light;
+  // Dark bars from a dark-theme program would be blocks of black on a light terminal.
+  if (adapting && bg && !(attr.flags & FLAG_INVERSE)) bg = lightTint(bg, background);
   // Nested Text cannot take opacity; blend toward the background instead.
-  if (attr.flags & FLAG_DIM) fg = blend(fg, bg ?? DEFAULT_BG, 0.45);
+  if (attr.flags & FLAG_DIM) fg = blend(fg, bg ?? background, 0.45);
+  if (adapting && fg !== defaultText) fg = readable(fg, bg ?? background, attr.flags & FLAG_DIM ? 2.6 : 3.6);
 
   const style: { -readonly [K in keyof TextStyle]: TextStyle[K] } = {};
-  if (fg !== DEFAULT_FG) style.color = fg;
+  if (fg !== defaultText) style.color = fg;
   if (bg) style.backgroundColor = bg;
-  if (attr.flags & FLAG_BOLD) style.fontFamily = fonts.monoBold;
+  if (attr.flags & FLAG_BOLD) {
+    style.fontFamily = font.monoBold;
+    // A system font with one family name takes its bold face from the weight.
+    if (font.monoBold === font.mono) style.fontWeight = '700';
+  }
   // GeistMono ships no italic face; iOS and Android would substitute another font.
   if (attr.flags & FLAG_ITALIC) style.fontStyle = 'normal';
   const underline = (attr.flags & FLAG_UNDERLINE) !== 0;
