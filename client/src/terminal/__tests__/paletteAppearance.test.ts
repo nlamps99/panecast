@@ -17,6 +17,16 @@ describe('terminal colours from the appearance settings', () => {
     expect(styleForAttr(inverse)).toMatchObject({ color: '#000000', backgroundColor: '#ffb000' });
   });
 
+  it('keeps the same colours object for the same colours, and styles spans per object', () => {
+    const night = terminalColors();
+    expect(terminalColors({ ...DEFAULT_APPEARANCE })).toBe(night);
+    const black = terminalColors({ ...DEFAULT_APPEARANCE, terminalBackground: '#000000' });
+    expect(black).not.toBe(night);
+    const inverse = intern(null, null, FLAG_INVERSE);
+    expect(styleForAttr(inverse, night)).toMatchObject({ color: '#1a1b26' });
+    expect(styleForAttr(inverse, black)).toMatchObject({ color: '#000000' });
+  });
+
   it('leaves a dark terminal exactly as programs print it', () => {
     const grey = intern(rgb(0x3a3a3a), rgb(0x1f3d2b), 0);
     expect(styleForAttr(grey)).toEqual({ color: '#3a3a3a', backgroundColor: '#1f3d2b' });

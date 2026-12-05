@@ -72,18 +72,32 @@ try {
     await card(name).waitFor();
   }
 
-  // Terminal colours, font and spacing change live, without a reload.
+  // Terminal colours, font and spacing change live, without a reload: the
+  // terminal stays open in the app while the settings change.
+  await terminal();
+  const loads = [];
+  page.on('load', () => loads.push(Date.now()));
+  const span = page.getByText('README.md  src  docs').first();
+  const before = await span.evaluate((node) => getComputedStyle(node).color);
+  await page.getByRole('tab', { name: '设置' }).or(page.getByRole('button', { name: '设置' })).first().click();
+  await page.getByRole('button', { name: /^主题「/ }).click();
   await page.getByRole('radio', { name: '背景：#002b36' }).click();
   await page.getByRole('radio', { name: '文字：#93a1a1' }).click();
   await page.getByRole('radio', { name: '行距：宽松' }).click();
   await page.getByRole('radio', { name: '字体：系统等宽' }).click();
   await page.screenshot({ path: `${artifact}custom-preview.png` });
-  await terminal();
+  await page.getByRole('button', { name: '返回设置' }).click();
+  await page.getByRole('tab', { name: '终端' }).or(page.getByRole('button', { name: '终端', exact: true })).first().click();
+  await span.waitFor();
+  assert.deepEqual(loads, [], 'no reload for terminal colours');
   assert.equal(await background(), 'rgb(0, 43, 54)');
-  const line = page.getByText('README.md  src  docs').first();
-  const style = await line.evaluate((node) => ({ color: getComputedStyle(node).color, font: getComputedStyle(node).fontFamily, height: getComputedStyle(node).lineHeight }));
+  const style = await span.evaluate((node) => ({ color: getComputedStyle(node).color, font: getComputedStyle(node).fontFamily, height: getComputedStyle(node).lineHeight }));
+  assert.notEqual(style.color, before);
   assert.equal(style.color, 'rgb(147, 161, 161)');
   assert.match(style.font, /ui-monospace|SFMono/);
+  // A coloured span (the cursor block) follows too.
+  const cursor = await page.evaluate(() => { const node = [...document.querySelectorAll('[data-testid="terminal-output"] span')].find((el) => getComputedStyle(el).backgroundColor === 'rgb(147, 161, 161)'); return Boolean(node); });
+  assert.ok(cursor, 'the cursor takes the new text colour');
   await page.screenshot({ path: `${artifact}custom-terminal.png` });
 
   // Restoring the defaults keeps the theme.

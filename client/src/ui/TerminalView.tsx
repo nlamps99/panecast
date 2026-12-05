@@ -213,8 +213,8 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
     if (desktop) showDesktopFontSize(size);
   }, [desktop, size]);
   const look = useAppearance();
-  // The appearance object changes with every setting, so the colours are read again then.
-  const tint = useMemo(() => { void look; return terminalColors(); }, [look]);
+  // Passed down to every line and span: their styles depend on it, and React Compiler memoizes them by their props.
+  const tint = terminalColors(look);
   const lineHeight = Math.round(size * look.lineHeight);
   const columns = width > 0 ? terminalColumns(width, size) : 0;
   const browse = state.browse;
@@ -904,7 +904,7 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
   // Unchanged lines keep their object, key and props, so a screen diff only redraws the lines it changed.
   const renderLine = ({ item }: { item: PositionedLine }) => {
     const match = hitRows.has(item.rowFromBottom);
-    return <TerminalLine line={item} style={lineStyle} size={size} onPress={expanderFor(item) ?? tap} onPressIn={nativeSelect ? pressIn : undefined} onPressOut={nativeSelect ? pressOut : undefined}
+    return <TerminalLine line={item} style={lineStyle} tint={tint} size={size} onPress={expanderFor(item) ?? tap} onPressIn={nativeSelect ? pressIn : undefined} onPressOut={nativeSelect ? pressOut : undefined}
       cursor={cursor && item.rowFromBottom === cursor.rowFromBottom && item.segmentFromBottom === 0 ? cursor.column : undefined}
       findNeedle={match ? needle : undefined} findCurrent={match && item.rowFromBottom === currentMatchFromBottom} />;
   };
@@ -1021,13 +1021,15 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
 
 type LineProps = {
   line: PositionedLine; style: TextStyle; size: number; onPress: () => void; cursor?: number;
+  /** The terminal's colours now (appearance settings): spans take their styles from them. */
+  tint: TerminalColors;
   /** Phones: where a finger is down on the line, for a long press to start from. */
   onPressIn?: (line: PositionedLine, x: number) => void; onPressOut?: () => void;
   /** Find bar: the normalized query, on lines of matching rows only; `findCurrent` on the selected match. */
   findNeedle?: string; findCurrent?: boolean;
 };
 
-const TerminalLine = memo(function TerminalLine({ line, style, size, onPress, onPressIn, onPressOut, cursor, findNeedle: needle, findCurrent = false }: LineProps) {
+const TerminalLine = memo(function TerminalLine({ line, style, tint, size, onPress, onPressIn, onPressOut, cursor, findNeedle: needle, findCurrent = false }: LineProps) {
   const web = Platform.OS === 'web';
   // react-native-web gives a Text with `onPress` a pointing hand; a click handler keeps the text cursor.
   // No grey press highlight on iOS: a long press selects instead.
@@ -1040,10 +1042,10 @@ const TerminalLine = memo(function TerminalLine({ line, style, size, onPress, on
     const { before, at, after } = splitAtCursor(line.spans, cursor);
     return (
       <Text {...text} numberOfLines={1} ellipsizeMode="clip">
-        {before.map((span, index) => <SpanText key={`b${index}`} span={span} size={size} />)}
+        {before.map((span, index) => <SpanText key={`b${index}`} span={span} size={size} tint={tint} />)}
         {/* Web: marked so the input method can compose at the cursor (terminalCursorAnchor). */}
-        {web ? <Text {...TERMINAL_CURSOR_DATA}><SpanText span={at} size={size} mark={cursorStyle()} /></Text> : <SpanText span={at} size={size} mark={cursorStyle()} />}
-        {after.map((span, index) => <SpanText key={`a${index}`} span={span} size={size} />)}
+        {web ? <Text {...TERMINAL_CURSOR_DATA}><SpanText span={at} size={size} tint={tint} mark={cursorStyle(tint)} /></Text> : <SpanText span={at} size={size} tint={tint} mark={cursorStyle(tint)} />}
+        {after.map((span, index) => <SpanText key={`a${index}`} span={span} size={size} tint={tint} />)}
       </Text>
     );
   }
@@ -1053,7 +1055,7 @@ const TerminalLine = memo(function TerminalLine({ line, style, size, onPress, on
     const hit = findCurrent ? CURRENT_MATCH_STYLE : MATCH_STYLE;
     return (
       <Text {...text} numberOfLines={1} ellipsizeMode="clip">
-        {marked.map((span, index) => <SpanText key={index} span={span} size={size} mark={span.hit ? hit : undefined} />)}
+        {marked.map((span, index) => <SpanText key={index} span={span} size={size} tint={tint} mark={span.hit ? hit : undefined} />)}
       </Text>
     );
   }
@@ -1062,15 +1064,14 @@ const TerminalLine = memo(function TerminalLine({ line, style, size, onPress, on
   }
   return (
     <Text {...text} numberOfLines={1} ellipsizeMode="clip">
-      {line.spans.map((span, index) => <SpanText key={index} span={span} size={size} />)}
+      {line.spans.map((span, index) => <SpanText key={index} span={span} size={size} tint={tint} />)}
     </Text>
   );
 });
 
 /** A block in the text colour, the character under it in the background colour. */
 const cursorStyles = new WeakMap<TerminalColors, TextStyle>();
-function cursorStyle(): TextStyle {
-  const tint = terminalColors();
+function cursorStyle(tint: TerminalColors): TextStyle {
   let style = cursorStyles.get(tint);
   if (!style) { style = { backgroundColor: tint.fg, color: tint.bg }; cursorStyles.set(tint, style); }
   return style;
@@ -1085,8 +1086,8 @@ const CURRENT_MATCH_STYLE: TextStyle = { backgroundColor: colors.yellow, color: 
 const WEB_LINE = { whiteSpace: 'pre', textOverflow: 'clip' } as unknown as TextStyle;
 
 /** One styled run; on the web every non-GeistMono glyph gets a box of its terminal width. */
-function SpanText({ span, size, mark }: { span: Span; size: number; mark?: TextStyle }) {
-  const attr = span.attr === DEFAULT_ATTR ? null : styleForAttr(span.attr);
+function SpanText({ span, size, tint, mark }: { span: Span; size: number; tint: TerminalColors; mark?: TextStyle }) {
+  const attr = span.attr === DEFAULT_ATTR ? null : styleForAttr(span.attr, tint);
   const style = mark ? [attr, mark] : attr;
   if (Platform.OS !== 'web') return <Text style={style}>{span.text}</Text>;
   const runs = cellRuns(span.text);

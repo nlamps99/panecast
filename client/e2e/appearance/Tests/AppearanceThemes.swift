@@ -71,10 +71,13 @@ final class AppearanceThemes: XCTestCase {
     }
 
     // Terminal colours change live, without a reload.
-    let black = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "背景：#ffffff")).firstMatch
-    if black.waitForExistence(timeout: 3) { black.tap() }
     let wide = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "行距：宽松")).firstMatch
-    XCTAssertTrue(wide.exists); wide.tap()
+    XCTAssertTrue(wide.waitForExistence(timeout: 3)); wide.tap()
+    let white = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "背景：#ffffff")).firstMatch
+    XCTAssertTrue(white.waitForExistence(timeout: 3))
+    for _ in 0..<4 where !white.isHittable { app.swipeUp() }
+    white.tap()
+    XCTAssertTrue(app.staticTexts["#ffffff"].waitForExistence(timeout: 3), "the background row shows the chosen colour")
     sleep(1)
     shot(app, "5 custom background in the preview")
     openTerminal(app)

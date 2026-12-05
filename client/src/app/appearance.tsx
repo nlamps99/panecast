@@ -36,7 +36,7 @@ export default function AppearanceScreen() {
     setTimeout(() => { void reloadApp('切换主题').catch(() => setSwitching(null)); }, 120);
   };
 
-  const tint = terminalColors();
+  const tint = terminalColors(appearance);
   const ratio = contrast(tint.fg, tint.bg);
   const customized = appearance.terminalBackground !== null || appearance.terminalText !== null || appearance.lineHeight !== DEFAULT_APPEARANCE.lineHeight
     || appearance.font !== DEFAULT_APPEARANCE.font || appearance.adaptColors !== DEFAULT_APPEARANCE.adaptColors || appearance.chatScale !== DEFAULT_APPEARANCE.chatScale;

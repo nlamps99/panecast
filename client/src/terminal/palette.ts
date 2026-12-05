@@ -1,6 +1,6 @@
 import type { TextStyle } from 'react-native';
 
-import { getAppearance } from '../state/appearance';
+import { getAppearance, type Appearance } from '../state/appearance';
 import { activeTheme, terminalFonts } from '../ui/theme';
 import { contrast, isLight, luminance } from '../ui/themes';
 import {
@@ -21,28 +21,28 @@ import {
  */
 export type TerminalColors = { fg: string; bg: string; light: boolean; adapt: boolean; font: { mono: string; monoBold: string } };
 
-function resolve(): TerminalColors {
-  const appearance = getAppearance();
+function resolve(appearance: Appearance): TerminalColors {
   const bg = appearance.terminalBackground ?? activeTheme.terminalBackground;
   const fg = appearance.terminalText ?? activeTheme.colors.terminalText;
   return { fg, bg, light: isLight(bg), adapt: appearance.adaptColors, font: terminalFonts(appearance.font) };
 }
 
 const BASE16: readonly string[] = activeTheme.ansi;
-const styleCache = new Map<string, TextStyle | null>();
 let resolvedFor = getAppearance();
-let terminal = resolve();
+let terminal = resolve(resolvedFor);
+/** Span styles per set of colours: a new set (another appearance) starts empty. */
+const styleCaches = new WeakMap<TerminalColors, Map<string, TextStyle | null>>();
 
-/** The colours for the appearance now; a change starts a new style cache. */
-export function terminalColors(): TerminalColors {
-  const appearance = getAppearance();
+/**
+ * The colours for `appearance` (the current one by default). The same
+ * colours come back as the same object, so components that take them as a
+ * prop redraw only when they really change.
+ */
+export function terminalColors(appearance: Appearance = getAppearance()): TerminalColors {
   if (appearance !== resolvedFor) {
     resolvedFor = appearance;
-    const next = resolve();
-    if (next.fg !== terminal.fg || next.bg !== terminal.bg || next.adapt !== terminal.adapt || next.font !== terminal.font) {
-      terminal = next;
-      styleCache.clear();
-    }
+    const next = resolve(appearance);
+    if (next.fg !== terminal.fg || next.bg !== terminal.bg || next.adapt !== terminal.adapt || next.font !== terminal.font) terminal = next;
   }
   return terminal;
 }
@@ -106,19 +106,20 @@ function lightTint(color: string, background: string): string {
  * The style for a span with these attributes, or null for the default (the
  * line's base style applies). Cached per interned attribute key.
  */
-export function styleForAttr(attr: Attr): TextStyle | null {
-  terminalColors();
-  const cached = styleCache.get(attr.key);
+export function styleForAttr(attr: Attr, colors: TerminalColors = terminalColors()): TextStyle | null {
+  let cache = styleCaches.get(colors);
+  if (!cache) { cache = new Map(); styleCaches.set(colors, cache); }
+  const cached = cache.get(attr.key);
   if (cached !== undefined) return cached;
-  const style = computeStyle(attr);
-  if (styleCache.size > 4_096) styleCache.clear();
-  styleCache.set(attr.key, style);
+  const style = computeStyle(attr, colors);
+  if (cache.size > 4_096) cache.clear();
+  cache.set(attr.key, style);
   return style;
 }
 
-function computeStyle(attr: Attr): TextStyle | null {
+function computeStyle(attr: Attr, colors: TerminalColors): TextStyle | null {
   if (attr.fg === null && attr.bg === null && attr.flags === 0) return null;
-  const { fg: defaultText, bg: background, light, adapt, font } = terminal;
+  const { fg: defaultText, bg: background, light, adapt, font } = colors;
   let fg = attr.fg ? colorHex(attr.fg) : defaultText;
   let bg: string | undefined = attr.bg ? colorHex(attr.bg) : undefined;
   if (attr.flags & FLAG_INVERSE) {

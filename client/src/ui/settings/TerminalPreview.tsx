@@ -24,14 +24,12 @@ const SAMPLE: Run[][] = [
 ];
 
 export function TerminalPreview({ appearance, fontSize }: { appearance: Appearance; fontSize: number }) {
-  // `appearance` changes with every setting; the terminal's colours are read again for it.
-  void appearance;
-  const tint = terminalColors();
+  const tint = terminalColors(appearance);
   const lineHeight = Math.round(fontSize * appearance.lineHeight);
   const base: TextStyle = { fontFamily: tint.font.mono, fontSize, lineHeight, color: tint.fg };
   return <View style={[s.frame, { backgroundColor: tint.bg }]} accessibilityLabel="终端外观预览" accessible>
     {SAMPLE.map((runs, row) => <Text key={row} style={base} numberOfLines={1}>
-      {runs.map(([text, attr], index) => <Text key={index} style={attr ? styleForAttr(attr) : undefined}>{text}</Text>)}
+      {runs.map(([text, attr], index) => <Text key={index} style={attr ? styleForAttr(attr, tint) : undefined}>{text}</Text>)}
       {row === SAMPLE.length - 1 ? <Text style={{ backgroundColor: tint.fg, color: tint.bg }}> </Text> : null}
     </Text>)}
   </View>;
