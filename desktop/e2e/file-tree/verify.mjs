@@ -53,7 +53,7 @@ async function drag(page, from, to, steps = 12) {
 }
 const sent = (page) => page.evaluate(() => window.panecastFixture.calls.filter(c => /send_text|surface\.input|terminal\.paste/.test(c.method)).map(c => JSON.stringify(c.params)).join('\n'));
 const native = (page) => page.evaluate(() => window.panecastFixture.native);
-const tabs = (page) => page.locator('[role="tab"]').evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-label')).filter(label => !['对话模式', '终端模式', '终端', '来源', '收件箱', '设置'].includes(label)));
+const tabs = (page) => page.locator('[role="tab"]').evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-label')).filter(label => !['纯净模式：只显示对话文字，工具调用折叠', '对话模式', '终端模式', '终端', '来源', '收件箱', '设置'].includes(label)));
 const terminalTab = (page) => page.getByRole('tab', { name: '终端 A', exact: true });
 
 try {
