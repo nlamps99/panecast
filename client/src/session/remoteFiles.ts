@@ -229,7 +229,9 @@ export class RemoteFilesStore {
       } else {
         opened?.close();
         if (entry.size > READ_MAX_BYTES) throw new Error('电脑上的 Panecast 需要更新，才能取回超过 4 MB 的文件');
-        text = await this.puller.data(await this.source.read(entry.path));
+        const file = await this.source.read(entry.path);
+        if (abort.signal.aborted) throw new Error('已取消');
+        text = await this.puller.data(file);
       }
       this.set({ pulling: null, message: { text, error: false } });
     } catch (error) {

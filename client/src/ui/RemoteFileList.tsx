@@ -47,7 +47,7 @@ export function RemoteFileList({ store }: { store: RemoteFilesStore }) {
     const { entry, file } = preview;
     return <View style={s.body}>
       <View style={s.row}>
-        <Button label="返回" onPress={() => store.closePreview()} />
+        <Button label="返回" accessibilityLabel="返回文件列表" onPress={() => store.closePreview()} />
         <Button label="取回到手机" strong onPress={() => pull(store, entry)} disabled={pulling !== null} />
         {file.text !== undefined ? <Button label="复制内容" onPress={() => void Clipboard.setStringAsync(file.text!).then((ok) => store.say(ok ? '已复制文件内容' : '复制失败', !ok), () => store.say('复制失败', true))} /> : null}
       </View>
@@ -100,6 +100,7 @@ export function RemoteFileList({ store }: { store: RemoteFilesStore }) {
       {listing.entries.length === 0 ? <Text style={s.note}>这个文件夹是空的。</Text> : null}
       {listing.flat ? <Text style={s.note}>对方电脑上的 Panecast 较旧，只列出最近改动的文件，不能按文件夹浏览。</Text> : null}
       {listing.truncated ? <Text style={s.note}>文件太多，只显示了一部分。</Text> : null}
+      {listing.entries.some((entry) => !entry.directory) ? <Text style={s.note}>点文件会下载到这台设备并打开；手机上用预览里的分享按钮存到「文件」或发给其他应用。「链接」复制 1 小时内有效的下载链接。</Text> : null}
     </View> : null}
   </View>;
 }
@@ -147,8 +148,8 @@ function Crumb({ label, onPress, current }: { label: string; onPress(): void; cu
   </Pressable>;
 }
 
-function Button({ label, onPress, disabled, strong }: { label: string; onPress(): void; disabled?: boolean; strong?: boolean }) {
-  return <Pressable style={({ pressed }) => [s.button, strong && s.buttonStrong, (pressed || disabled) && s.pressed]} onPress={onPress} disabled={disabled} accessibilityRole="button">
+function Button({ label, onPress, disabled, strong, accessibilityLabel }: { label: string; onPress(): void; disabled?: boolean; strong?: boolean; accessibilityLabel?: string }) {
+  return <Pressable style={({ pressed }) => [s.button, strong && s.buttonStrong, (pressed || disabled) && s.pressed]} onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={accessibilityLabel ?? label}>
     <Text style={[s.buttonText, strong && s.buttonTextStrong]}>{label}</Text>
   </Pressable>;
 }

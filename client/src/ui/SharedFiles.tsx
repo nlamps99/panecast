@@ -50,7 +50,7 @@ export function SharedFilesSheet({ store, visible, onClose }: { store: SharedFil
   const { unsupported } = useStore(store);
   return <Sheet visible={visible} title="分享目录里的文件" onClose={onClose}>
     {unsupported ? <Text style={s.note}>对方电脑上的 Panecast 还不支持发送文件，请对方升级后再试。</Text> : <SharedFolder store={store} />}
-    <Text style={s.note}>只能看到分享目录里的文件。点文件会从对方电脑取回一份，用这台设备上的应用打开；下载链接 1 小时内有效。</Text>
+    <Text style={s.note}>只能看到对方分享的这个目录，看不到对方电脑上的其他文件。</Text>
   </Sheet>;
 }
 

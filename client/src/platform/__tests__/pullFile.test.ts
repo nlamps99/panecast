@@ -25,18 +25,22 @@ jest.mock('expo-file-system', () => {
     write = mockWrite;
     canPreview = mockCanPreview;
     preview = mockPreview;
-    static createDownloadTask(url: string, destination: File, options: { onProgress: Function }) {
-      return { downloadAsync: async () => {
-        mockDownloads.push({ url, uri: destination.uri, options });
-        options.onProgress({ bytesWritten: 4, totalBytes: -1 });
-        return destination;
-      } };
-    }
   }
   return { Directory, File, Paths: { cache: { uri: 'cache:' } } };
 });
+let mockStatus = 200;
+jest.mock('expo-file-system/legacy', () => ({
+  createDownloadResumable: (url: string, uri: string, options: object, onProgress: Function) => ({
+    cancelAsync: async () => {},
+    downloadAsync: async () => {
+      mockDownloads.push({ url, uri, options: options as Record<string, unknown> });
+      onProgress({ totalBytesWritten: 4, totalBytesExpectedToWrite: -1 });
+      return { uri, status: mockStatus, headers: {} };
+    },
+  }),
+}));
 
-beforeEach(() => { mockDownloads.length = 0; mockDeleted.length = 0; jest.clearAllMocks(); });
+beforeEach(() => { mockStatus = 200; mockDownloads.length = 0; mockDeleted.length = 0; jest.clearAllMocks(); });
 
 describe('pulling a file to the phone', () => {
   it('keeps the file name but never a path', () => {
@@ -53,12 +57,17 @@ describe('pulling a file to the phone', () => {
     expect(mockDownloads).toHaveLength(1);
     expect(mockDownloads[0].url).toBe('https://files.example/x');
     expect(mockDownloads[0].uri).toMatch(/^cache:\/panecast-pulled\/\d+\/a_b\.pdf$/);
-    expect(mockDownloads[0].options.sessionType).toBe('foreground');
     expect(progress).toEqual([[4, 9]]);
     expect(mockCanPreview).toHaveBeenCalledWith({ mimeType: 'application/pdf' });
     expect(mockPreview).toHaveBeenCalled();
     expect(Sharing.shareAsync).not.toHaveBeenCalled();
     expect(text).toBe('已取回 a_b.pdf');
+  });
+
+  it('reports an expired link instead of showing an error page', async () => {
+    mockStatus = 410;
+    await expect(pullLink({ url: 'https://files.example/x', name: 'a.pdf', size: 9 })).rejects.toThrow('下载链接已过期，请重试');
+    expect(mockPreview).not.toHaveBeenCalled();
   });
 
   it('offers the share sheet for what the system cannot show', async () => {

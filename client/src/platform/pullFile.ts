@@ -1,4 +1,5 @@
 import { Directory, File, Paths } from 'expo-file-system';
+import { createDownloadResumable } from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import { Platform } from 'react-native';
 
@@ -62,14 +63,22 @@ export async function pullLink(link: PulledLink, options: PullOptions = {}): Pro
     return `已在浏览器打开 ${link.name}`;
   }
   const target = new File(freshFolder(), localName(link.name));
-  const task = File.createDownloadTask(link.url, target, {
-    sessionType: 'foreground',
-    signal: options.signal,
-    onProgress: ({ bytesWritten, totalBytes }) => options.onProgress?.(bytesWritten, totalBytes > 0 ? totalBytes : link.size),
-  });
-  const file = await task.downloadAsync();
-  if (!file) throw new Error('下载没有完成，请重试');
-  return present(file, link.type);
+  // The legacy download: the new API reads the finished file's size natively,
+  // which crashed the app on iOS (expo-file-system 58.0.13, simulator 26).
+  const download = createDownloadResumable(link.url, target.uri, {}, ({ totalBytesWritten, totalBytesExpectedToWrite }) =>
+    options.onProgress?.(totalBytesWritten, totalBytesExpectedToWrite > 0 ? totalBytesExpectedToWrite : link.size));
+  const cancel = () => { void download.cancelAsync(); };
+  options.signal?.addEventListener('abort', cancel, { once: true });
+  try {
+    if (options.signal?.aborted) throw new Error('已取消');
+    const result = await download.downloadAsync();
+    if (options.signal?.aborted) throw new Error('已取消');
+    if (!result) throw new Error('下载没有完成，请重试');
+    if (result.status < 200 || result.status >= 300) throw new Error(result.status === 404 || result.status === 410 ? '下载链接已过期，请重试' : `下载失败（${result.status}）`);
+  } finally {
+    options.signal?.removeEventListener('abort', cancel);
+  }
+  return present(target, link.type);
 }
 
 /** The same for a file read whole through the connection (`project.read`). */
