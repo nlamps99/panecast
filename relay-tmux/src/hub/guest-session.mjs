@@ -146,8 +146,9 @@ const submittedLine = (items) => items.length === 2 && typeof items[0].text === 
  * A connection that holds a guest key. It sees one source with one
  * workspace and the share's terminals in it, and receives no notifications.
  * The guest may add terminals running the same Claude, up to
- * SHARE_MAX_TERMINALS, and close them while another remains. Terminals the
- * owner opens in that workspace stay out of reach. The share is checked
+ * SHARE_MAX_TERMINALS unless the owner locked the share (`share lock`), and
+ * close them while another remains. Terminals the owner opens in that
+ * workspace stay out of reach. The share is checked
  * again on every request, so a revoke applies even before the broker drops
  * the connection; a share that cannot be read refuses everything.
  */
@@ -227,6 +228,7 @@ export class GuestSession extends HubSession {
       // Read again: another guest may have changed the terminals meanwhile.
       const share = await this.current();
       if (this.target(share).workspace_id !== own.workspace_id) throw forbidden();
+      if (share.terminals_locked === true) throw new RpcError('share_terminals_locked', '分享者关闭了新建终端，请使用现有的终端');
       const live = await this.liveTerminals(share);
       if (live.length >= SHARE_MAX_TERMINALS) throw new RpcError('share_terminal_limit', `分享窗口最多 ${SHARE_MAX_TERMINALS} 个终端，请先关掉不用的`);
       const sessionId = randomUUID();
@@ -303,7 +305,7 @@ export class GuestSession extends HubSession {
     const own = this.target(share);
     if (method === 'relay.info') {
       const info = { backend: 'hub', protocol_version: 1, sources: [this.info(share)], share: { id: share.id, name: share.name, workspace_id: own.workspace_id, surface_id: own.surface_id,
-        max_terminals: SHARE_MAX_TERMINALS, files: { list: true, tree: true, read: true, links: Boolean(this.fileLinks), upload: true }, ...(share.full === true ? { full: true } : {}), ...(share.network === 'open' ? { network: 'open' } : {}),
+        max_terminals: SHARE_MAX_TERMINALS, ...(share.terminals_locked === true ? { terminals_locked: true } : {}), files: { list: true, tree: true, read: true, links: Boolean(this.fileLinks), upload: true }, ...(share.full === true ? { full: true } : {}), ...(share.network === 'open' ? { network: 'open' } : {}),
         ...(share.tasks === true && this.tasks ? { tasks: true, task_agents: TASK_AGENTS } : {}) } };
       if (p.source_id !== undefined || p.workspace_id !== undefined || p.surface_id !== undefined) {
         this.check(p, own);

@@ -38,6 +38,7 @@ async function main() {
   panecast share add 分享 --existing      把你在分享工作区里自己开的终端也给访客用（或 --surface 终端）
   panecast share key 分享 [--guest 名字]   给同一个窗口再发一把密钥
   panecast share reopen 分享               重新打开分享窗口（旧窗口打开后才能用退格等编辑键）
+  panecast share lock 分享 | unlock 分享    不让访客新建终端 | 重新允许（马上生效，不用重新打开窗口）
   panecast share list | tasks 分享 [--keep-days 天数] | revoke 分享 [--guest 名字或序号]
 
 cmux 只允许自己终端里的程序连接时，在 cmux 终端里运行一次 panecast restart 即可授权网关；

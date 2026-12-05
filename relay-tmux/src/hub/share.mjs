@@ -485,12 +485,20 @@ export async function shareCLI(args, configPath) {
     console.log('访客在 Panecast 里也能看到和操作它。在 cmux 里关掉后它就不再属于这个分享；reopen 也不会重开它。');
     return;
   }
+  if (action === 'lock' || action === 'unlock') {
+    const { share } = await store.find(args[1]);
+    if (share.revoked_at) throw new Error('这个分享已停止');
+    // Read again for the write: the hub may have recorded a guest's terminal meanwhile.
+    await store.update(share.id, (entry) => { if (action === 'lock') entry.terminals_locked = true; else delete entry.terminals_locked; });
+    console.log(action === 'lock' ? `「${share.name}」的访客不能再新建终端，现有的终端照常使用。你仍然可以用 share add 加。` : `「${share.name}」的访客可以新建终端了（最多 ${SHARE_MAX_TERMINALS} 个）。`);
+    return;
+  }
   if (action === 'list') {
     const shares = await store.read();
     if (!shares.length) { console.log('还没有分享的窗口。运行 panecast share create 名称 来创建。'); return; }
     for (const share of shares) {
       const terminals = shareTerminals(share).length;
-      console.log(`${share.id}\t${share.name}\t${share.revoked_at ? '已停止' : '分享中'}${share.tasks ? '（任务接口）' : share.full ? '（完整权限）' : share.network === 'open' ? '（联网）' : ''}${terminals > 1 ? ` · ${terminals} 个终端` : ''}\t${share.directory}`);
+      console.log(`${share.id}\t${share.name}\t${share.revoked_at ? '已停止' : '分享中'}${share.tasks ? '（任务接口）' : share.full ? '（完整权限）' : share.network === 'open' ? '（联网）' : ''}${terminals > 1 ? ` · ${terminals} 个终端` : ''}${share.terminals_locked ? ' · 访客不能新建终端' : ''}\t${share.directory}`);
       for (const [index, guest] of share.guests.entries()) {
         console.log(`  ${index + 1}. ${guest.label || '未命名'}\t${guest.revoked_at ? '已撤销' : '有效'}\t${guest.created_at.slice(0, 16).replace('T', ' ')}`);
       }
@@ -540,5 +548,5 @@ export async function shareCLI(args, configPath) {
     if (failed.length) console.log(`有 ${failed.length} 个密钥没能在中转服务器上删除；这台电脑已经拒绝它们，网络恢复后再运行一次 revoke 即可清理。`);
     return;
   }
-  throw new Error('用法：panecast share create 名称 [--dir 目录] [--guest 名字] [--allow-domain 域名] [--net | --full [--tasks]] | key 分享 [--guest 名字] | reopen 分享 | add 分享 [--agent claude|codex|agy] [--model 模型] | add 分享 --existing | add 分享 --surface 终端 | list | tasks 分享 [--keep-days 天数] | revoke 分享 [--guest 名字或序号]');
+  throw new Error('用法：panecast share create 名称 [--dir 目录] [--guest 名字] [--allow-domain 域名] [--net | --full [--tasks]] | key 分享 [--guest 名字] | reopen 分享 | add 分享 [--agent claude|codex|agy] [--model 模型] | add 分享 --existing | add 分享 --surface 终端 | lock 分享 | unlock 分享 | list | tasks 分享 [--keep-days 天数] | revoke 分享 [--guest 名字或序号]');
 }

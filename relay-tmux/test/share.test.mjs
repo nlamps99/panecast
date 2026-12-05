@@ -18,7 +18,7 @@ const conversationBatch = typeof HubSession.prototype.conversationBatch === 'fun
 import { guestText, guestKey, guestPaste } from '../src/hub/guest-session.mjs';
 import { shareConversationBinding } from '../src/hub/share-binding.mjs';
 import { ShareViewports } from '../src/hub/share-viewport.mjs';
-import { addShareTerminal, adoptShareTerminals, decodeShareKey, encodeShareKey, PROMPT_HOOK, shareCommand, shareDirectory, shareSettings, ShareStore, BrokerGuests, validName, withPromptHook } from '../src/hub/share.mjs';
+import { addShareTerminal, adoptShareTerminals, decodeShareKey, encodeShareKey, PROMPT_HOOK, shareCLI, shareCommand, shareDirectory, shareSettings, ShareStore, BrokerGuests, validName, withPromptHook } from '../src/hub/share.mjs';
 import { spawn } from 'node:child_process';
 
 /** A cmux relay with two workspaces of two terminals each. */
@@ -634,6 +634,32 @@ test('a guest adds terminals in the shared workspace running the same confined C
   await relay.call('g', 'surface.send_text', { ...own, surface_id: created.surface_id, text: '跑一下!' });
   await assert.rejects(relay.call('g', 'surface.send_key', { ...own, surface_id: created.surface_id, key: 'ctrl-g' }), { code: 'guest_key' });
   assert.deepEqual(upstream.sent().map((c) => [c.params.surface_id, c.params.text]), [['%100', '跑一下！']]);
+});
+
+test('share lock stops guests adding terminals while the share is in use, and unlock allows it again', async (t) => {
+  const { relay, upstream, store, directory, config } = await withTerminals(t);
+  const log = t.mock.method(console, 'log', () => {});
+  const configPath = join(directory, 'hub-relay.json');
+  await writeFile(configPath, JSON.stringify(config));
+  const first = await relay.call('g', 'surface.create', { workspace_id: own.workspace_id });
+  await shareCLI(['lock', '论文'], configPath);
+  // The running hub rereads the record within two seconds.
+  await delay(2100);
+  await assert.rejects(relay.call('g', 'surface.create', { workspace_id: own.workspace_id }), { code: 'share_terminals_locked' });
+  assert.equal(upstream.calls.filter((c) => c.method === 'surface.create').length, 1);
+  assert.equal((await relay.call('g', 'relay.info')).share.terminals_locked, true);
+  // The terminals it has keep working, and the record keeps them.
+  await relay.call('g', 'surface.send_text', { ...own, surface_id: first.surface_id, text: 'x' });
+  assert.equal(upstream.sent().length, 1);
+  const [share] = await store.read();
+  assert.deepEqual(share.terminals.map((terminal) => terminal.surface_id), ['%1', '%100']);
+  await shareCLI(['list'], configPath);
+  assert.match(log.mock.calls.map((call) => call.arguments.join(' ')).join('\n'), /访客不能新建终端/);
+  await shareCLI(['unlock', '论文'], configPath);
+  await delay(2100);
+  await relay.call('g', 'surface.create', { workspace_id: own.workspace_id });
+  assert.equal((await relay.call('g', 'relay.info')).share.terminals_locked, undefined);
+  assert.equal('terminals_locked' in (await store.read())[0], false);
 });
 
 test('a share holds at most five terminals and always keeps one', async (t) => {
