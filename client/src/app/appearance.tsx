@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, View, useWindowDimensions, type DimensionValue } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { desktopBridge } from '../platform/desktop';
 import { reloadApp } from '../platform/reload';
 import { CHAT_SCALES, DEFAULT_APPEARANCE, LINE_HEIGHTS, setAppearance, useAppearance } from '../state/appearance';
 import { terminalColors } from '../terminal/palette';
@@ -40,10 +41,13 @@ export default function AppearanceScreen() {
       return;
     }
     setSwitching(theme.name);
+    // The Mac app's window takes the new colour at once, so the reload does not flash the old one.
+    void desktopBridge()?.setWindowBackground?.(theme.colors.canvas).catch(() => {});
     // Let the "switching" note paint before the reload.
     setTimeout(() => {
       void reloadApp('切换主题').catch(() => {
         setAppearance({ theme: activeTheme.id });
+        void desktopBridge()?.setWindowBackground?.(colors.canvas).catch(() => {});
         setSwitching(null);
         setThemeError('没能重新载入界面，主题没有切换。请稍后再试，或关掉 App 再打开。');
       });

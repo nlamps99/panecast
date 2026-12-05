@@ -20,8 +20,11 @@ const artifact = fileURLToPath(new URL('../../../build/appearance-qa/', import.m
 await mkdir(artifact, { recursive: true });
 const KEY = 'panecast.appearance.v1';
 const fixture = await readFile(new URL('../file-tree/bridge.js', import.meta.url), 'utf8');
-const bridge = `(() => { window.__keptAppearance = localStorage.getItem(${JSON.stringify(KEY)}); })();\n${fixture}\n`
-  + `(() => { if (window.__keptAppearance) localStorage.setItem(${JSON.stringify(KEY)}, window.__keptAppearance); })();\n`;
+const WINDOW = 'qa.window-background';
+const bridge = `(() => { window.__kept = [${JSON.stringify(KEY)}, ${JSON.stringify(WINDOW)}].map((key) => [key, localStorage.getItem(key)]); })();\n${fixture}\n`
+  + `(() => { for (const [key, value] of window.__kept) if (value) localStorage.setItem(key, value);`
+  // The native window colour (set_window_background), recorded for the checks below.
+  + ` window.panecastDesktop.setWindowBackground = async (color) => { localStorage.setItem(${JSON.stringify(WINDOW)}, color); }; })();\n`;
 const server = createServer(async (req, res) => {
   try {
     const path = new URL(req.url, 'http://localhost').pathname;
@@ -57,11 +60,13 @@ try {
   await page.screenshot({ path: `${artifact}appearance-page.png`, fullPage: true });
 
   const expected = { 浅色: 'rgb(255, 255, 255)', 暖纸: 'rgb(246, 239, 222)', 豆沙绿: 'rgb(199, 237, 204)', 纯黑: 'rgb(0, 0, 0)', 暗紫: 'rgb(40, 42, 54)' };
+  const canvas = { 浅色: '#f2f2f7', 暖纸: '#efe7d3', 豆沙绿: '#bfe3c4', 纯黑: '#000000', 暗紫: '#282a36' };
   for (const [name, rgb] of Object.entries(expected)) {
     // The click saves the theme and reloads the page, as the app does.
     await Promise.all([page.waitForEvent('load'), card(name).click()]);
     await card(name).waitFor();
     assert.equal(await card(name).getAttribute('aria-checked'), 'true', `${name} in use after the reload`);
+    assert.equal(await page.evaluate((key) => localStorage.getItem(key), WINDOW), canvas[name], `${name}: the Mac window takes the theme's colour`);
     await page.screenshot({ path: `${artifact}${name}-appearance.png` });
     await terminal();
     assert.equal(await background(), rgb, `${name} terminal background`);

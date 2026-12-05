@@ -15,6 +15,7 @@ import { InboxToast } from '../ui/InboxToast';
 import { useDesktopShell } from '../ui/desktopShell';
 import { useDesktopMenu } from '../ui/useDesktopShortcuts';
 import { activeTheme, colors } from '../ui/theme';
+import { desktopBridge } from '../platform/desktop';
 
 void SplashScreen.preventAutoHideAsync();
 // Switches, alerts and the keyboard follow the theme (app.json fixes them to dark).
@@ -23,7 +24,11 @@ if (Platform.OS !== 'web') {
   // Behind every screen, also during a reload and keyboard animations (app.json sets the night colour).
   void SystemUI.setBackgroundColorAsync(colors.canvas).catch(() => {});
 }
-else if (typeof document !== 'undefined') document.documentElement.style.backgroundColor = colors.canvas;
+else if (typeof document !== 'undefined') {
+  document.documentElement.style.backgroundColor = colors.canvas;
+  // The Mac app's window opens in this colour next time, so a light theme does not flash dark.
+  void desktopBridge()?.setWindowBackground?.(colors.canvas).catch(() => {});
+}
 
 /**
  * Paired (or in the demo): the tabs. Otherwise the guard sends the stack to
