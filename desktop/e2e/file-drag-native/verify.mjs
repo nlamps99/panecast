@@ -30,6 +30,8 @@ const server = createServer(async (req, res) => {
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 await writeFile(join(web, 'index.html'), '<!doctype html><html><head><meta charset="utf-8"><script type="module" src="/smoke.js"></script></head><body>Checking file drag commands</body></html>');
+await writeFile(join(web, 'probe.js'), "parent.postMessage({ kind: document.currentScript.dataset.kind, text: document.getElementById('x').textContent }, '*');\n");
+await writeFile(join(web, 'frame.html'), '<!doctype html><p id="x">预览</p><script src="/probe.js" data-kind="self"></script>');
 await writeFile(join(web, 'smoke.js'), `
 const { invoke, Channel } = window.__TAURI__.core;
 const outcome = async (promise) => { try { return { ok: true, value: await promise }; } catch (error) { return { ok: false, error: String(error) }; } };
@@ -39,7 +41,36 @@ const results = {
   relative: await outcome(invoke('start_file_drag', { path: 'paper.docx' })),
   missing: await outcome(invoke('start_file_drag', { path: ${JSON.stringify(join(folder, 'missing.docx'))} })),
   plainLink: await outcome(invoke('fetch_drag_file', { url: 'http://example.com/a.docx', name: 'a.docx' })),
+  plainDownload: await outcome(invoke('download_shared_file', { url: 'http://example.com/a.docx', name: 'a.docx' })),
+  readText: await outcome(invoke('read_text_file', { path: ${JSON.stringify(file)} })),
+  readRelative: await outcome(invoke('read_text_file', { path: 'a.html' })),
+  quickLookMissing: await outcome(invoke('quick_look', { path: ${JSON.stringify(join(folder, 'missing.docx'))} })),
+  quickLook: await outcome(invoke('quick_look', { path: ${JSON.stringify(file)} })),
+  quickLookAgain: await outcome(invoke('quick_look', { path: ${JSON.stringify(file)} })),
 };
+// The preview's web page frame (a blob: document), under the app's real content
+// security policy. Probe frames may run the app's own script, which reports
+// that the document loaded; the preview's frames run none. A same-origin page
+// is the control: the policy allows blob: frames only.
+const violations = [];
+document.addEventListener('securitypolicyviolation', event => violations.push(event.violatedDirective + ' ' + event.blockedURI));
+const heard = {};
+window.addEventListener('message', event => { heard[event.data.kind] = event.data.text; });
+const probe = (kind) => '<p id="x">预览</p><script src="' + location.origin + '/probe.js" data-kind="' + kind + '"></script>';
+const frames = {
+  blob: (f) => { f.src = URL.createObjectURL(new Blob([probe('blob')], { type: 'text/html' })); },
+  srcdoc: (f) => { f.srcdoc = probe('srcdoc'); },
+  self: (f) => { f.src = location.origin + '/frame.html'; },
+};
+const made = {};
+for (const [kind, set] of Object.entries(frames)) { const f = document.createElement('iframe'); set(f); document.body.appendChild(f); made[kind] = f; }
+await new Promise(resolve => setTimeout(resolve, 3000));
+const inside = {};
+for (const [kind, f] of Object.entries(made)) {
+  try { inside[kind] = { href: f.contentWindow?.location?.href ?? null, text: f.contentDocument?.body?.textContent ?? null }; }
+  catch (error) { inside[kind] = { error: String(error) }; }
+}
+results.frame = { heard, violations, inside };
 await invoke('request', { id: 'drag-qa', url: 'http://127.0.0.1:${server.address().port}/v1/health', options: { method: 'POST', body: JSON.stringify(results) }, onStarted: new Channel() });
 document.body.textContent = 'done';
 `);
@@ -62,6 +93,14 @@ try {
   assert.equal(result.relative.ok, false);
   assert.equal(result.missing.ok, false);
   assert.match(result.plainLink.error, /HTTPS/);
+  assert.match(result.plainDownload.error, /HTTPS/);
+  assert.deepEqual(result.readText, { ok: true, value: 'draft' });
+  assert.equal(result.readRelative.ok, false);
+  assert.equal(result.quickLookMissing.ok, false);
+  assert.deepEqual([result.quickLook, result.quickLookAgain], [{ ok: true, value: null }, { ok: true, value: null }], 'Quick Look opens, then switches without an error');
+  console.log('frames:', JSON.stringify(result.frame));
+  assert.equal(result.frame.heard.blob, '预览', 'the preview\'s blob: frame loads under the app\'s content security policy');
+  assert.equal(result.frame.heard.self, undefined, 'other frames stay blocked');
   console.log('Native file-drag commands answer as expected:', JSON.stringify(result));
 } finally {
   if (child && child.exitCode === null) child.kill('SIGTERM');

@@ -1,24 +1,22 @@
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import * as Clipboard from '../platform/clipboard';
-import { desktopBridge } from '../platform/desktop';
 import { dropPath } from '../input/pathDrops';
-import { formatSize, openSharedLink } from '../session/sharedFiles';
+import { formatSize } from '../session/sharedFiles';
 import { treeRows, type FileTreeStore, type TreeEntry } from '../session/fileTree';
-import { describeError } from '../session/terminalSession';
 import { useStore } from '../state/hooks';
 import { clampFilesWidth } from '../state/prefs';
 import { contextMenuProps, hoverTitle, useContextMenu, type ContextMenuItem, type MenuPoint } from './ContextMenu';
 import { Icon } from './Icon';
 import { canDragOutOfWindow, justDragged, pressFileRow, pressResizeHandle, secondClick, type PointerLike } from './fileDrag';
+import { fileActions, type FileRef } from './fileActions';
 import { colors, fonts } from './theme';
 
 /**
  * The desktop's file tree, right of the terminal, as VS Code's explorer:
- * folders open in place, a double click opens a file with this computer's
- * own app, and a file dragged onto the terminal or its input puts its path
- * there. Dragged past the window's edge, the Mac app hands the real file to
+ * folders open in place, a click previews a file over the terminal, a double
+ * click opens it with this computer's own app, and a file dragged onto the
+ * terminal or its input puts its path there. Dragged past the window's edge, the Mac app hands the real file to
  * Finder, Mail or a chat app (fetched first when it is on another computer).
  *
  * A guest sees the shared folder only; the owner, the terminal's folder.
@@ -37,6 +35,8 @@ type Props = {
   onClose(): void;
   /** The owner's Git changes. */
   onShowChanges?: () => void;
+  /** A click on a file: its preview over the terminal. */
+  onPreview(file: FileRef): void;
 };
 
 const REFRESH_MS = 5000;
@@ -59,10 +59,9 @@ function when(mtimeMs: number): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-export function FileTreePanel({ store, title, guest, local, connected, width, onResize, onClose, onShowChanges }: Props) {
+export function FileTreePanel({ store, title, guest, local, connected, width, onResize, onClose, onShowChanges, onPreview }: Props) {
   const state = useStore(store);
   const menu = useContextMenu();
-  const bridge = desktopBridge();
 
   useEffect(() => {
     if (!connected) return;
@@ -73,78 +72,34 @@ export function FileTreePanel({ store, title, guest, local, connected, width, on
 
   /** The path written into the input: relative for a guest (the shared folder is where Claude runs), else absolute when known. */
   const pathFor = (entry: TreeEntry) => guest ? `./${entry.path}` : store.absolutePath(entry.path) ?? entry.path;
-
-  const fail = (text: string, error: unknown) => store.say(`${text}：${describeError(error)}`, true);
-
-  const open = async (entry: TreeEntry) => {
-    if (entry.directory || store.getState().busy) return;
-    const absolute = store.absolutePath(entry.path);
-    if (local && absolute && bridge?.showLocalFile) {
-      try { store.say((await bridge.showLocalFile(absolute, false)) ? `已打开 ${entry.name}` : `已在 Finder 中显示 ${entry.name}`); }
-      catch (error) { fail(`没能打开 ${entry.name}`, error); }
-      return;
-    }
-    store.setBusy(entry.path);
-    store.say(`正在从${guest ? '对方' : ''}电脑取回 ${entry.name}${entry.size !== undefined ? `（${formatSize(entry.size)}）` : ''}…`);
-    try { store.say(await openSharedLink(await store.source.link(entry.path))); }
-    catch (error) { fail(`没能打开 ${entry.name}`, error); }
-    finally { store.setBusy(null); }
-  };
-
-  const reveal = async (entry: TreeEntry) => {
-    const absolute = store.absolutePath(entry.path);
-    if (!absolute || !bridge?.showLocalFile) return;
-    try { await bridge.showLocalFile(absolute, true); } catch (error) { fail('没能在 Finder 中显示', error); }
-  };
+  const actions = fileActions(store.source, store);
+  const refFor = (entry: TreeEntry): FileRef => ({ path: entry.path, name: entry.name, local: local ? store.absolutePath(entry.path) : null,
+    size: entry.size, mtimeMs: entry.mtimeMs, directory: entry.directory });
 
   const insert = (entry: TreeEntry) => { if (!dropPath(pathFor(entry))) store.say('先选一个终端，再把文件拖进来', true); };
-
-  const copy = async (text: string, done: string) => {
-    try { store.say((await Clipboard.setStringAsync(text)) ? done : '复制失败', false); } catch { store.say('复制失败', true); }
-  };
-
-  const copyLink = async (entry: TreeEntry) => {
-    store.setBusy(entry.path);
-    try { const link = await store.source.link(entry.path); await copy(link.url, `已复制 ${entry.name} 的下载链接，1 小时内有效`); }
-    catch (error) { fail('没能生成下载链接', error); }
-    finally { store.setBusy(null); }
-  };
-
-  /** The file on this Mac, to drag out of the window. */
-  const prepare = async (entry: TreeEntry): Promise<string | null> => {
-    const absolute = store.absolutePath(entry.path);
-    if (local && absolute) return absolute;
-    if (entry.directory) { store.say('文件夹只能从这台电脑上直接拖出；可以拖里面的文件', true); return null; }
-    if (!bridge?.fetchDragFile) return null;
-    const key = `${entry.path}\n${entry.size ?? ''}\n${entry.mtimeMs ?? ''}`;
-    const cached = store.fetchedCopy(key);
-    if (cached) return cached;
-    store.setBusy(entry.path);
-    try {
-      const link = await store.source.link(entry.path);
-      const path = await bridge.fetchDragFile(link.url, link.name);
-      store.keepCopy(key, path);
-      return path;
-    } finally { store.setBusy(null); }
-  };
 
   const press = (entry: TreeEntry) => {
     if (justDragged()) return;
     if (entry.directory) { store.toggle(entry.path); return; }
     store.select(entry.path);
-    if (secondClick(entry.path)) void open(entry);
+    if (secondClick(entry.path)) void actions.open(refFor(entry));
+    else onPreview(refFor(entry));
   };
 
   const menuItems = (entry: TreeEntry): ContextMenuItem[] => {
-    const here = local && store.absolutePath(entry.path) !== null && Boolean(bridge?.showLocalFile);
+    const ref = refFor(entry), busy = state.busy !== null;
     return [
-      ...(entry.directory ? [{ label: state.expanded[entry.path] ? '折叠' : '展开', onPress: () => store.toggle(entry.path) }]
-        : [{ label: '打开', onPress: () => void open(entry), disabled: state.busy !== null }]),
-      ...(here ? [{ label: '在 Finder 中显示', onPress: () => void reveal(entry) }] : []),
+      ...(entry.directory ? [{ label: state.expanded[entry.path] ? '折叠' : '展开', onPress: () => store.toggle(entry.path) }] : [
+        { label: '预览', onPress: () => onPreview(ref) },
+        ...(actions.canQuickLook ? [{ label: '快速查看', onPress: () => void actions.quickLook(ref), disabled: busy }] : []),
+        { label: '打开', onPress: () => void actions.open(ref), disabled: busy },
+      ]),
+      ...(actions.canDownload(ref) ? [{ label: '下载到本电脑', onPress: () => void actions.download(ref), disabled: busy }] : []),
+      ...(actions.canReveal(ref) ? [{ label: '在 Finder 中显示', onPress: () => void actions.reveal(ref) }] : []),
       'separator' as const,
       { label: '插入路径到输入框', onPress: () => insert(entry) },
-      { label: '复制路径', onPress: () => void copy(pathFor(entry), '已复制路径') },
-      ...(!entry.directory && !here ? [{ label: '复制下载链接', onPress: () => void copyLink(entry), disabled: state.busy !== null }] : []),
+      { label: '复制路径', onPress: () => void actions.copy(pathFor(entry), '已复制路径') },
+      ...(actions.canDownload(ref) ? [{ label: '复制下载链接', onPress: () => void actions.copyLink(ref), disabled: busy }] : []),
       ...(entry.directory ? ['separator' as const, { label: '刷新', onPress: () => void store.load(entry.path) }] : []),
     ];
   };
@@ -173,13 +128,13 @@ export function FileTreePanel({ store, title, guest, local, connected, width, on
         : <EntryRow key={item.entry.path} entry={item.entry} depth={item.depth} selected={state.selected === item.entry.path}
             expanded={Boolean(state.expanded[item.entry.path])} busy={state.busy === item.entry.path} onPress={press}
             onMenu={(point, entry) => { store.select(entry.path); menu.open(point, menuItems(entry)); }}
-            onPointerDown={(event, entry) => pressFileRow(event, { label: entry.name, onDrop: () => insert(entry), prepare: () => prepare(entry),
+            onPointerDown={(event, entry) => pressFileRow(event, { label: entry.name, onDrop: () => insert(entry), prepare: () => actions.localCopy(refFor(entry)),
               onMessage: (text: string, error?: boolean) => store.say(text, error) })} />)}
     </ScrollView>
     {state.message ? <Pressable onPress={() => store.dismiss()} accessibilityRole="button" accessibilityLabel="关闭提示">
       <Text style={[styles.message, state.message.error && styles.error]} numberOfLines={3}>{state.message.text}</Text>
     </Pressable> : null}
-    <Text style={styles.hint} numberOfLines={2}>双击打开 · 拖到终端插入路径{canDragOutOfWindow() ? ' · 拖出窗口保存文件' : ''}</Text>
+    <Text style={styles.hint} numberOfLines={2}>单击预览 · 双击打开 · 拖到终端插入路径{canDragOutOfWindow() ? ' · 拖出窗口保存' : ''}</Text>
     {menu.element}
   </View>;
 }
@@ -193,7 +148,7 @@ type EntryRowProps = { entry: TreeEntry; depth: number; selected: boolean; expan
 function EntryRow({ entry, depth, selected, expanded, busy, onPress, onMenu, onPointerDown }: EntryRowProps) {
   const detail = [entry.path, entry.size !== undefined ? formatSize(entry.size) : '', entry.mtimeMs ? when(entry.mtimeMs) : ''].filter(Boolean).join(' · ');
   return <View ref={hoverTitle(detail)} {...contextMenuProps((point) => onMenu(point, entry))} {...pointerDown((event) => onPointerDown(event, entry))}>
-    <Pressable onPress={() => onPress(entry)} accessibilityRole="button" accessibilityLabel={entry.directory ? `${expanded ? '折叠' : '展开'}文件夹 ${entry.name}` : `文件 ${entry.name}，双击打开`}
+    <Pressable onPress={() => onPress(entry)} accessibilityRole="button" accessibilityLabel={entry.directory ? `${expanded ? '折叠' : '展开'}文件夹 ${entry.name}` : `文件 ${entry.name}，单击预览，双击打开`}
       accessibilityState={{ selected, expanded: entry.directory ? expanded : undefined }}
       style={({ hovered }: { pressed: boolean; hovered?: boolean }) => [styles.row, { paddingLeft: 8 + depth * INDENT }, hovered && styles.rowHovered, selected && styles.rowSelected]}>
       <Text style={styles.chevron} selectable={false}>{entry.directory ? (expanded ? '▾' : '▸') : ''}</Text>
@@ -233,7 +188,7 @@ const styles = StyleSheet.create({
   loading: { marginTop: 16 },
   row: { flexDirection: 'row', alignItems: 'center', gap: 5, height: 24, paddingRight: 8, cursor: 'default' } as object,
   rowHovered: { backgroundColor: colors.surfaceRaised },
-  rowSelected: { backgroundColor: '#2f3a5c' },
+  rowSelected: { backgroundColor: colors.divider },
   chevron: { width: 12, color: colors.inkDim, fontSize: 12, textAlign: 'center' },
   iconBox: { width: 26, alignItems: 'center' },
   badge: { width: 26, fontSize: 8, fontWeight: '700', fontFamily: fonts.mono, textAlign: 'center' },

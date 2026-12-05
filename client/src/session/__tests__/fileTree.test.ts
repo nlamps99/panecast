@@ -143,25 +143,13 @@ describe('FileTreeStore', () => {
     delete listing.gone;
     await store.load('gone');
     expect(store.getState().expanded.gone).toBeUndefined();
-    const failing = new FileTreeStore({ kind: 'share', list: async () => { throw rpcError('busy'); }, link: async () => { throw new Error('x'); } });
+    const failing = new FileTreeStore({ kind: 'share', list: async () => { throw rpcError('busy'); }, link: async () => { throw new Error('x'); }, read: async () => { throw new Error('x'); } });
     await failing.load();
     expect(treeRows(failing.getState())[0]).toMatchObject({ kind: 'note', error: true });
   });
 
-  it('reuses a fetched copy for a short while, and none from the folder the terminal left', async () => {
-    const { store, root } = make();
-    await store.load();
-    store.keepCopy('README.md\n120\n', '/cache/1/README.md', 1000);
-    expect(store.fetchedCopy('README.md\n120\n', 61_000)).toBe('/cache/1/README.md');
-    expect(store.fetchedCopy('README.md\n120\n', 200_000)).toBeNull();
-    store.keepCopy('README.md\n120\n', '/cache/1/README.md');
-    root.value = '/elsewhere';
-    await store.load();
-    expect(store.fetchedCopy('README.md\n120\n')).toBeNull();
-  });
-
   it('says so when the computer cannot list files for this tree', async () => {
-    const store = new FileTreeStore({ kind: 'share', list: async () => { throw rpcError('method_not_found'); }, link: async () => { throw new Error('x'); } });
+    const store = new FileTreeStore({ kind: 'share', list: async () => { throw rpcError('method_not_found'); }, link: async () => { throw new Error('x'); }, read: async () => { throw new Error('x'); } });
     await store.load();
     expect(store.getState().unavailable).toMatch(/升级/);
   });

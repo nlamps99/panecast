@@ -124,9 +124,15 @@ test('file tree calls reach their native commands with the given arguments only'
   assert.equal(await bridge.fetchDragFile('https://files.example/a.pdf', 'a.pdf'), '/cache/a.pdf');
   assert.equal(await bridge.startFileDrag('/cache/a.pdf'), true);
   assert.equal(await bridge.showLocalFile('/Users/me/a.pdf', 'yes'), false);
+  await bridge.downloadFile('https://files.example/b.docx', 'b.docx');
+  await bridge.quickLook('/cache/a.pdf');
+  await bridge.readTextFile('/cache/a.html');
   assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
     { command: 'fetch_drag_file', args: { url: 'https://files.example/a.pdf', name: 'a.pdf' } },
     { command: 'start_file_drag', args: { path: '/cache/a.pdf' } },
     { command: 'show_local_file', args: { path: '/Users/me/a.pdf', reveal: false } },
+    { command: 'download_shared_file', args: { url: 'https://files.example/b.docx', name: 'b.docx' } },
+    { command: 'quick_look', args: { path: '/cache/a.pdf' } },
+    { command: 'read_text_file', args: { path: '/cache/a.html' } },
   ]);
 });

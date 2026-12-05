@@ -1,3 +1,4 @@
+import { parseProjectFile, type ProjectFile } from './remoteFiles';
 import { parseSharedLink, type SharedLink } from './sharedFiles';
 import { describeError, type RpcChannel, type SurfaceTarget } from './terminalSession';
 
@@ -21,6 +22,8 @@ export type FileSource = {
   /** A folder's entries; `root` is the folder's absolute path on the computer, when told. */
   list(path: string): Promise<TreeFolder & { root?: string }>;
   link(path: string): Promise<SharedLink>;
+  /** A small file whole (up to 4 MB), for a preview. `path` may also be absolute, as a terminal prints it. */
+  read(path: string): Promise<ProjectFile>;
 };
 
 const LIST_TIMEOUT_MS = 20_000;
@@ -76,6 +79,7 @@ export function projectSource(channel: RpcChannel, target: SurfaceTarget): FileS
     kind: 'project',
     list: async (path) => parseFolder(await channel.call('project.list', { ...params, path }, LIST_TIMEOUT_MS), path),
     link: async (path) => parseSharedLink(await channel.call('project.file.link', { ...params, path }, LINK_TIMEOUT_MS)),
+    read: async (path) => parseProjectFile(await channel.call('project.read', { ...params, path }, LINK_TIMEOUT_MS)),
   };
 }
 
@@ -98,6 +102,13 @@ export function shareSource(channel: RpcChannel): FileSource {
       return fromFlat(path);
     },
     link: async (path) => parseSharedLink(await channel.call('share.file.link', { path }, LINK_TIMEOUT_MS)),
+    read: async (path) => {
+      try { return parseProjectFile(await channel.call('share.file.read', { path }, LINK_TIMEOUT_MS)); }
+      catch (error) {
+        if (unsupported(error) && !/分享目录/.test(String((error as Error).message))) throw Object.assign(new Error('对方电脑上的 Panecast 需要更新才能预览，可以先下载'), { code: 'unsupported' });
+        throw error;
+      }
+    },
   };
 }
 
@@ -143,21 +154,6 @@ export class FileTreeStore {
   private generation = 0;
   private refreshing = false;
 
-  /**
-   * Copies fetched onto this Mac for dragging out of the window, per file
-   * version, so a second drag starts at once. A terminal's folder tells no
-   * modification times, so a copy is reused for a short while only.
-   */
-  private fetched = new Map<string, { path: string; at: number }>();
-  fetchedCopy(key: string, now = Date.now()): string | null {
-    const copy = this.fetched.get(key);
-    return copy && now - copy.at < 120_000 ? copy.path : null;
-  }
-  keepCopy(key: string, path: string, now = Date.now()): void {
-    this.fetched.set(key, { path, at: now });
-    while (this.fetched.size > 50) this.fetched.delete(this.fetched.keys().next().value!);
-  }
-
   constructor(readonly source: FileSource) {}
 
   getState = (): FileTreeState => this.state;
@@ -182,7 +178,6 @@ export class FileTreeStore {
       // The terminal moved to another folder: the tree starts over there.
       if (!path && folder.root && this.state.root && folder.root !== this.state.root) {
         this.generation++;
-        this.fetched.clear();
         this.set({ root: folder.root, folders: { '': { entries: folder.entries, truncated: folder.truncated } }, loading: {}, errors: {}, expanded: {}, selected: null, unavailable: null });
         return;
       }
@@ -242,6 +237,7 @@ export class FileTreeStore {
   }
 
   setBusy(path: string | null): void { this.set({ busy: path }); }
+  busyPath(): string | null { return this.state.busy; }
   say(text: string, error = false): void { this.set({ message: { text, error } }); }
   dismiss(): void { if (this.state.message) this.set({ message: null }); }
 }

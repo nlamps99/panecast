@@ -1,4 +1,5 @@
 import { desktopBridge } from '../platform/desktop';
+import { colors } from './theme';
 
 /**
  * Dragging a row of the desktop's file tree. The pointer is followed by the
@@ -50,7 +51,7 @@ export function pressFileRow(event: PointerLike, drag: FileDrag): void {
     if (!ghost) {
       ghost = document.createElement('div');
       Object.assign(ghost.style, { position: 'fixed', zIndex: '2147483647', pointerEvents: 'none', padding: '4px 10px', borderRadius: '6px',
-        background: '#292e42', color: '#c0caf5', border: '1px solid #545c7e', font: '12px -apple-system, system-ui, sans-serif',
+        background: colors.surfaceRaised, color: colors.ink, border: `1px solid ${colors.border}`, font: '12px -apple-system, system-ui, sans-serif',
         maxWidth: '280px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', boxShadow: '0 4px 14px rgba(0,0,0,0.45)' });
       document.body.appendChild(ghost);
       document.body.style.cursor = 'grabbing';
@@ -66,8 +67,8 @@ export function pressFileRow(event: PointerLike, drag: FileDrag): void {
     const box = zone.getBoundingClientRect();
     cover = document.createElement('div');
     Object.assign(cover.style, { position: 'fixed', left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px`,
-      zIndex: '2147483646', pointerEvents: 'none', boxSizing: 'border-box', border: '2px solid #9ece6a', background: 'rgba(158, 206, 106, 0.06)',
-      display: 'flex', alignItems: 'flex-end', justifyContent: 'center', paddingBottom: '64px', color: '#9ece6a', font: '13px -apple-system, system-ui, sans-serif' });
+      zIndex: '2147483646', pointerEvents: 'none', boxSizing: 'border-box', border: `2px solid ${colors.green}`, background: 'transparent',
+      display: 'flex', alignItems: 'flex-end', justifyContent: 'center', paddingBottom: '64px', color: colors.green, font: '13px -apple-system, system-ui, sans-serif' });
     cover.textContent = '松开插入路径';
     document.body.appendChild(cover);
   };

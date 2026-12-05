@@ -61,6 +61,7 @@ jest.mock('../TerminalChatView', () => ({ TerminalChatView: () => null }));
 jest.mock('../InputBar', () => ({ InputBar: () => null }));
 jest.mock('../ProjectBrowser', () => ({ ProjectBrowser: () => 'PROJECT_BROWSER' }));
 jest.mock('../SharedFiles', () => ({ SharedFilesBar: () => null, SharedFilesSheet: () => null }));
+jest.mock('../FilePreview', () => ({ FilePreview: () => null }));
 jest.mock('../FileTreePanel', () => ({ FileTreePanel: () => null }));
 jest.mock('../BatteryBadge', () => ({ BatteryBadge: () => null }));
 jest.mock('../WorkspaceSidebar', () => ({ WorkspaceSidebar: () => null }));

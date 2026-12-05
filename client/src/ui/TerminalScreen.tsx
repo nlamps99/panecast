@@ -25,7 +25,11 @@ import { InputBar } from './InputBar';
 import { ProjectBrowser } from './ProjectBrowser';
 import { SharedFilesBar, SharedFilesSheet } from './SharedFiles';
 import { SharedFilesStore } from '../session/sharedFiles';
-import { FileTreeStore, projectSource, shareSource } from '../session/fileTree';
+import { FileTreeStore, projectSource, shareSource, type FileSource } from '../session/fileTree';
+import { FilePreviewStore, fileName } from '../session/filePreview';
+import { FilePreview } from './FilePreview';
+import { largeTextReader } from './fileCopies';
+import { useTerminalPathClicks } from './terminalPaths';
 import type { RpcChannel } from '../session/terminalSession';
 import { FileTreePanel } from './FileTreePanel';
 import { DROP_ZONE } from './fileDrag';
@@ -113,13 +117,25 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
   // Desktop: the file tree right of the terminal (FileTreePanel), the terminal's folder or the shared one.
   const treeOpen = desktopShell && desktopFilesPanel;
   const fileTreeKey = shared ? 'share' : state.target ? `${state.target.workspaceId}\n${state.target.surfaceId}` : null;
-  const fileTree = useMemo(() => treeOpen && fileTreeKey ? fileTreeFor(channel, fileTreeKey, () => shared ? shareSource(channel)
+  // The tree and the preview of this terminal's folder (or the shared one) share one source.
+  const files = useMemo(() => desktopShell && fileTreeKey ? filesFor(channel, fileTreeKey, () => shared ? shareSource(channel)
     : projectSource(channel, { workspaceId: state.target!.workspaceId, surfaceId: state.target!.surfaceId })) : null,
   // eslint-disable-next-line react-hooks/exhaustive-deps -- the key names the target.
-  [treeOpen, fileTreeKey, channel, shared]);
+  [desktopShell, fileTreeKey, channel, shared]);
+  const fileTree = treeOpen ? files?.tree ?? null : null;
   // The computer is this Mac (the app beside its own gateway): its files open and drag in place.
   const filesHere = !shared && (channel as { directIsLocal?: boolean }).directIsLocal === true;
+  // ⌘-click a path in the output: its preview. A relative one is in the terminal's folder (the shared one for a guest).
+  const previewPath = useCallback((printed: string) => {
+    if (!files) return;
+    const relative = !printed.startsWith('/') && !printed.startsWith('~/');
+    const path = relative ? printed.replace(/^\.\//, '') : printed;
+    const root = files.tree.getState().root;
+    const local = !filesHere ? null : !relative ? (printed.startsWith('/') ? printed : null) : root ? `${root.replace(/\/$/, '')}/${path}` : null;
+    void files.preview.show({ path, name: fileName(path), local });
+  }, [files, filesHere]);
   const [terminalActive, setTerminalActive] = useState(false);
+  useTerminalPathClicks(desktopShell && terminalActive && Boolean(files), previewPath);
   const target = state.target;
   const isOpen = status.state === 'open';
   const actions = useMemo(() => new SurfaceActions(machine), [machine]);
@@ -460,10 +476,11 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
         {chat ? <Text style={styles.chatHint} numberOfLines={1}>直接发送到当前终端</Text> : null}
       </View> : null}
       {desktopShell ? <View style={styles.desktopBody}>
-        <View nativeID={DROP_ZONE} style={styles.desktopMain}>{mainColumn}</View>
+        <View nativeID={DROP_ZONE} style={styles.desktopMain}>{mainColumn}{files ? <FilePreview store={files.preview} guest={shared} /> : null}</View>
         {fileTree && target ? <FileTreePanel key={fileTreeKey} store={fileTree} title={shared ? machine.computer?.share?.name ?? '分享目录' : ''} guest={shared} local={filesHere}
           connected={isOpen} width={desktopFilesWidth} onResize={(width) => setPrefs({ desktopFilesWidth: width })}
-          onClose={() => { setPrefs({ desktopFilesPanel: false }); refocusSoon(); }} onShowChanges={shared ? undefined : () => setProjectOpen(true)} /> : null}
+          onClose={() => { setPrefs({ desktopFilesPanel: false }); refocusSoon(); }} onShowChanges={shared ? undefined : () => setProjectOpen(true)}
+          onPreview={(file) => void files?.preview.show(file)} /> : null}
       </View> : mainColumn}
       {sharedFiles ? <SharedFilesSheet store={sharedFiles} visible={filesOpen} onClose={() => setFilesOpen(false)} /> : null}
       {projectOpen && target ? <ProjectBrowser key={`${machine.computer?.id}:${target.surfaceId}`} target={target} channel={channel} onClose={() => setProjectOpen(false)} /> : null}
@@ -505,17 +522,19 @@ function HeaderButton({ icon, label, title, active, onPress }: { icon: IconName;
   </Pressable>;
 }
 
-/** File trees per connection and terminal, so a terminal shown again keeps its open folders. */
-const fileTrees = new WeakMap<RpcChannel, Map<string, FileTreeStore>>();
-function fileTreeFor(channel: RpcChannel, key: string, source: () => ConstructorParameters<typeof FileTreeStore>[0]): FileTreeStore {
-  let trees = fileTrees.get(channel);
-  if (!trees) fileTrees.set(channel, trees = new Map());
-  let tree = trees.get(key);
-  if (!tree) {
-    if (trees.size >= 24) trees.delete(trees.keys().next().value!);
-    trees.set(key, tree = new FileTreeStore(source()));
+/** File trees and previews per connection and terminal, so a terminal shown again keeps its open folders. */
+type TerminalFiles = { tree: FileTreeStore; preview: FilePreviewStore };
+const terminalFiles = new WeakMap<RpcChannel, Map<string, TerminalFiles>>();
+function filesFor(channel: RpcChannel, key: string, source: () => FileSource): TerminalFiles {
+  let all = terminalFiles.get(channel);
+  if (!all) terminalFiles.set(channel, all = new Map());
+  let files = all.get(key);
+  if (!files) {
+    if (all.size >= 24) all.delete(all.keys().next().value!);
+    const shared = source();
+    all.set(key, files = { tree: new FileTreeStore(shared), preview: new FilePreviewStore(shared, largeTextReader(shared)) });
   }
-  return tree;
+  return files;
 }
 
 /**

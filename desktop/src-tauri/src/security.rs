@@ -75,9 +75,24 @@ pub fn app_url(url: &Url) -> bool {
     }
 }
 
+/// A document the page itself made (`blob:` of the app's origin): the file
+/// preview shows a web page in such a frame, sandboxed with no scripts.
+pub fn own_blob_url(url: &Url) -> bool {
+    url.scheme() == "blob" && Url::parse(url.path()).is_ok_and(|inner| app_url(&inner))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_the_apps_own_blob_documents_load() {
+        let own = if cfg!(windows) { "blob:http://tauri.localhost/6f1c2d" } else { "blob:tauri://localhost/6f1c2d" };
+        assert!(own_blob_url(&Url::parse(own).unwrap()));
+        for foreign in ["blob:https://example.com/6f1c2d", "blob:null/6f1c2d", "https://example.com/", "about:srcdoc", "data:text/html,x"] {
+            assert!(!own_blob_url(&Url::parse(foreign).unwrap()), "{foreign}");
+        }
+    }
+
     #[test]
     fn transport_scope_preserves_broker_prefixes_and_lan() {
         assert!(service_url("https://example.com/cmux-remote/v1/account/login", false).is_ok());

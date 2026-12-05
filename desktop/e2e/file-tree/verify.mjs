@@ -60,26 +60,26 @@ try {
     const { page, errors } = await open(false);
     await page.getByRole('button', { name: '显示终端所在目录的文件' }).click();
     await row(page, '展开文件夹 src').waitFor();
-    const names = await page.locator('[aria-label^="展开文件夹"], [aria-label$="，双击打开"]').evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-label')));
-    assert.deepEqual(names, ['展开文件夹 docs', '展开文件夹 src', '文件 README.md，双击打开'], 'folders first, then files');
+    const names = await page.locator('[aria-label^="展开文件夹"], [aria-label$="，单击预览，双击打开"]').evaluateAll(nodes => nodes.map(n => n.getAttribute('aria-label')));
+    assert.deepEqual(names, ['展开文件夹 docs', '展开文件夹 src', '文件 README.md，单击预览，双击打开'], 'folders first, then files');
     assert.ok(await page.getByText('app', { exact: true }).isVisible(), 'the header names the terminal\'s folder');
     await row(page, '展开文件夹 src').click();
-    await row(page, '文件 main.ts，双击打开').waitFor();
+    await row(page, '文件 main.ts，单击预览，双击打开').waitFor();
     await row(page, '展开文件夹 lib').click();
-    await row(page, '文件 util.ts，双击打开').waitFor();
+    await row(page, '文件 util.ts，单击预览，双击打开').waitFor();
     const depth = async (name) => (await row(page, name).boundingBox()).x;
     await page.screenshot({ path: `${artifact}owner-tree.png` });
 
     // Onto the terminal: the absolute path, as the terminal's input.
     const terminal = await center(page.locator('#panecast-file-drop'));
-    await drag(page, await center(row(page, '文件 main.ts，双击打开')), terminal);
+    await drag(page, await center(row(page, '文件 main.ts，单击预览，双击打开')), terminal);
     await page.screenshot({ path: `${artifact}owner-drag-over-terminal.png` });
     await page.mouse.up();
     await page.waitForFunction(() => window.panecastFixture.calls.some(c => JSON.stringify(c.params).includes('/fixture/app/src/main.ts')), null, { timeout: 5000 });
     assert.match(await sent(page), /\/fixture\/app\/src\/main\.ts /);
 
     // Past the window's edge: fetched through the owner's link, then the native drag.
-    const readme = await center(row(page, '文件 README.md，双击打开'));
+    const readme = await center(row(page, '文件 README.md，单击预览，双击打开'));
     await drag(page, readme, { x: width - 1, y: readme.y }, 20);
     await page.waitForFunction(() => window.panecastFixture.native.some(c => c.call === 'startFileDrag'), null, { timeout: 5000 });
     await page.mouse.up();
@@ -89,13 +89,89 @@ try {
     assert.equal(out[1].path, '/Users/qa/Library/Caches/drag-files/1/README.md');
     assert.ok(await page.evaluate(() => window.panecastFixture.calls.some(c => c.method === 'project.file.link' && c.params.path === 'README.md')));
 
+    // A click previews the file over the terminal; Esc closes it.
+    await row(page, '文件 README.md，单击预览，双击打开').click();
+    await page.getByText('正文第一行').waitFor();
+    await page.screenshot({ path: `${artifact}owner-preview-text.png` });
+    await page.keyboard.press('Escape');
+    await page.getByText('正文第一行').waitFor({ state: 'detached' });
+    await page.waitForTimeout(450);
+
     // A double click opens the file with this computer's app.
-    await row(page, '文件 README.md，双击打开').dblclick();
+    await row(page, '文件 README.md，单击预览，双击打开').dblclick();
     await page.waitForFunction(() => window.panecastFixture.native.some(c => c.call === 'openSharedFile'), null, { timeout: 5000 });
     assert.equal((await native(page)).at(-1).url, 'https://files.invalid/README.md');
+    await page.getByRole('button', { name: '关闭预览' }).click();
+
+    // ⌘-click a path in the terminal's output: a web page, rendered without its scripts.
+    const spot = await page.evaluate(() => {
+      const line = [...document.querySelectorAll('[data-terminal-line]')].find(el => el.textContent.includes('已写入'));
+      const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const at = node.textContent.indexOf('确认书');
+        if (at < 0) continue;
+        const range = document.createRange(); range.setStart(node, at); range.setEnd(node, at + 1);
+        const box = range.getBoundingClientRect();
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      }
+      return null;
+    });
+    assert.ok(spot, 'the path is on screen');
+    // A plain click does nothing; with ⌘ held it previews.
+    await page.mouse.click(spot.x, spot.y);
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator('iframe').count(), 0);
+    await page.keyboard.down('Meta');
+    await page.mouse.click(spot.x, spot.y);
+    await page.keyboard.up('Meta');
+    const frame = page.locator('iframe[title="确认书-v3.html"]');
+    await frame.waitFor();
+    assert.equal(await frame.getAttribute('sandbox'), '', 'no scripts, forms or navigation');
+    assert.match(await frame.getAttribute('src'), /^blob:/);
+    assert.match(await frame.contentFrame().locator('body').innerText(), /分红权追加/);
+    assert.ok(await page.evaluate(() => window.panecastFixture.calls.some(c => c.method === 'project.read' && c.params.path === '/fixture/app/docs/确认书-v3.html')));
+    await page.screenshot({ path: `${artifact}owner-preview-html.png` });
+    await page.getByRole('button', { name: '显示源码' }).click();
+    await page.getByText('<h1>确认书 v3</h1>', { exact: false }).waitFor();
+    await page.keyboard.press('Escape');
+    await frame.waitFor({ state: 'detached' });
+
+    // A page over 4 MB (pictures inside) comes through its download link and the Mac app reads it.
+    const large = await page.evaluate(() => {
+      const line = [...document.querySelectorAll('[data-terminal-line]')].find(el => el.textContent.includes('大文件'));
+      const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        const at = node.textContent.indexOf('心灯');
+        if (at < 0) continue;
+        const range = document.createRange(); range.setStart(node, at); range.setEnd(node, at + 1);
+        const box = range.getBoundingClientRect();
+        return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+      }
+      return null;
+    });
+    await page.keyboard.down('Meta');
+    await page.mouse.click(large.x, large.y);
+    await page.keyboard.up('Meta');
+    const largeFrame = page.locator('iframe[title="心灯-确认书-v3.html"]');
+    await largeFrame.waitFor();
+    assert.match(await largeFrame.contentFrame().locator('body').innerText(), /大文件/);
+    assert.deepEqual((await native(page)).filter(c => c.call === 'readTextFile').map(c => c.path), ['/Users/qa/Library/Caches/drag-files/1/心灯-确认书-v3.html']);
+    await page.keyboard.press('Escape');
+    await largeFrame.waitFor({ state: 'detached' });
+
+    // Right click: download to this Mac, and Quick Look (fetched first: another computer's file).
+    await row(page, '文件 README.md，单击预览，双击打开').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: '下载到本电脑' }).click();
+    await page.getByText('已下载到「下载/Panecast/README.md」').first().waitFor();
+    await row(page, '文件 README.md，单击预览，双击打开').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: '快速查看' }).click();
+    await page.waitForFunction(() => window.panecastFixture.native.some(c => c.call === 'quickLook'), null, { timeout: 5000 });
+    assert.deepEqual((await native(page)).filter(c => ['downloadFile', 'quickLook'].includes(c.call)).map(c => c.url ?? c.path),
+      ['https://files.invalid/README.md', '/Users/qa/Library/Caches/drag-files/1/README.md']);
+    if (await page.getByRole('button', { name: '关闭预览' }).count()) await page.getByRole('button', { name: '关闭预览' }).click();
 
     // Right click: copy the path.
-    await row(page, '文件 util.ts，双击打开').click({ button: 'right' });
+    await row(page, '文件 util.ts，单击预览，双击打开').click({ button: 'right' });
     await page.getByRole('menuitem', { name: '复制路径' }).click();
     await page.getByText('已复制路径').waitFor();
 
@@ -107,7 +183,7 @@ try {
     await page.mouse.up();
     const after = (await row(page, '折叠文件夹 src').boundingBox()).width;
     assert.ok(after - before > 100, `the panel grew by ${after - before} px`);
-    assert.ok(await depth('文件 util.ts，双击打开') > await depth('文件 main.ts，双击打开') - 1);
+    assert.ok(await depth('文件 util.ts，单击预览，双击打开') > await depth('文件 main.ts，单击预览，双击打开') - 1);
     await page.screenshot({ path: `${artifact}owner-wider.png` });
 
     await page.getByRole('button', { name: '关闭文件栏' }).first().click();
@@ -123,13 +199,21 @@ try {
     await row(page, '展开文件夹 图表').waitFor();
     assert.ok(await page.getByText('叶子分享', { exact: true }).first().isVisible());
     await row(page, '展开文件夹 图表').click();
-    await row(page, '文件 plot.png，双击打开').waitFor();
+    await row(page, '文件 plot.png，单击预览，双击打开').waitFor();
     await page.screenshot({ path: `${artifact}guest-tree.png` });
-    await drag(page, await center(row(page, '文件 论文.docx，双击打开')), await center(page.locator('#panecast-file-drop')));
+    // A guest previews files of the shared folder: an image in place, a Word file through Quick Look.
+    await row(page, '文件 plot.png，单击预览，双击打开').click();
+    await page.locator('img[src^="data:image/png;base64,"]').first().waitFor();
+    await row(page, '文件 论文.docx，单击预览，双击打开').click();
+    await page.getByText('这类文件用「快速查看」或「打开」查看').waitFor();
+    await page.screenshot({ path: `${artifact}guest-preview-document.png` });
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(450);
+    await drag(page, await center(row(page, '文件 论文.docx，单击预览，双击打开')), await center(page.locator('#panecast-file-drop')));
     await page.mouse.up();
     await page.waitForFunction(() => window.panecastFixture.calls.some(c => JSON.stringify(c.params).includes('./论文.docx')), null, { timeout: 5000 });
     const methods = await page.evaluate(() => window.panecastFixture.calls.map(c => c.method));
-    assert.ok(methods.includes('share.dir.list'));
+    assert.ok(methods.includes('share.dir.list') && methods.includes('share.file.read'));
     assert.ok(!methods.some(m => m.startsWith('project.')), 'a guest never asks for the terminal\'s folder');
     assert.deepEqual(errors, []);
     await page.close();

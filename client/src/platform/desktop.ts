@@ -35,6 +35,12 @@ export type DesktopBridge = {
   fetchDragFile?(url: string, name: string): Promise<string>;
   /** Mac: drags a file or folder of this computer out of the window while the button is down; false when it was released already. */
   startFileDrag?(path: string): Promise<boolean>;
+  /** Mac: downloads a link's file into Downloads/Panecast without opening it; resolves with its path. */
+  downloadFile?(url: string, name: string): Promise<string>;
+  /** Mac: shows a file of this computer in the Quick Look panel. */
+  quickLook?(path: string): Promise<void>;
+  /** Mac: the UTF-8 text of a file of this computer (up to 32 MB), for a large preview. */
+  readTextFile?(path: string): Promise<string>;
   /** Mac: opens a file of this computer with its default app (documents and images), or shows it in Finder; true when opened. */
   showLocalFile?(path: string, reveal: boolean): Promise<boolean>;
   /** The Mac menu bar's custom items (`panecast-menu` event), by id; see `menuCommand` in ui/desktopShell. */

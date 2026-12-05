@@ -55,5 +55,6 @@ fn bundled_policy_allows_runtime_styles_and_preserves_script_protection() {
         );
     }
     assert_eq!(sources(policy, "object-src"), ["'none'"]);
-    assert_eq!(sources(policy, "frame-src"), ["'none'"]);
+    // The file preview's web page frame: the page's own blob: documents only (sandboxed, no scripts).
+    assert_eq!(sources(policy, "frame-src"), ["blob:"]);
 }

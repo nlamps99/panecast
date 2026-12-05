@@ -77,6 +77,9 @@
     fetchDragFile: (url, name) => invoke('fetch_drag_file', { url, name }),
     startFileDrag: path => invoke('start_file_drag', { path }),
     showLocalFile: (path, reveal) => invoke('show_local_file', { path, reveal: reveal === true }),
+    downloadFile: (url, name) => invoke('download_shared_file', { url, name }),
+    quickLook: path => invoke('quick_look', { path }),
+    readTextFile: path => invoke('read_text_file', { path }),
     onNotification: listener => {
       let disposed = false, unsubscribe;
       void window.__TAURI__.event.listen('panecast-notification', event => {

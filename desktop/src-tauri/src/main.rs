@@ -3,6 +3,7 @@
 
 mod file_drag;
 mod local_gateway;
+mod quick_look;
 mod security;
 mod shared_file;
 mod transport;
@@ -356,6 +357,52 @@ fn show_local_file(window: WebviewWindow, app: tauri::AppHandle, path: String, r
     Ok(false)
 }
 
+/// Downloads a file of the file tree into Downloads/Panecast without opening it.
+#[tauri::command]
+async fn download_shared_file(window: WebviewWindow, app: tauri::AppHandle, url: String, name: String) -> Result<String, String> {
+    require_app(&window)?;
+    let url = shared_file::valid_url(&url)?;
+    let directory = app.path().download_dir().map_err(|_| "无法找到下载文件夹")?.join("Panecast");
+    let path = shared_file::download(url, &directory, &name).await?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// Text of a file of this Mac, for a preview too large to come over the
+/// connection whole (a web page with its pictures inside): the computer's own
+/// folder, or a copy fetched into the cache. UTF-8 only, at most 32 MB.
+#[tauri::command]
+async fn read_text_file(window: WebviewWindow, path: String) -> Result<String, String> {
+    require_app(&window)?;
+    let path = file_drag::draggable(&path)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let size = std::fs::metadata(&path).map_err(|_| "读不到这个文件".to_string())?.len();
+        if !path.is_file() || size > 32 * 1024 * 1024 {
+            return Err("文件超过 32 MB，用「快速查看」或「打开」查看".to_string());
+        }
+        let bytes = std::fs::read(&path).map_err(|_| "读不到这个文件".to_string())?;
+        String::from_utf8(bytes).map_err(|_| "这不是文本文件".to_string())
+    })
+    .await
+    .map_err(|_| "读不到这个文件".to_string())?
+}
+
+/// Shows a file of this Mac in the Quick Look panel (Word, PDF and other
+/// documents the page cannot show). Runs on the main thread, as AppKit needs.
+#[tauri::command]
+fn quick_look(window: WebviewWindow, path: String) -> Result<(), String> {
+    require_app(&window)?;
+    let path = file_drag::draggable(&path)?;
+    #[cfg(target_os = "macos")]
+    {
+        quick_look::show(window.ns_window().map_err(|_| "无法快速查看")?, &path)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        Err("这个系统还不支持快速查看".into())
+    }
+}
+
 /// Fetches a file the user is about to drag out of the window: a copy of a
 /// download link's file in the app's cache, for files of a shared window or
 /// of another computer.
@@ -581,7 +628,8 @@ fn open_window(app: &tauri::AppHandle) -> tauri::Result<()> {
         // Let WebKit deliver OS-selected files to the shared HTML drop zone.
         .disable_drag_drop_handler()
         .on_navigation(move |url| {
-            if security::app_url(url) {
+            // The page's own blob: documents: the file preview's sandboxed web page frame.
+            if security::app_url(url) || security::own_blob_url(url) {
                 return true;
             }
             if url.scheme() == "https" {
@@ -902,6 +950,9 @@ fn main() {
             fetch_drag_file,
             start_file_drag,
             show_local_file,
+            download_shared_file,
+            quick_look,
+            read_text_file,
             update_status,
             update_check,
             update_restart

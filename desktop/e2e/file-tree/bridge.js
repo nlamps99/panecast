@@ -23,18 +23,30 @@
     if (method === 'window.list') return { windows: [{ id: 'window', ref: 'window:1', workspace_count: 1, key: true }] };
     if (method === 'workspace.list') return { window_id: 'window', workspaces: [{ id: 'w-a', title: '项目 A', index: 0, ...(guest ? { access: 'shared' } : {}) }] };
     if (method === 'surface.list') return { surfaces: [{ id: 'a', title: '终端 A', type: 'terminal', focused: true }] };
-    if (method === 'surface.subscribe') { setTimeout(() => frame({ type: 'screen.full', surface_id: 'a', rev: ++revision, rows: ['$ ls', 'README.md  src  docs', '$ '], cols: 90, rowsCount: 3, cursor: { x: 2, y: 2 } }), 30); return {}; }
+    if (method === 'surface.subscribe') { setTimeout(() => frame({ type: 'screen.full', surface_id: 'a', rev: ++revision, rows: ['$ ls', 'README.md  src  docs', '已写入 /fixture/app/docs/确认书-v3.html （共 3 页）', '大文件：~/项目/心灯-确认书-v3.html', '$ '], cols: 90, rowsCount: 5, cursor: { x: 2, y: 4 } }), 30); return {}; }
     if (method === 'terminal.conversation.batch') return { results: params.requests.map(() => ({ ok: true, result: { available: false } })) };
     if (method === 'inbox.sync') return { events: [], cursor: '0', head: '0', more: false };
     if (method.startsWith('project.')) {
       if (guest) throw fail('forbidden', '分享窗口不能使用这个操作');
       if (method === 'project.list') { const entries = tree[params.path]; if (!entries) throw fail('not_found', '找不到'); return { root: '/fixture/app', path: params.path, entries, truncated: false }; }
+      if (method === 'project.read') {
+        const text = { 'README.md': '# Fixture readme\n正文第一行', 'src/main.ts': 'export const main = 1;\n', '/fixture/app/docs/确认书-v3.html': '<h1>确认书 v3</h1><p style="color:#c00">分红权追加</p><script>parent.postMessage("ran","*")</script>' }[params.path];
+        if (params.path === '~/项目/心灯-确认书-v3.html') throw fail('too_large', '文件超过 4 MB，请下载后查看');
+        if (text === undefined) throw fail('not_found', '找不到');
+        const data = btoa(String.fromCharCode(...new TextEncoder().encode(text)));
+        return { name: params.path.split('/').pop(), mime_type: 'text/plain', size: text.length, data_base64: data, text };
+      }
       if (method === 'project.file.link') return { url: `https://files.invalid/${encodeURIComponent(params.path)}`, name: params.path.split('/').pop(), path: params.path, size: 1, type: 'x', expires_at: '' };
     }
     if (method.startsWith('share.')) {
       if (!guest) throw fail('method_not_found', '统一网关不支持这个操作');
       if (method === 'share.dir.list') { const entries = tree[params.path]; if (!entries) throw fail('forbidden', '只能打开分享目录里的文件'); return { path: params.path, entries, truncated: false }; }
       if (method === 'share.files.list') return { files: [{ path: '论文.docx', name: '论文.docx', size: 2048, mtime_ms: 1 }] };
+      if (method === 'share.file.read') {
+        if (params.path !== '图表/plot.png') throw fail('forbidden', '只能打开分享目录里的文件');
+        // A 1×1 PNG.
+        return { name: 'plot.png', mime_type: 'image/png', size: 68, data_base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==' };
+      }
       if (method === 'share.file.link') return { url: `https://files.invalid/${encodeURIComponent(params.path)}`, name: params.path.split('/').pop(), path: params.path, size: 1, type: 'x', expires_at: '' };
     }
     return {};
@@ -58,6 +70,9 @@
     fetchDragFile: async (url, name) => { native.push({ call: 'fetchDragFile', url, name }); await new Promise(resolve => setTimeout(resolve, 150)); return `/Users/qa/Library/Caches/drag-files/1/${name}`; },
     startFileDrag: async path => { native.push({ call: 'startFileDrag', path }); return true; },
     showLocalFile: async (path, reveal) => { native.push({ call: 'showLocalFile', path, reveal }); return !reveal; },
+    downloadFile: async (url, name) => { native.push({ call: 'downloadFile', url, name }); return `/Users/qa/Downloads/Panecast/${name}`; },
+    quickLook: async path => { native.push({ call: 'quickLook', path }); },
+    readTextFile: async path => { native.push({ call: 'readTextFile', path }); return '<h1>心灯确认书（大文件）</h1>'; },
   };
   window.panecastFixture = { calls, native };
 })();
