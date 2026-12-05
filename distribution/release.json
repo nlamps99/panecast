@@ -260,36 +260,37 @@
     }
   ],
   "desktop": {
-    "version": "0.2.18",
+    "version": "0.2.19",
     "platform": "macOS",
     "architecture": "arm64",
     "framework": "Tauri 2",
-    "file": "panecast-desktop-0.2.18-mac-arm64.dmg",
-    "size": 4667238,
-    "sha256": "fc45bbca80472f416b73822babd7f37781140fa7f2c682d434d6885d1a33beda",
+    "file": "panecast-desktop-0.2.19-mac-arm64.dmg",
+    "size": 4682895,
+    "sha256": "dccced441ad6075498efdd20aaaf78e751e1a577f6acb0d944af84ec68a4a85b",
     "archive": {
-      "file": "panecast-desktop-0.2.18-mac-arm64.zip",
-      "size": 4400092,
-      "sha256": "a784c189df12d7e0d35254d1e81fb58edf89d8ce83ac9577f984ed85207c020f"
+      "file": "panecast-desktop-0.2.19-mac-arm64.zip",
+      "size": 4412730,
+      "sha256": "a41f4688484cc6ef3ebfbcc51a96b5bf3ad8879fad1605399dab37da5fee1c8b"
     },
     "installer": {
-      "file": "install-desktop-0.2.18-mac-arm64.sh",
+      "file": "install-desktop-0.2.19-mac-arm64.sh",
       "size": 5632,
-      "sha256": "66d5cc0cba45ab51732020060cc3e992e75c1da62e92b696fcad639c78749396"
+      "sha256": "d38c7e705b27d2df336072f6c563fd7b095b84755318c7d5cccae20cc714589c"
     },
     "update": {
-      "file": "panecast-desktop-0.2.18-mac-arm64.app.tar.gz",
-      "size": 4394049,
-      "sha256": "57980d6c1d663d133cfe4e13b9073dbd7cd950b8a17ae65108b6f4325e7a5648",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaXBkTnBZNVRxQ2FuZGFCNW1WSjNzWVdjRUtDVW9oRVU3eDRDTUMxYVNyUEdlMTB4a293eWRhVlJad1NyVzhkaEgwZDRoS0E3WXpNcDlkUWdTbTFvd0RYTGUrVlRJSlFVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2Mjg3MDcyCWZpbGU6cGFuZWNhc3QtZGVza3RvcC0wLjIuMTgtbWFjLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjIuMTgKeEttd0ozS0N3L1Z5MWpJeG4yVW5YWW8xbXpNbHg0OXF0YkJBMXhwN2NVVHJzUUc1a2RxcklJWGE3OHVzNFppOE1SVm10dTJwb0ZSSDJnanJrdlpQQ3c9PQo="
+      "file": "panecast-desktop-0.2.19-mac-arm64.app.tar.gz",
+      "size": 4410577,
+      "sha256": "fb8a9353a217398538b389ea15b59b083de373444b43dd350d8b192567a078f0",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaXBkTnBZNVRxQ2JCcEgwY3c3WVBWSEFzaXkzenA3VUcvdk5Mc09SMDVLZ3loR243bTIwd3ZkWlp2aXhCZTBJWUNiUURSOEhTN1hlT2QyR0hkSVFVMmM4d0pnK1dqL3dNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDgxNzQ4CWZpbGU6cGFuZWNhc3QtZGVza3RvcC0wLjIuMTktbWFjLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjIuMTkKZnFGNk9Ud2tkRW51ODFoWlZDL2tqWlVnWDFQUk9QV0I0Y3NydURqNkExL3V4REk4dlo0c3lsbnphZUdqUTZ3dVMrdGluQTZzZlhNcUhFUElkSXVKQVE9PQo="
     },
     "minimumMacOS": "13.0",
-    "date": "2026-12-03",
+    "date": "2026-12-05",
     "notarized": false,
-    "sourceCommit": "a271fcef7bbc96e4d7b49bad377de192a0cfc41d",
+    "sourceCommit": "9ba7aa102f7236d0c53fdd121f71686bdd674c89",
     "notes": [
-      "别人分享给你的窗口里有多个终端时，来回切换后画面会继续更新，打字、删除马上看得到，不用再重启",
-      "对话页不再漏掉侧栏先读到的新消息"
+      "终端右侧新增文件树，像 VS Code 一样逐层展开、折叠；右键可以打开、在 Finder 中显示、复制路径或下载链接，左边缘可拖动调宽",
+      "把文件拖到终端上会写入它的路径；拖出窗口就把文件交给 Finder、微信等（在别的电脑上的文件先取回）",
+      "别人分享给你的窗口只显示分享目录里的文件"
     ]
   },
   "windows": {
