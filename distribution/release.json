@@ -260,37 +260,36 @@
     }
   ],
   "desktop": {
-    "version": "0.2.21",
+    "version": "0.2.22",
     "platform": "macOS",
     "architecture": "arm64",
     "framework": "Tauri 2",
-    "file": "panecast-desktop-0.2.21-mac-arm64.dmg",
-    "size": 4681323,
-    "sha256": "d1c9d7f0a4243f5b0e35ccceb7b82ec1855efdd1b5e9917d457e00e36d63fff8",
+    "file": "panecast-desktop-0.2.22-mac-arm64.dmg",
+    "size": 4692597,
+    "sha256": "d2cf512d6b921b53ba3ad277dca7b184225d48b258cff2395d75cc8889c6b09f",
     "archive": {
-      "file": "panecast-desktop-0.2.21-mac-arm64.zip",
-      "size": 4411663,
-      "sha256": "2759a63be322801d873a2e59c0d6054f7e6e36f0f3ca59c9b34a1cb8d7198a3a"
+      "file": "panecast-desktop-0.2.22-mac-arm64.zip",
+      "size": 4423486,
+      "sha256": "7f4d5ea69660d233e71222c8e00c5d83783d89539ec1ff8d6ac9a4106e305cbb"
     },
     "installer": {
-      "file": "install-desktop-0.2.21-mac-arm64.sh",
+      "file": "install-desktop-0.2.22-mac-arm64.sh",
       "size": 5632,
-      "sha256": "adfbf0adcc18ecb56e7a9a765f55decbfb4f2431ead2d2daf95aa50631830ce4"
+      "sha256": "eb8541d3fa181ff42e6969b824e4dfdcfb5bdc09e1541e877c7efa2714313a08"
     },
     "update": {
-      "file": "panecast-desktop-0.2.21-mac-arm64.app.tar.gz",
-      "size": 4407043,
-      "sha256": "c343ebe8f2ae486368ee519d0a072296ffa8229ac1c1b03f787a052e5e52776b",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaXBkTnBZNVRxQ2RZaktVVkFlNjZjNUhJdXJWSWNMQTc1Y1JlYkJBODdheUNJUkhOc3l4SlNhSUNjOVVvNjNEdVRFQjJrck81eEFyM3cvc1NPMWUxbVY1S3VkQ2ViR0FNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDg2OTQzCWZpbGU6cGFuZWNhc3QtZGVza3RvcC0wLjIuMjEtbWFjLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjIuMjEKcEUvUTNxci9MZFZYaXYwTVU2RlVSR2FUZnd3R1Z6MFY4aHlBOGdHd3V5b25YWFZtd204OEpGKzhQSk0wTFllSDVHZXIxMmF1RnZRdU84cVU3eWpvREE9PQo="
+      "file": "panecast-desktop-0.2.22-mac-arm64.app.tar.gz",
+      "size": 4418636,
+      "sha256": "f6810bda797894cb899da9dd4800e17a5c44ed990727035b3e73c8a77d3f3462",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaXBkTnBZNVRxQ2VmTTJvdWlZTEFDVzl4dnUxN3R2aEUwOEJ4VjRINEtreHhTYUtUTE9GMkJVdXpNSmNzZnBtWWVpV2M1WWkwRHF6YWo2cUlQSG10SHlMUzEwUW9NYWdZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDg3NDI1CWZpbGU6cGFuZWNhc3QtZGVza3RvcC0wLjIuMjItbWFjLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjIuMjIKaXh2cEhmMWNLOUppWCtCaERpTC90N0N1TnJIQitwSUxyRUgxNmY0YVZiMGxjVkJuRzZsSVVGd2N2ckFjaTVwN1Y1bmFzQ3lUWTlPTXJlNGZOeWtNRGc9PQo="
     },
     "minimumMacOS": "13.0",
     "date": "2026-12-05",
     "notarized": false,
-    "sourceCommit": "a35a2a94e80c8d5fe58fb2eb4e117f043ae02526",
+    "sourceCommit": "acc4975163f93cce3fd2bfdfc2d1bf99c7d3d563",
     "notes": [
-      "打开的文件像 VS Code 一样排在终端标签后面：点文件标签看文件，点终端标签回到终端，可以同时开多个",
-      "单击文件（或按住 ⌘ 点击终端里的路径）打开斜体的预览标签，下一次单击会替换它；双击让标签一直保留；⌘W 关闭当前文件标签",
-      "用本机应用打开改到文件页的「打开」按钮和右键菜单"
+      "侧栏刷新运行状态只取摘要，打开的对话只取变化的部分，切换终端和对话更快，多个 Claude 同时在跑时也不卡",
+      "分享者可以用 panecast share lock 不让访客新建终端"
     ]
   },
   "windows": {
