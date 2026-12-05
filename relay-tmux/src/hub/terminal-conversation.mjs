@@ -56,6 +56,22 @@ function antigravityArgs(args) {
   return out;
 }
 
+/** How many recent versions of a conversation's head a `delta` read can start from. */
+const REVISIONS_KEPT = 8;
+
+/**
+ * What a client needs to mark a terminal running or finished: the newest
+ * question, the newest final reply (its first 500 characters) and the last
+ * entry, without the rest of the conversation.
+ */
+export function summaryItems(items) {
+  const keep = new Set([items.findLast(item => item.type === 'userMessage'),
+    items.findLast(item => item.type === 'agentMessage' && item.needsInput !== true && item.phase === 'final'), items.at(-1)]);
+  return items.filter(item => keep.has(item)).map(({ id, type, sequence, updatedSequence, timestamp, phase, needsInput, text }) => ({ id, type, sequence, updatedSequence, timestamp,
+    ...(phase === undefined ? {} : { phase }), ...(needsInput === undefined ? {} : { needsInput }),
+    ...(type === 'agentMessage' && typeof text === 'string' ? { text: text.slice(0, 500) } : {}) }));
+}
+
 /** Only public messages and tool details leave the host; reasoning/auth records are ignored. */
 export function parseConversation(records, provider, sessionId, options = {}) {
   const result = new Map();
@@ -221,6 +237,8 @@ export class TerminalConversationReader {
   constructor(options = {}) {
     this.home = options.home ?? homedir(); this.codexHome = options.codexHome ?? process.env.CODEX_HOME ?? join(this.home, '.codex'); this.claudeHome = options.claudeHome ?? process.env.CLAUDE_CONFIG_DIR ?? join(this.home, '.claude'); this.antigravityHome = options.antigravityHome ?? join(this.home, '.gemini', 'antigravity-cli');
     this.files = new Map(); this.heads = new Map(); this.pages = new Map(); this.pageBytes = 0;
+    /** Per head: the item hashes of its last few revisions, so a `delta` read gets only what changed. */
+    this.revisions = new Map();
     this.window = options.window ?? WINDOW; this.tails = new Map(); this.tailBytes = 0; this.tailWork = new Map();
   }
   /**
@@ -325,9 +343,13 @@ export class TerminalConversationReader {
         if (typeof params.branch === 'string' && params.branch.length <= 4096) { try { previous = JSON.parse(Buffer.from(params.branch, 'base64url').toString('utf8')); } catch {} }
         const reset = Boolean(previous && (previous.id !== id || previous.epoch !== epoch || (previous.offset >= entry.start && !entry.ancestors.has(previous.uuid))));
         const value = entry.value;
-        return !params.cursor && params.revision === value.revision && !reset
-          ? { ...base, available: true, generation: value.generation, revision: value.revision, active: running(value), branch: value.branch, unchanged: true, head_sequence: info.size * 1000 }
-          : { ...value, active: running(value), ...(reset ? { reset: true } : {}) };
+        const active = running(value);
+        if (!params.cursor && params.revision === value.revision && !reset) return { ...base, available: true, generation: value.generation, revision: value.revision, active, branch: value.branch,
+          unchanged: true, head_sequence: info.size * 1000, ...(params.summary === true ? { summary: true } : {}) };
+        if (!params.cursor && params.summary === true) return { ...value, active, items: summaryItems(value.items), next_cursor: null, summary: true, ...(reset ? { reset: true } : {}) };
+        const known = !params.cursor && params.delta === true && !reset ? this.revisions.get(cacheKey)?.get(params.revision) : null;
+        if (known) return { ...value, active, items: value.items.filter(item => known.get(item.id) !== entry.hashes.get(item.id)), item_ids: value.items.map(item => item.id), delta: true };
+        return { ...value, active, ...(reset ? { reset: true } : {}) };
       };
       const cached = this.heads.get(cacheKey);
       if (!params.cursor && cached?.fileRevision === fileRevision) return reply(cached);
@@ -394,8 +416,12 @@ export class TerminalConversationReader {
       const value = { ...base, available: true, generation, revision, active: parsed.active, branch, head_sequence: info.size * 1000, items, next_cursor: next };
       const entry = { fileRevision, value, start: records[0]?.offset ?? start, ancestors: new Set(parsed.branch.map(record => record.uuid)) };
       if (!params.cursor) {
+        entry.hashes = new Map(items.map(item => [item.id, createHash('sha1').update(JSON.stringify(item)).digest('base64')]));
         this.heads.delete(cacheKey); this.heads.set(cacheKey, entry);
-        while (this.heads.size > HEADS_CACHED) this.heads.delete(this.heads.keys().next().value);
+        const revisions = this.revisions.get(cacheKey) ?? new Map();
+        revisions.delete(revision); revisions.set(revision, entry.hashes); this.revisions.set(cacheKey, revisions);
+        while (revisions.size > REVISIONS_KEPT) revisions.delete(revisions.keys().next().value);
+        while (this.heads.size > HEADS_CACHED) { const oldest = this.heads.keys().next().value; this.heads.delete(oldest); this.revisions.delete(oldest); }
       } else if (pageKey) {
         const bytes = JSON.stringify(value).length * 2;
         this.pages.set(pageKey, { epoch, value, bytes }); this.pageBytes += bytes;

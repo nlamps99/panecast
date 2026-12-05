@@ -1,5 +1,5 @@
 import { SnapshotCache } from '../snapshotCache';
-import { TerminalRepository, parseTerminalHead, terminalKey } from '../terminalRepository';
+import { TerminalRepository, applyHeadDelta, parseTerminalHead, terminalKey } from '../terminalRepository';
 import { TerminalConversationStore } from '../terminalConversation';
 import { TerminalSession, type RpcChannel } from '../terminalSession';
 import type { PushFrame } from '../../protocol/frames';
@@ -113,11 +113,36 @@ describe('batched head reads', () => {
     const seen: string[] = []; repository.watch((target) => seen.push(target.surfaceId));
     const heads = await repository.readHeads([a, b, c]);
     expect(channel.read.mock.calls.map(([method]) => method)).toEqual(['terminal.conversation.batch']);
-    expect(channel.read.mock.calls[0][1]).toEqual({ requests: [a, b, c].map((t) => ({ workspace_id: t.workspaceId, surface_id: t.surfaceId, limit: 80 })) });
+    expect(channel.read.mock.calls[0][1]).toEqual({ requests: [a, b, c].map((t) => ({ workspace_id: t.workspaceId, surface_id: t.surfaceId, limit: 80, summary: true })) });
     expect(heads?.get(terminalKey(a))).toMatchObject({ conversation_id: 'a' });
     expect(heads?.get(terminalKey(c))).toMatchObject({ code: 'invalid_target' });
     expect(seen).toEqual(['a', 'b']);
     expect(repository.peek(b)).toMatchObject({ conversation_id: 'b' });
+  });
+
+  it('keeps summaries apart from the conversation shown when a terminal is opened', async () => {
+    const answers: Record<string, unknown>[] = [];
+    channel.read.mockImplementation(async (method: string, params: Record<string, unknown>) => method === 'terminal.conversation.batch'
+      ? { results: (params.requests as Record<string, unknown>[]).map(() => ({ ok: true, result: answers.shift() })) } : snapshot(String(params.surface_id), 'whole'));
+    answers.push({ ...snapshot('a'), summary: true });
+    await repository.readHeads([a]);
+    expect(repository.peek(a)).toBeNull();
+    expect(repository.knows(a)).toBe(true);
+    // The next pass asks from the summary's revision; an unchanged answer keeps its items.
+    answers.push({ available: true, conversation_id: 'a', generation: 'file', revision: 'one', active: false, unchanged: true, summary: true });
+    jest.advanceTimersByTime(2_000);
+    const heads = await repository.readHeads([a]);
+    expect(channel.read.mock.calls.at(-1)?.[1]).toEqual({ requests: [{ workspace_id: 'project', surface_id: 'a', limit: 80, revision: 'one', summary: true }] });
+    expect(heads?.get(terminalKey(a))).toMatchObject({ items: [expect.objectContaining({ id: 'a:one' })] });
+    // Opening it reads and caches the whole head.
+    repository.setViewing(a);
+    await repository.readHead(a, true);
+    expect(repository.peek(a)?.revision).toBe('whole');
+    // Another conversation now runs there: the old one is not shown first.
+    answers.push({ ...snapshot('other'), summary: true });
+    jest.advanceTimersByTime(2_000);
+    await repository.readHeads([a]);
+    expect(repository.peek(a)).toBeNull();
   });
 
   it('gives up on the batch for this connection when the gateway predates it', async () => {
@@ -145,4 +170,32 @@ it('shows messages the sidebar read first when the chat page comes back', async 
   conversation.start(); await conversation.refresh();
   expect(conversation.getState().items.map(item => item.id)).toContain('a:two');
   conversation.dispose(); terminal.dispose();
+});
+
+describe('delta head reads', () => {
+  const item = (id: string, text = id) => ({ id, type: 'agentMessage', text, sequence: 1 });
+  const head = (revision: string, items: unknown[]) => ({ available: true, conversation_id: 'a', generation: 'file', revision, active: true, items });
+
+  it('rebuilds the whole head, keeping unchanged items as the same objects', () => {
+    const previous = head('one', [item('1'), item('2'), item('3')]);
+    const whole = applyHeadDelta({ ...head('two', [item('3', 'edited'), item('4')]), delta: true, item_ids: ['2', '3', '4'] }, previous);
+    expect(whole).toEqual(head('two', [item('2'), item('3', 'edited'), item('4')]));
+    expect((whole!.items as unknown[])[0]).toBe(previous.items[1]);
+    expect(applyHeadDelta({ ...head('two', []), delta: true, item_ids: ['missing'] }, previous)).toBeNull();
+  });
+
+  it('asks for what changed, and reads the head whole when the answer does not fit', async () => {
+    const answers: unknown[] = [head('one', [item('1')]), { ...head('two', [item('2')]), delta: true, item_ids: ['1', '2'] },
+      { ...head('three', []), delta: true, item_ids: ['gone'] }, head('three', [item('9')])];
+    channel.read.mockImplementation(async () => answers.shift());
+    repository.setViewing(a);
+    await repository.readHead(a, true);
+    jest.advanceTimersByTime(1_500);
+    expect((await repository.readHead(a, true)).items).toEqual([item('1'), item('2')]);
+    expect(channel.read.mock.calls[1][1]).toMatchObject({ revision: 'one', delta: true });
+    expect(repository.peek(a)).toMatchObject({ revision: 'two', items: [item('1'), item('2')] });
+    jest.advanceTimersByTime(1_500);
+    expect((await repository.readHead(a, true)).items).toEqual([item('9')]);
+    expect(channel.read.mock.calls[3][1]).toEqual({ workspace_id: 'project', surface_id: 'a', limit: 80 });
+  });
 });

@@ -281,3 +281,45 @@ test('a transcript grown by more than a window is read afresh, not parsed from w
   assert.deepEqual(await cached.read(fx.binding), await new TerminalConversationReader({ home: fx.home, window }).read(fx.binding));
   assert.ok(results.at(-1) > 0, 'and the next append extends it again');
 });
+
+test('a summary names the newest question and final reply without the conversation', async t => {
+  const long = 'x'.repeat(2000);
+  const { reader, binding, file } = await fixture(t, 'codex', [
+    { type: 'session_meta', payload: { id } },
+    ...Array.from({ length: 10 }, (_, i) => [completed({ ...user(`q${i}`), id: `u${i}` }, `t${i}`), completed({ ...agent(long), id: `a${i}` }, `t${i}`)]).flat(),
+    { type: 'event_msg', payload: { type: 'task_complete' } },
+  ]);
+  const whole = await reader.read(binding, { limit: 80 });
+  const summary = await reader.read(binding, { limit: 80, summary: true });
+  assert.equal(summary.summary, true); assert.equal(summary.revision, whole.revision); assert.equal(summary.active, false);
+  assert.deepEqual(summary.items.map(item => item.id), ['t9:u9', 't9:a9']);
+  assert.equal(summary.items[0].content, undefined); assert.equal(summary.items[1].text.length, 500); assert.equal(summary.items[1].phase, 'final');
+  assert.ok(JSON.stringify(summary).length < JSON.stringify(whole).length / 5);
+  const same = await reader.read(binding, { limit: 80, summary: true, revision: summary.revision, branch: summary.branch });
+  assert.equal(same.unchanged, true); assert.equal(same.summary, true); assert.equal(same.items, undefined);
+  await appendFile(file, jsonl([completed({ ...user('next'), id: 'u10' }, 't10')]));
+  const next = await reader.read(binding, { limit: 80, summary: true, revision: summary.revision, branch: summary.branch });
+  assert.deepEqual(next.items.map(item => item.id), ['t9:a9', 't10:u10']);
+});
+
+test('a delta holds only the items changed since a known revision, and every id in order', async t => {
+  const { reader, binding, file } = await fixture(t, 'codex', [
+    { type: 'session_meta', payload: { id } },
+    completed({ ...user('one'), id: 'u1' }), completed({ ...agent('first'), id: 'a1' }),
+    { type: 'response_item', payload: { type: 'function_call', call_id: 'c', name: 'exec_command', arguments: '{"cmd":"pwd"}' } },
+  ]);
+  const first = await reader.read(binding, { limit: 80 });
+  await appendFile(file, jsonl([completed({ ...user('two'), id: 'u2' }, 't2')]));
+  const asked = { limit: 80, delta: true, revision: first.revision, branch: first.branch };
+  const delta = await reader.read(binding, asked), whole = await reader.read(binding, { limit: 80 });
+  assert.equal(delta.delta, true); assert.equal(delta.revision, whole.revision);
+  assert.deepEqual(delta.item_ids, whole.items.map(item => item.id));
+  const merged = new Map([...first.items, ...delta.items].map(item => [item.id, item]));
+  assert.deepEqual(delta.item_ids.map(key => merged.get(key)), whole.items);
+  assert.ok(delta.items.length < whole.items.length);
+  // A revision this gateway does not remember, or a client that did not ask, gets the whole head.
+  const unknown = await reader.read(binding, { ...asked, revision: 'unknown' });
+  assert.equal(unknown.delta, undefined); assert.deepEqual(unknown.items, whole.items);
+  const plain = await reader.read(binding, { ...asked, delta: undefined });
+  assert.equal(plain.delta, undefined); assert.deepEqual(plain.items, whole.items);
+});

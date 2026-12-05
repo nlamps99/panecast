@@ -817,7 +817,9 @@ export class TerminalSession {
     const generation = this.scrollGeneration;
     this.inspectingScroll = true;
     try {
-      const raw = await this.channel.call('terminal.replay', { workspace_id: target.workspaceId, surface_id: target.surfaceId, anchor: 'screen', max_scrollback_rows: 0 }, 5_000);
+      const raw = await this.channel.call('terminal.replay', { workspace_id: target.workspaceId, surface_id: target.surfaceId, anchor: 'screen', max_scrollback_rows: 0,
+        // Only the size and modes are used; the grid is 50-70 KB (older gateways send it anyway).
+        fields: 'mode' }, 5_000);
       if (generation !== this.scrollGeneration || this.disposed) return;
       const columns = gridColumns(raw);
       if (columns !== (this.state.terminalColumns ?? null)) this.update({ terminalColumns: columns });

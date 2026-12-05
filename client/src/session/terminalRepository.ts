@@ -37,8 +37,24 @@ export async function forgetTerminalCaches(computerId: string) {
   await Promise.all([cache.heads.clear(), cache.screens.clear()]);
 }
 const MAX_BATCH = 32;
+/** Summaries kept for terminals whose conversation was not opened. */
+const MAX_SUMMARIES = 256;
 const headRequest = (target: SurfaceTarget, previous: TerminalHead | null | undefined) => ({ workspace_id: target.workspaceId, surface_id: target.surfaceId, limit: 80,
   ...(previous?.revision ? { revision: previous.revision } : {}), ...(previous?.branch ? { branch: previous.branch } : {}) });
+/**
+ * A `delta: true` answer holds only the items that changed since the revision
+ * asked about, and every item's id in order. Null when an item is neither in
+ * the answer nor in `previous` (the caller then reads the head whole).
+ */
+export function applyHeadDelta(raw: TerminalHead, previous: TerminalHead): TerminalHead | null {
+  if (!Array.isArray(raw.item_ids) || !Array.isArray(raw.items) || !Array.isArray(previous.items)) return null;
+  const items = new Map<unknown, unknown>();
+  for (const item of [...previous.items, ...raw.items]) if (item && typeof item === 'object') items.set((item as { id?: unknown }).id, item);
+  const ordered = raw.item_ids.map(id => items.get(id));
+  if (ordered.some(item => item === undefined)) return null;
+  const { delta: _delta, item_ids: _ids, ...head } = raw;
+  return { ...head, items: ordered };
+}
 type Job = { foreground: boolean; key?: string; run(): Promise<unknown>; resolve(value: unknown): void; reject(error: unknown): void };
 
 /** Share one head read across the visible conversation and sidebar; never queue a background burst on the relay. */
@@ -46,6 +62,8 @@ export class TerminalRepository {
   private listeners = new Set<(target: SurfaceTarget, head: TerminalHead) => void>();
   private pending = new Map<string, Promise<TerminalHead>>();
   private checked = new Map<string, number>();
+  /** The sidebar's view of terminals: enough for running and finished marks, newer than `cache`. */
+  private summaries = new Map<string, TerminalHead>();
   private jobs: Job[] = [];
   private running = false;
   private nextBackgroundAt = 0;
@@ -99,9 +117,15 @@ export class TerminalRepository {
     if (previous && Date.now() - (this.checked.get(key) ?? -Infinity) < 1000) return Promise.resolve(previous);
     const generation = this.generation;
     const task = this.enqueue(async () => {
-      const raw = await this.channel.call<TerminalHead>('terminal.conversation', headRequest(target, previous), 15_000);
-      if (this.stopped || generation !== this.generation) throw new RpcCallError('closed', '连接已变化');
-      return this.acceptHead(target, raw, previous);
+      const read = async (request: Record<string, unknown>) => {
+        const raw = await this.channel.call<TerminalHead>('terminal.conversation', request, 15_000);
+        if (this.stopped || generation !== this.generation) throw new RpcCallError('closed', '连接已变化');
+        return raw;
+      };
+      const raw = await read({ ...headRequest(target, previous), ...(previous?.revision ? { delta: true } : {}) });
+      if (raw?.delta !== true) return this.acceptHead(target, raw, previous);
+      const whole = previous ? applyHeadDelta(raw, previous) : null;
+      return this.acceptHead(target, whole ?? await read(headRequest(target, null)), previous);
     }, foreground, key).catch(error => {
       this.forgetOnError(key, error);
       throw error;
@@ -113,6 +137,9 @@ export class TerminalRepository {
    * the sidebar's running markers cost one round trip, not one per terminal.
    * Resolves null when the gateway predates the batch read; the caller then
    * reads one terminal at a time. Each head also reaches `watch` listeners.
+   * Asks for summaries: whole conversations would be megabytes on connecting
+   * and hundreds of kilobytes while agents work, ahead of the screen on the
+   * same connection. A conversation reads its own head when it is opened.
    */
   readHeads(targets: readonly SurfaceTarget[]): Promise<Map<string, TerminalHead | RpcCallError> | null> {
     if (this.batch === false) return Promise.resolve(null);
@@ -120,10 +147,10 @@ export class TerminalRepository {
     if (!wanted.length) return Promise.resolve(new Map());
     const generation = this.generation;
     return this.enqueue(async () => {
-      const previous = wanted.map(target => this.peek(target));
+      const previous = wanted.map(target => this.summaries.get(terminalKey(target)) ?? this.peek(target));
       let response: { results?: unknown };
       try {
-        response = await this.channel.call<{ results?: unknown }>('terminal.conversation.batch', { requests: wanted.map((target, index) => headRequest(target, previous[index])) }, 15_000);
+        response = await this.channel.call<{ results?: unknown }>('terminal.conversation.batch', { requests: wanted.map((target, index) => ({ ...headRequest(target, previous[index]), summary: true })) }, 15_000);
       } catch (error) {
         if (this.batch !== true && error instanceof RpcCallError && (error.code === 'method_not_found' || /统一网关不支持这个操作|method[_ ]not[_ ]found/i.test(error.message))) { this.batch = false; return null; }
         throw error;
@@ -144,6 +171,8 @@ export class TerminalRepository {
   private acceptHead(target: SurfaceTarget, raw: TerminalHead, previous: TerminalHead | null | undefined): TerminalHead {
     const key = terminalKey(target);
     const head = raw.unchanged && previous ? { ...previous, ...raw, reset: raw.reset === true, items: previous.items } : raw;
+    if (raw.summary === true) return this.acceptSummary(target, key, head);
+    this.summaries.delete(key);
     this.checked.set(key, Date.now());
     if (head.available === true) {
       if (!previous || previous.revision !== head.revision || previous.conversation_id !== head.conversation_id || previous.generation !== head.generation) this.cache.set(key, { ...head, reset: false, unchanged: false });
@@ -151,8 +180,23 @@ export class TerminalRepository {
     for (const listener of this.listeners) listener(target, head);
     return head;
   }
+  /** Never stored as the conversation itself: opening it must not show three entries as the whole. */
+  private acceptSummary(target: SurfaceTarget, key: string, head: TerminalHead): TerminalHead {
+    this.summaries.delete(key);
+    const cached = this.cache.peek(key);
+    if (head.available === true) {
+      this.summaries.set(key, head);
+      while (this.summaries.size > MAX_SUMMARIES) this.summaries.delete(this.summaries.keys().next().value!);
+      // Another conversation runs there now: do not show the old one first when it is opened.
+      if (cached && cached.conversation_id !== head.conversation_id) this.cache.remove(key);
+    } else if (cached) this.cache.remove(key);
+    for (const listener of this.listeners) listener(target, head);
+    return head;
+  }
+  /** Whether the computer is known to have this terminal's conversation, opened before or not. */
+  knows(target: SurfaceTarget) { return this.summaries.has(terminalKey(target)) || this.peek(target) !== null; }
   private forgetOnError(key: string, error: unknown) {
-    if (error instanceof RpcCallError && (['source_revoked', 'invalid_target', 'read_only', 'not_found'].includes(error.code) || /^conversation_/.test(error.code))) this.cache.remove(key);
+    if (error instanceof RpcCallError && (['source_revoked', 'invalid_target', 'read_only', 'not_found'].includes(error.code) || /^conversation_/.test(error.code))) { this.cache.remove(key); this.summaries.delete(key); }
   }
   dispose() {
     this.stopped = true; this.generation++; this.unsubscribe(); this.listeners.clear();

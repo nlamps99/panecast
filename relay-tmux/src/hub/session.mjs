@@ -23,6 +23,14 @@ const WATCHED_THREADS = 64;
 export const RESUME_BINDING_TTL_MS = 3000;
 const NO_CONVERSATION = () => ({ available: false, provider: 'terminal', conversation_id: null, items: [], next_cursor: null });
 
+/** The part of a `terminal.replay` answer that says how the terminal scrolls (`fields: 'mode'`). */
+export function replayMode(result) {
+  const grid = result?.render_grid;
+  if (!grid || typeof grid !== 'object') return result;
+  const { surface_id, workspace_id, columns, rows } = result;
+  return { surface_id, workspace_id, columns, rows, render_grid: { columns: grid.columns, rows: grid.rows, active_screen: grid.active_screen, modes: grid.modes } };
+}
+
 /** A phone keeps one authenticated connection while sources keep independent transports. */
 /** Explains the two cmux failures a user can fix: cmux not running, or cmux refusing the relay. */
 export function cmuxProblem(error) {
@@ -87,6 +95,8 @@ export class HubSession extends RelaySession {
   }
 
   client(id) {
+    // Work still running after the connection ended must not open a transport nobody will close.
+    if (this.disposed) throw new RpcError('closed', '连接已断开');
     const source = this.registry.get(id), c = source.config;
     let client = this.clients.get(id);
     if (client?.closed) { client.close(); this.clients.delete(id); client = null; if (this.savedSubscriptions.get(id)?.size) this.restoreNeeded.add(id); }
@@ -270,6 +280,12 @@ export class HubSession extends RelaySession {
     }
     if (params.window_id === 'default') delete params.window_id;
     if (method === 'surface.unsubscribe') this.savedSubscriptions.get(id)?.delete(params.surface_id);
+    if (method === 'terminal.replay' && params.fields !== undefined) {
+      // The grid itself is tens of kilobytes; how the terminal scrolls is a few fields of it.
+      const { fields, ...request } = params;
+      const full = await this.client(id).call(method, request);
+      return scopeResult(id, fields === 'mode' ? replayMode(full) : full);
+    }
     const result = scopeResult(id, await this.client(id).call(method, params));
     if (source.config.type === 'cmux' && method === 'surface.subscribe') {
       if (!this.savedSubscriptions.has(id)) this.savedSubscriptions.set(id, new Map());

@@ -72,11 +72,32 @@ async function connect(t, config, options) {
   return { hub, peer, pushes, base, credentials };
 }
 
+test('a replay asked for its mode leaves the grid on the computer', async () => {
+  const { replayMode } = await import('../src/hub/session.mjs');
+  const modes = [{ code: 1002, ansi: false, on: true }];
+  assert.deepEqual(replayMode({ surface_id: '%0', workspace_id: '$0', columns: 80, rows: 24, seq: 3,
+    render_grid: { columns: 80, rows: 24, active_screen: 'alternate', modes, row_spans: ['x'.repeat(1000)], styles: [] } }),
+  { surface_id: '%0', workspace_id: '$0', columns: 80, rows: 24, render_grid: { columns: 80, rows: 24, active_screen: 'alternate', modes } });
+  assert.deepEqual(replayMode({ rows: 1 }), { rows: 1 });
+});
+
+test('work still running after a connection ended opens no new source transport', async () => {
+  const { HubSession } = await import('../src/hub/session.mjs');
+  const registry = { sources: new Map(), onEvent: () => () => {}, get: () => ({ config: { id: 'cmux', type: 'cmux', url: 'ws://127.0.0.1:1', token: 'x', device_id: 'd' } }) };
+  const session = new HubSession(registry, {}, () => {}, () => {}, () => {});
+  session.dispose();
+  assert.throws(() => session.client('cmux'), { code: 'closed' });
+  assert.equal(session.clients.size, 0);
+});
+
 test('cmux application history forwards replay and scrolling with target checks', async (t) => {
   const fx = await fixture(t);
   const { peer } = await connect(t, { state_directory: join(fx.directory, 'scroll'), lan: { pairing_code: 'pair-secret' }, port: 0, sources: fx.sources });
   const target = { workspace_id: scoped('cmux', '$0'), surface_id: scoped('cmux', '%0') };
   await peer.call('terminal.replay', { ...target, anchor: 'screen', max_scrollback_rows: 0 });
+  assert.deepEqual(fx.cmux.calls.at(-1).params, { workspace_id: '$0', surface_id: '%0', anchor: 'screen', max_scrollback_rows: 0 });
+  // `fields` is the gateway's own: cmux never sees it.
+  await peer.call('terminal.replay', { ...target, anchor: 'screen', max_scrollback_rows: 0, fields: 'mode' });
   assert.deepEqual(fx.cmux.calls.at(-1).params, { workspace_id: '$0', surface_id: '%0', anchor: 'screen', max_scrollback_rows: 0 });
   await peer.call('terminal.scroll', { ...target, delta_lines: 10, col: 40, row: 10 });
   assert.deepEqual(fx.cmux.calls.at(-1).params, { workspace_id: '$0', surface_id: '%0', delta_lines: 10, col: 40, row: 10 });

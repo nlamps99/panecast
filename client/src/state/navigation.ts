@@ -43,7 +43,7 @@ export function showWorkspaces(): void {
 
 export async function openRecentSurface(machine: Machine, entry: RecentTerminal): Promise<void> {
   const known = machine.workspaces.getState?.().known?.surfaces[entry.workspaceId];
-  if (known?.some(surface => surface.id === entry.surfaceId) || machine.terminalRepository?.peek(entry)) {
+  if (known?.some(surface => surface.id === entry.surfaceId) || machine.terminalRepository?.knows(entry)) {
     // Navigation is local; refresh and validate in the background instead of
     // making every click wait for surface.list + window.list + workspace.list.
     if (entry.windowId) void machine.workspaces.selectWindow(entry.windowId);
