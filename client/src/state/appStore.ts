@@ -492,6 +492,7 @@ export class AppStore {
       },
       onActivity: (target, at) => sessionMemory.activity(computer.id, target, at),
       onComplete: completionAlert(inbox, (workspaceId) => sessionMemory.raise(computer.id, workspaceId, workspaces.getState().workspaces)),
+      onProgress: (target, at) => inbox.resolveAnswered(target.workspaceId, target.surfaceId, at),
     }) : undefined;
     if (this.windowHidden) activity?.setHidden(true);
     return {
@@ -538,6 +539,7 @@ export class AppStore {
         targets: () => [...sessionMemory.computer(id).recent],
         onActivity: (target, at) => sessionMemory.activity(id, target, at),
         onComplete: completionAlert(inbox, (workspaceId) => sessionMemory.raise(id, workspaceId)),
+        onProgress: (target, at) => inbox.resolveAnswered(target.workspaceId, target.surfaceId, at),
         pollMs: 5000, hiddenPollMs: 10_000,
       });
       // Nobody is looking at this computer: pace it like a hidden window.

@@ -1,7 +1,8 @@
 // What wants the person, in WebKit against `../sidebar-order/bridge.js`: a
 // finished turn marks its terminal (not the one on screen), a question
 // marks it 「?」, the menu bar's status item counts and lists them and opens
-// one when chosen, ⌘J walks them and ⌘K opens any terminal by name. Run
+// one when chosen, ⌘J walks them and ⌘K opens any terminal by name; a
+// question is no longer 待处理 once its agent finishes the turn. Run
 // `npm run export` in `desktop/`, then `node e2e/attention/verify.mjs` with
 // Playwright's WebKit (or PANECAST_PLAYWRIGHT_MODULE). Screenshots go to
 // `build/attention-qa/`.
@@ -61,6 +62,7 @@ try {
   // Claude Code asks for permission in B: a yellow 「?」, first in the menu bar.
   await page.evaluate(() => window.panecastFixture.ask('w-b', 'b'));
   await sidebarTerminal('终端 B').getByTestId('terminal-question-mark').waitFor();
+  await page.getByText('1 项待处理').waitFor();
   await waitTray((model) => model.title === '●1 ?1' && model.sections[0].items[0]?.text === '项目 B · 终端 B', 'a question and a result');
   await page.screenshot({ path: `${artifact}marks.png` });
 
@@ -94,6 +96,8 @@ try {
   // Choosing a terminal in the menu bar opens it.
   await finish('b');
   await waitTray((model) => model.sections[1].items[0]?.text === '项目 B · 终端 B', 'B finished');
+  // Its question was answered in the terminal (Claude went on and finished): no longer 待处理.
+  await page.getByText('1 项待处理').waitFor({ state: 'detached', timeout: 15_000 });
   const id = (await tray()).sections[1].items[0].id;
   await page.evaluate((item) => window.panecastFixture.chooseTray(item), id);
   await waitOpen('b');

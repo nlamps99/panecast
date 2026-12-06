@@ -168,3 +168,17 @@ it('stops polling while disconnected and starts again when the connection opens'
   await Promise.resolve();
   expect(channel.rpc).toHaveBeenCalled();
 });
+
+it('says the agent moved on only for a finished turn or a new message, never for a terminal first seen running', async () => {
+  const onProgress = jest.fn();
+  store.dispose();
+  store = new TerminalActivityStore(channel, { targets: () => targets, onActivity, onComplete, onProgress });
+  // After a restart Claude may still be waiting for a permission answer: running, but nothing moved.
+  channel.responses.set('a', snapshot(true, [user('ask')])); await store.refresh(true); await store.refresh(true);
+  expect(onProgress).not.toHaveBeenCalled();
+  channel.responses.set('a', snapshot(false, [user('ask'), final('done')])); await store.refresh(true);
+  expect(onProgress).toHaveBeenCalledTimes(1);
+  expect(onProgress).toHaveBeenCalledWith(a, expect.any(Number));
+  channel.responses.set('a', snapshot(true, [final('done'), user('next')])); await store.refresh(true);
+  expect(onProgress).toHaveBeenCalledTimes(2);
+});

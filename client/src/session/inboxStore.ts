@@ -228,6 +228,17 @@ export class InboxStore {
     this.apply((items) => items.map((item) => item.id === id ? { ...item, snoozedUntil: until, reminderId } : item));
   }
 
+  /**
+   * The terminal's agent went on after these questions (terminalActivity's
+   * `onProgress`): they were answered in the terminal. Claude Code's prompts
+   * carry no id a resolution event could name, so without this they would
+   * stay 待处理 for good.
+   */
+  resolveAnswered(workspaceId: string, surfaceId: string, at: number): void {
+    const answered = (item: InboxItem) => item.needsInput && !item.resolvedAt && item.workspaceId === workspaceId && item.surfaceId === surfaceId && item.at <= at;
+    this.apply((items) => (items.some(answered) ? items.map((item) => (answered(item) ? { ...item, resolvedAt: at, snoozedUntil: null } : item)) : items));
+  }
+
   /** The terminal is open on screen: its items, and its workspace's items that name no terminal, are read. */
   markTerminalRead(workspaceId: string, surfaceId: string): void {
     this.apply((items) => mapItems(items, (item) => !item.read && item.workspaceId === workspaceId && (!item.surfaceId || item.surfaceId === surfaceId)));

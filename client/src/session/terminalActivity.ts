@@ -12,6 +12,13 @@ type Options = {
   targets(): ActivityTarget[];
   onActivity(target: ActivityTarget, at: number): void;
   onComplete(target: ActivityTarget, id: string, body: string): void;
+  /**
+   * The agent moved past whatever it last asked: a turn finished, or a new
+   * message started one in the same conversation. Not called when a
+   * terminal is merely seen running for the first time (after a restart it
+   * may still be waiting for an answer).
+   */
+  onProgress?(target: ActivityTarget, at: number): void;
   /** Pause between automatic reads while the app is in front (default 1 s). */
   pollMs?: number;
   /** In the background only running terminals are read, this far apart (default 5 s). */
@@ -178,6 +185,8 @@ export class TerminalActivityStore {
       const recheck = this.hidden ? HIDDEN_RECHECK : RECHECK;
       this.retryAfter.set(key, Date.now() + (raw.active ? recheck.running : recheck.idle));
       if (started || completed) this.options.onActivity(target, at);
+      const newTurn = same && raw.active === true && Boolean(previous?.user) && snapshot.user !== previous.user;
+      if (completed || newTurn) this.options.onProgress?.(target, at);
       if (completed) this.options.onComplete(target, `terminal-complete:${snapshot.conversation}:${snapshot.final}`, text(final?.text).slice(0, 500));
   }
 }

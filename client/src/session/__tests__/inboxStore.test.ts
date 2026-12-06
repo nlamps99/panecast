@@ -554,3 +554,23 @@ describe('reading a terminal', () => {
     expect(inbox.getState()).toBe(before);
   });
 });
+
+describe('answered questions', () => {
+  it('resolves the terminal’s questions asked before its agent moved on, nothing else', () => {
+    const channel = new FakeChannel();
+    const inbox = new InboxStore(channel);
+    channel.emit(prompt('w1', 's1'));
+    channel.emit(prompt('w1', 's2'));
+    channel.emit(notification('done', { surface_id: 's1' }));
+    const asked = inbox.getState().items.find((i) => i.needsInput && i.surfaceId === 's1')!;
+    expect(inbox.getState().pendingByWorkspace).toEqual({ w1: 2 });
+    inbox.resolveAnswered('w1', 's1', asked.at - 1);
+    expect(inbox.getState().pending).toBe(2);
+    inbox.resolveAnswered('w1', 's1', asked.at + 1);
+    expect(inbox.getState().pendingByWorkspace).toEqual({ w1: 1 });
+    expect(inbox.getState().items.find((i) => i.id === asked.id)?.resolvedAt).toBe(asked.at + 1);
+    const before = inbox.getState();
+    inbox.resolveAnswered('w1', 's1', asked.at + 2);
+    expect(inbox.getState()).toBe(before);
+  });
+});
