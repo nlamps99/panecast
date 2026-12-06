@@ -19,7 +19,7 @@ async function upstream(t, codex = false) {
   const server = new WebSocketServer({ port: 0, host: '127.0.0.1' });
   await once(server, 'listening');
   t.after(async () => { for (const ws of server.clients) ws.terminate(); await new Promise((resolve) => server.close(resolve)); });
-  const calls = [], responses = [], bindings = new Map(); let loaded = ['thread-1'];
+  const calls = [], responses = [], bindings = new Map(); let loaded = ['thread-1'], notifications = [];
   const limits = { max_message_bytes: 24 * 1024 * 1024, max_upload_bytes: 12 * 1024 * 1024 };
   server.on('connection', (ws) => ws.on('message', (raw) => {
     const m = JSON.parse(raw); if (!m.method) { if ('result' in m) responses.push(m); return; }
@@ -35,6 +35,7 @@ async function upstream(t, codex = false) {
     if (m.method === 'surface.action') result = { action: m.params.action, workspace_id: m.params.workspace_id, surface_id: m.params.surface_id, ...(m.params.title ? { title: m.params.title.trim() } : {}) };
     if (m.method === 'surface.subscribe') ws.send(JSON.stringify({ type: 'screen.full', surface_id: m.params.surface_id, rev: 1, rows: ['cmux output'], cols: 80, rowsCount: 1, cursor: { x: 0, y: 0 } }));
     if (m.method === 'thread/loaded/list') result = { data: loaded };
+    if (m.method === 'notification.list') result = { notifications };
     const thread = { id: 'thread-1', name: 'Desktop conversation', cwd: '/project', status: { type: 'idle' } };
     if (m.method === 'thread/list') result = { data: [thread], nextCursor: null };
     if (['thread/read', 'thread/resume', 'thread/start'].includes(m.method)) result = { thread };
@@ -42,7 +43,7 @@ async function upstream(t, codex = false) {
     if (m.method === 'turn/start') result = { turn: { id: 'turn-2', status: 'inProgress', items: [] } };
     ws.send(JSON.stringify({ id: m.id, ...(codex ? {} : { ok: true }), result }));
   }));
-  return { server, calls, responses, bindings, limits, url: `ws://127.0.0.1:${server.address().port}`, setLoaded(ids) { loaded = ids; }, emit(message) { for (const ws of server.clients) ws.send(JSON.stringify(message)); } };
+  return { server, calls, responses, bindings, limits, url: `ws://127.0.0.1:${server.address().port}`, setLoaded(ids) { loaded = ids; }, setNotifications(list) { notifications = list; }, emit(message) { for (const ws of server.clients) ws.send(JSON.stringify(message)); } };
 }
 
 async function fixture(t) {
@@ -429,4 +430,34 @@ test('an owner renames a cmux terminal or clears its name, and nothing else of s
   await peer.call('surface.action', { ...target, action: 'rename', title: 'x'.repeat(200) });
   const tmuxTarget = { workspace_id: scoped('tmux', fx.workspace_id), surface_id: scoped('tmux', fx.surface.id) };
   await assert.rejects(peer.call('surface.action', { ...tmuxTarget, action: 'rename', title: 'x' }), { code: 'method_not_found' });
+});
+
+test('cmux notifications are read back and pushed to the phone unless the person is at a computer', async (t) => {
+  const { PushService } = await import('../src/push.mjs');
+  const { Presence } = await import('../src/hub/presence.mjs');
+  const fx = await fixture(t);
+  const sent = [];
+  const push = new PushService({ path: join(fx.directory, 'push.json'), relayId: 'relay', config: { key_path: 'k', key_id: 'k', team_id: 't', topic: 'app', env: 'prod' },
+    send: async (_config, _device, notification) => { sent.push(notification); return { status: 200 }; } });
+  const presence = new Presence({ local: async () => null });
+  const { peer } = await connect(t, { state_directory: join(fx.directory, 'alerts'), lan: { pairing_code: 'pair-secret' }, port: 0, sources: fx.sources }, { push, presence });
+  await push.receive({ type: 'push.sync', text: '["phone"]' });
+  await push.receive({ type: 'push.register', device_id: 'phone', text: JSON.stringify({ apns_token: 'aabb', env: 'prod', preferences: { dedupe_seconds: 0 } }) });
+  const until = async (check) => { for (let i = 0; i < 200 && !check(); i++) await delay(10); assert.ok(check()); };
+  await until(() => fx.cmux.calls.some((m) => m.method === 'inbox.sync'));
+  const done = (id) => ({ id, title: 'Claude Code', subtitle: 'Completed in project', body: 'All green.', workspace_id: '$0', surface_id: '%0', tab_title: 'cmux shell', is_read: false });
+  fx.cmux.setNotifications([done('n1'), done('n2')]);
+  // What cmux sends: the words removed.
+  const created = (id) => ({ type: 'event', category: 'notification', name: 'notification.created', payload: { notification_id: id, workspace_id: '$0', surface_id: '%0', title: null, body: null, redacted_fields: ['title', 'body'] } });
+  fx.cmux.emit(created('n1'));
+  await until(() => sent.length === 1);
+  assert.deepEqual(sent[0].alert, { title: 'cmux workspace · cmux shell', subtitle: '已完成', body: 'All green.' });
+  assert.equal(sent[0].workspace_id, scoped('cmux', '$0'));
+  assert.equal(sent[0].surface_id, scoped('cmux', '%0'));
+  // A desktop app says its person is at that computer: the next finished turn stays off the phone.
+  assert.deepEqual(await peer.call('client.presence', { active: true }), { ok: true });
+  fx.cmux.emit(created('n2'));
+  await until(() => fx.cmux.calls.filter((m) => m.method === 'notification.list').length >= 2);
+  await delay(50);
+  assert.equal(sent.length, 1);
 });

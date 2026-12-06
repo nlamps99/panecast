@@ -465,7 +465,7 @@ export async function createTmuxRelay(config, options = {}) {
     });
   });
   return {
-    backend, sessions, notify, ingestEvent, journal,
+    backend, sessions, notify, ingestEvent, journal, push,
     async start() {
       await mkdir(pipe ? stateDirectory : dirname(notifyPath), { recursive: true, mode: 0o700 });
       // Refuse a socket another running relay answers on, rather than disconnecting it.

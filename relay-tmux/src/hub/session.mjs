@@ -42,9 +42,9 @@ export function cmuxProblem(error) {
 
 export class HubSession extends RelaySession {
   /** `fileLinks`: download links through the broker's file relay (share-files.mjs), for project.file.link. */
-  constructor(registry, config, send, close, notify, { fileLinks = null } = {}) {
+  constructor(registry, config, send, close, notify, { fileLinks = null, presence = null } = {}) {
     super(registry, config, send, close, notify);
-    this.fileLinks = fileLinks;
+    this.fileLinks = fileLinks; this.presence = presence;
     this.registry = registry; this.clients = new Map(); this.savedSubscriptions = new Map(); this.restoreNeeded = new Set(); this.restoring = new Set(); this.retryAt = new Map();
     this.watchedThreads = new Map();
     this.unlisten = registry.onEvent((frame) => {
@@ -166,6 +166,8 @@ export class HubSession extends RelaySession {
     if (method === 'relay.snippets') return { snippets: this.config.snippets ?? [] };
     if (method === 'relay.diagnostics') { const result = await this.sources(); return { backend: 'hub', backend_ready: result.sources.some((s) => s.status === 'online'), ...result }; }
     if (method === 'host.battery') return { available: false };
+    // A desktop app saying its person is at that computer (hub/presence.mjs).
+    if (method === 'client.presence') { this.presence?.report(p); return { ok: true }; }
     if (method === 'file.upload') {
       const { source, params } = targetParams(p);
       if (!source) throw new RpcError('invalid_target', '上传前请选择终端来源');

@@ -85,15 +85,27 @@ export class PushService {
   }
 }
 
+/**
+ * The APNs body. A notification that brings its own words (`alert`: the
+ * terminal, what state it is in, what the agent said) shows them; others get
+ * a generic line.
+ */
+export function apnsPayload(notification, relayId) {
+  const needsInput = notificationSignal({ category: 'notification', name: 'notification.created', payload: notification }) === 'attention';
+  const own = notification.alert && typeof notification.alert === 'object' && typeof notification.alert.title === 'string' ? notification.alert : null;
+  const alert = own
+    ? { title: own.title.slice(0, 120), ...(own.subtitle ? { subtitle: String(own.subtitle).slice(0, 120) } : {}), body: String(own.body || '打开 Panecast 查看详情。').slice(0, 400) }
+    : { title: notification.id === 'panecast-test' ? 'Panecast · 测试通知' : needsInput ? 'Panecast · 需要你处理' : 'Panecast · 任务已完成', body: '打开 Panecast 查看详情。' };
+  return { aps: { alert, sound: 'default', 'thread-id': notification.thread_id ?? notification.workspace_id }, workspace_id: notification.workspace_id, surface_id: notification.surface_id, notification_id: notification.id ?? notification.notification_id, source_id: notification.source_id, thread_id: notification.thread_id, needs_input: needsInput, relay_id: relayId };
+}
+
 export async function sendAPNs(config, device, notification, relayId) {
   const header = Buffer.from(JSON.stringify({ alg: 'ES256', kid: config.key_id })).toString('base64url');
   const body = Buffer.from(JSON.stringify({ iss: config.team_id, iat: Math.floor(Date.now() / 1000) })).toString('base64url');
   const data = `${header}.${body}`;
   const key = createPrivateKey(await readFile(config.key_path));
   const signature = sign('sha256', Buffer.from(data), { key, dsaEncoding: 'ieee-p1363' }).toString('base64url');
-  const needsInput = notificationSignal({ category: 'notification', name: 'notification.created', payload: notification }) === 'attention';
-  const title = notification.id === 'panecast-test' ? 'Panecast · 测试通知' : needsInput ? 'Panecast · 需要你处理' : 'Panecast · 任务已完成';
-  const payload = JSON.stringify({ aps: { alert: { title, body: '打开 Panecast 查看详情。' }, sound: 'default', 'thread-id': notification.thread_id ?? notification.workspace_id }, workspace_id: notification.workspace_id, surface_id: notification.surface_id, notification_id: notification.id ?? notification.notification_id, source_id: notification.source_id, thread_id: notification.thread_id, needs_input: needsInput, relay_id: relayId });
+  const payload = JSON.stringify(apnsPayload(notification, relayId));
   return new Promise((resolveRequest, reject) => {
     const connection = http2.connect(device.env === 'prod' ? 'https://api.push.apple.com' : 'https://api.sandbox.push.apple.com');
     let finished = false;

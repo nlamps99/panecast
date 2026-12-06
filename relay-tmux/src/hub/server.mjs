@@ -12,6 +12,8 @@ import { RpcPeer, localEndpoint } from './rpc.mjs';
 import { scoped, scopeResult } from './ids.mjs';
 import { WeixinRuntime } from '../weixin/runtime.mjs';
 import { SupervisorRuntime } from './supervisor.mjs';
+import { CmuxAlerts } from './cmux-alerts.mjs';
+import { Presence } from './presence.mjs';
 
 export async function createHub(config, options = {}) {
   const registry = new SourceRegistry(config.sources ?? [], options);
@@ -32,12 +34,16 @@ export async function createHub(config, options = {}) {
     } });
   // Which guests watch which shared terminals, for every guest connection (share-viewport.mjs).
   const viewports = options.viewports ?? new ShareViewports();
-  const relay = await createTmuxRelay(effective, { backend: registry, backendName: 'hub', guestSessions: true,
+  // Whether the person is at a computer: the phone stays quiet then (presence.mjs).
+  const presence = options.presence ?? new Presence();
+  const relay = await createTmuxRelay(effective, { backend: registry, backendName: 'hub', guestSessions: true, ...(options.push ? { push: options.push } : {}),
     localGateway: options.localGateway ?? join(effective.state_directory, 'local-gateway.json'),
     allowInboxEvent: (frame) => !frame.payload?.source_id || registry.sources.has(frame.payload.source_id),
     createSession: ({ send, close, notify, meta = {} }) => meta.guest
       ? new GuestSession(registry, effective, send, close, notify, { shares, fileLinks, tasks, viewports, deviceId: meta.deviceId, shareId: meta.guest.shareId })
-      : new HubSession(registry, effective, send, close, notify, { fileLinks }) });
+      : new HubSession(registry, effective, send, close, notify, { fileLinks, presence }) });
+  // cmux's notifications, read back and pushed to the phone (cmux-alerts.mjs).
+  const alerts = options.alerts ?? new CmuxAlerts({ push: relay.push, presence });
   const supervisor = new SupervisorRuntime(registry, effective, options.supervisor);
   const weixin = new WeixinRuntime(registry, effective, relay.journal, { ...options.weixin, supervisor });
   const monitors = new Map();
@@ -64,7 +70,7 @@ export async function createHub(config, options = {}) {
         } else if (c.type === 'cmux' && !monitors.has(c.id)) {
           const peer = new RpcPeer({ url: localEndpoint(c.url), token: c.token, protocols: ['cmuxremote.v1'], hello: { protocolVersion: 1, appVersion: 'panecast-hub/0.1', deviceId: c.device_id } });
           peer.sourceConfig = c; monitors.set(c.id, peer);
-          peer.onMessage((frame) => { void forward(c.id, frame).catch(() => {}); });
+          peer.onMessage((frame) => { void forward(c.id, frame).catch(() => {}); void alerts.receive(c.id, frame, peer).catch(() => {}); });
           void peer.connect().then(async () => {
             // Catch retained notifications missed while this source connection
             // was down. Origin IDs make these stable in the hub journal.
@@ -82,7 +88,7 @@ export async function createHub(config, options = {}) {
   }
   return { ...relay, registry,
     async start() { const address = await relay.start(); await monitor(); timer = setInterval(() => void monitor(), 5000); timer.unref(); await supervisor.start(); weixin.start(); tasks.start(); return address; },
-    async close() { clearInterval(timer); unlisten(); tasks.close(); taskSession.dispose(); await weixin.close(); await supervisor.close(); for (const peer of monitors.values()) peer.close(); monitors.clear(); registry.close(); await relay.close(); },
+    async close() { clearInterval(timer); unlisten(); alerts.close(); tasks.close(); taskSession.dispose(); await weixin.close(); await supervisor.close(); for (const peer of monitors.values()) peer.close(); monitors.clear(); registry.close(); await relay.close(); },
     reloadSources(sources) { registry.reload(sources); void monitor(); },
   };
 }
