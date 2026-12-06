@@ -260,31 +260,31 @@
     }
   ],
   "desktop": {
-    "version": "0.2.24",
+    "version": "0.2.25",
     "platform": "macOS",
     "architecture": "arm64",
     "framework": "Tauri 2",
-    "file": "panecast-desktop-0.2.24-mac-arm64.dmg",
-    "size": 4713069,
-    "sha256": "ac4445cbbf39dca3dfef4a74f922cd12393d03385306244ea1be4d1b267fbdd4",
+    "file": "panecast-desktop-0.2.25-mac-arm64.dmg",
+    "size": 4713949,
+    "sha256": "b67ea9b8e816b1009e25a9b1b9b452d0030029aa9d3ec1a9a0bd3ea81279a151",
     "archive": {
-      "file": "panecast-desktop-0.2.24-mac-arm64.zip",
-      "size": 4442012,
-      "sha256": "8136d8b365618d640ab7beeabd526895ea08fca6992f87efee1cf0cf703f29e7"
+      "file": "panecast-desktop-0.2.25-mac-arm64.zip",
+      "size": 4444422,
+      "sha256": "03f434939e9f7e49e857e9ac14f7a85807756a2bba92df78ba3ef0cd0b71d5b7"
     },
     "installer": {
-      "file": "install-desktop-0.2.24-mac-arm64.sh",
+      "file": "install-desktop-0.2.25-mac-arm64.sh",
       "size": 5632,
-      "sha256": "4c558f555765756fda05349089f8d4fea108ea85606818104a4b212cbf2e4649"
+      "sha256": "590dc4dff66e11b7a3856efa7ea2a0dea4249f5ccb74d6f111bfd5bc55decdc3"
     },
     "update": {
-      "file": "panecast-desktop-0.2.24-mac-arm64.app.tar.gz",
-      "size": 4437391,
-      "sha256": "320f4d7fcb787867c1492f4477b88baa3fd5ed5c6161b24d379a4c94a727471f",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaXBkTnBZNVRxQ1NjdU9oeVg2ZjJWQlhWVnhuQURwNzJaRFhGZ2dqY2pjVXZXRTREWGczZCtVeFNITFg2ektUeHhaL2x6KzNMUVhqcHl1UmxEeERnREhRRHhscHJ4VFFzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NDg4OTU0CWZpbGU6cGFuZWNhc3QtZGVza3RvcC0wLjIuMjQtbWFjLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjIuMjQKemxBNUl4OElPdnJ6ckMxcit0UVdaeXNwaEJHeklCbGJDM0FnWE91bTdUWFFyeW1xZ0dVWk9nRHNCc3BVSTBDTVB4Wkp3KzB0UklabFhEdlNmM3lqQ2c9PQo="
+      "file": "panecast-desktop-0.2.25-mac-arm64.app.tar.gz",
+      "size": 4438224,
+      "sha256": "676475f9da46f8411a0cfd6278c83dd3a435a3be9a8fea91d636b4d05fca9e37",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaXBkTnBZNVRxQ2ZDNHAvd2ZFVjIrV3QvQ3BjaFF1T1BBOGNVblp5ZDY2VW1oWDI5Ni9YRnhNc3A4SDhyUko4WlhvS1JzUWE2aDVuUmRDU0w2OCtvbS9tSkRtcmV2UkFzPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTU3MjYzCWZpbGU6cGFuZWNhc3QtZGVza3RvcC0wLjIuMjUtbWFjLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjIuMjUKZDkwc2p3OWExb2dTV1I1OVJXcEJWUWV1Sm9BL3dmY3F3Yi9WKy9hUFlhSElkNFF5NlRqOWo0blprNHdtQVFiWjc2REpFZlpIUVhLYTl1aTVtZmw2RGc9PQo="
     },
     "minimumMacOS": "13.0",
-    "date": "2026-12-05",
+    "date": "2026-12-06",
     "notarized": false,
     "sourceCommit": "cfb313e6c9e4e8d074e7f3cdab1fa8c18c26977b",
     "notes": [
