@@ -184,6 +184,23 @@ export function shareSettings(directory, { allowDomains = [], allowRead = [], op
 const quote = (value) => "'" + String(value).replace(/'/g, "'\\''") + "'";
 
 /**
+ * What a confined share's Claude keeps of the terminal's environment. The
+ * login shell that starts it reads the owner's ~/.zprofile, which may export
+ * tokens and cloud keys, and the terminal carries cmux's socket capability
+ * and the owner's ssh agent: a guest could print all of it with `env`. So
+ * the confined Claude starts from an empty environment with only these:
+ * where home is, language, the terminal's kind, PATH, and cmux's ids for this
+ * terminal (its hooks and the gateway find the window by them). Its keychain
+ * login still works. A full-access share is the owner's own Claude and keeps
+ * everything.
+ */
+export const SHARE_ENV = ['HOME', 'USER', 'LOGNAME', 'PATH', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'LC_MESSAGES', '__CF_USER_TEXT_ENCODING',
+  'TERM', 'TERM_PROGRAM', 'TERM_PROGRAM_VERSION', 'TERMINFO', 'COLORTERM', 'GHOSTTY_RESOURCES_DIR', 'GHOSTTY_BIN_DIR', 'GHOSTTY_SHELL_FEATURES',
+  'CMUX_WORKSPACE_ID', 'CMUX_SURFACE_ID', 'CMUX_PANEL_ID', 'CMUX_TAB_ID', 'CMUX_TERMINAL_LIFECYCLE_ID', 'CMUX_BUNDLE_ID'];
+/** zsh words for `env -i`: each kept variable that is set, as one word (zsh does not split it and drops it when empty). */
+const keptEnvironment = () => ['SHELL=/bin/zsh', ...SHARE_ENV.map((name) => `\${${name}:+${name}=\$${name}}`)];
+
+/**
  * The shell command cmux runs in the new terminal. `exec` leaves no shell behind when Claude exits.
  * `full`: the owner's own Claude with every tool, command and setting, no sandbox and no permission prompts.
  * `web`: the confined Claude may also fetch web pages without asking (WebFetch never reaches private addresses).
@@ -192,9 +209,12 @@ const quote = (value) => "'" + String(value).replace(/'/g, "'\\''") + "'";
  */
 export function shareCommand(binary, settingsPath, { full = false, web = false, sessionId = null, tasks = false } = {}) {
   // A known session id lets the gateway read the window's history from its record (share-binding.mjs).
-  const start = ['exec', '/usr/bin/env', '-u', 'CLAUDECODE', '-u', 'CLAUDE_CODE_ENTRYPOINT', quote(binary), ...(sessionId ? ['--session-id', quote(sessionId)] : [])];
-  if (full) return [...start, '--dangerously-skip-permissions', ...(tasks ? ['--settings', quote(settingsPath), '--disallowedTools=AskUserQuestion'] : [])].join(' ');
-  return [...start,
+  const session = sessionId ? ['--session-id', quote(sessionId)] : [];
+  if (full) {
+    return ['exec', '/usr/bin/env', '-u', 'CLAUDECODE', '-u', 'CLAUDE_CODE_ENTRYPOINT', quote(binary), ...session,
+      '--dangerously-skip-permissions', ...(tasks ? ['--settings', quote(settingsPath), '--disallowedTools=AskUserQuestion'] : [])].join(' ');
+  }
+  return ['exec', '/usr/bin/env', '-i', ...keptEnvironment(), quote(binary), ...session,
     '--restricted', '--disable-slash-commands', '--strict-mcp-config',
     '--tools', quote(web ? `${SHARE_TOOLS},WebFetch` : SHARE_TOOLS), '--settings', quote(settingsPath),
     '--permission-mode', 'acceptEdits', `--allowedTools=${web ? 'Bash,WebFetch' : 'Bash'}`].join(' ');

@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, mkdir, writeFile, symlink, realpath, readFile, readdir, stat } from 'node:fs/promises';
@@ -320,6 +322,22 @@ test('the shared Claude is confined by its launch flags and settings', () => {
   assert.equal(settings.permissions.disableBypassPermissionsMode, 'disable');
 });
 
+test('the confined Claude gets none of the owner\'s tokens, keys, ssh agent or cmux capability', { skip: !existsSync('/bin/zsh') && 'needs zsh' }, () => {
+  for (const options of [{}, { web: true }]) {
+    const command = shareCommand('/usr/bin/env', '/s.json', options);
+    // The launcher as cmux runs it, with the program cut down to printing what it was given.
+    const launcher = command.slice(0, command.indexOf("'/usr/bin/env'")) + '/usr/bin/env';
+    const env = { PATH: '/usr/bin:/bin', HOME: '/Users/q', LANG: 'zh_CN.UTF-8', TERM: 'xterm-ghostty', TERMINFO: '', CMUX_SURFACE_ID: 'surface 1', CMUX_WORKSPACE_ID: 'w',
+      GH_TOKEN: 'gh', TENCENTCLOUD_SECRET_KEY: 'k', TENCENTCLOUD_SECRET_ID: 'i', SSH_AUTH_SOCK: '/tmp/agent', CMUX_SOCKET_CAPABILITY: 'cap', CMUX_SOCKET_PATH: '/tmp/cmux', CLAUDE_CODE_MESSAGING_TOKEN: 'm', AWS_SECRET_ACCESS_KEY: 'a' };
+    const { stdout, status } = spawnSync('/bin/zsh', ['-fc', launcher], { env, encoding: 'utf8' });
+    assert.equal(status, 0);
+    const got = Object.fromEntries(stdout.trim().split('\n').map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
+    delete got.LOGNAME; // zsh sets it itself
+    assert.deepEqual(got, { SHELL: '/bin/zsh', HOME: '/Users/q', PATH: '/usr/bin:/bin', LANG: 'zh_CN.UTF-8', TERM: 'xterm-ghostty', CMUX_WORKSPACE_ID: 'w', CMUX_SURFACE_ID: 'surface 1' });
+  }
+  assert.ok(shareCommand('/bin/claude', '/s.json', { full: true }).includes('-u CLAUDECODE'), 'a full-access share keeps the owner\'s environment');
+});
+
 test('a full-access share runs the owner\'s Claude without sandbox, restrictions or prompts', async (t) => {
   const command = shareCommand('/opt/homebrew/bin/claude', '/state/s1/claude-settings.json', { full: true });
   assert.equal(command, "exec /usr/bin/env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT '/opt/homebrew/bin/claude' --dangerously-skip-permissions");
@@ -618,7 +636,7 @@ test('a guest adds terminals in the shared workspace running the same confined C
   // In the share's workspace and folder, without taking the owner's focus.
   assert.deepEqual({ ...call.params, initial_command: undefined }, { workspace_id: '$1', type: 'terminal', cwd: '/tmp/paper', focus: false, initial_command: undefined });
   const command = call.params.initial_command;
-  assert.ok(command.startsWith("/bin/zsh -lc 'exec /usr/bin/env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT "), command);
+  assert.ok(command.startsWith("/bin/zsh -lc 'exec /usr/bin/env -i SHELL=/bin/zsh "), command);
   for (const part of ['/opt/test/claude', '--restricted', '--disable-slash-commands', '--strict-mcp-config', settings, '--session-id']) assert.ok(command.includes(part), part);
   assert.ok(!command.includes('--dangerously-skip-permissions'));
   // The new terminal is the guest's like the first; the owner's %9 stays hidden.
