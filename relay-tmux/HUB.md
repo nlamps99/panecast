@@ -139,6 +139,12 @@ node /path/to/panecast/relay-tmux/src/hub/cli.mjs notify \
 任务完成用 `--completed`，失败或阻塞用 `--failed`。普通进度不推送；省略这些标记时，
 只识别明确的“任务完成”“等待确认”等通知标题。APNs 配置沿用 [tmux relay 文档](README.md)。
 
+cmux 的通知（Claude Code、Codex 做完一轮或请求权限）在事件里不带文字，hub 收到后用
+`notification.list` 读回内容再推送（`src/hub/cmux-alerts.mjs`）。推送里写着终端名、状态
+（已完成 / 等你确认 / 等你回复）和 agent 说的话。人在电脑前时手机不响：这台 Mac 两分钟内
+有键鼠操作，或者桌面版发来了 `client.presence`（`src/hub/presence.mjs`）。这时做完的
+一轮不推送；提问先留着，人离开时还没回答才推到手机，在 cmux 里回答或已读就不再推。
+
 ## cmux TUI（cmux DR2 for Windows）
 
 来源类型 `cmux-tui` 通过 manaflow-ai/cmux 的 `cmux-tui` 公开命令行操作一个命名会话：
