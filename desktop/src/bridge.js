@@ -63,6 +63,8 @@
     localGateway: () => invoke('local_gateway'),
     // Held while computers are paired, so App Nap cannot stall a hidden window.
     keepAwake: active => invoke('keep_awake', { active: active === true }),
+    // Seconds since the keyboard or mouse was last used anywhere on this computer; null where unknown.
+    idleSeconds: () => invoke('idle_seconds'),
     updateStatus: () => invoke('update_status'),
     checkForUpdate: () => invoke('update_check'),
     restartToUpdate: () => invoke('update_restart'),

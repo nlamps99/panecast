@@ -51,6 +51,8 @@ export type DesktopBridge = {
   closeWindow?(): void;
   /** Mac: the menu bar's status item (ui/menuBar.ts), or null to remove it. */
   setTray?(model: TrayModel | null): Promise<void>;
+  /** Mac: seconds since the keyboard or mouse was last used anywhere on this computer; null where unknown. */
+  idleSeconds?(): Promise<number | null>;
   /** Mac: a terminal chosen in the status item's menu, by the id the model gave it; the window is already back. */
   onTray?(listener: (id: string) => void): () => void;
 };

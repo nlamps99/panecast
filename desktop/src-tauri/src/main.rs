@@ -7,6 +7,7 @@ mod quick_look;
 mod security;
 mod shared_file;
 mod transport;
+mod idle;
 mod tray;
 #[cfg(target_os = "macos")]
 mod updater;
@@ -558,6 +559,12 @@ async fn native_dialog(
 /// throttle the app until its connections die and completion notifications
 /// stop. The page holds this while any computer is paired; it is a
 /// user-initiated activity that still lets an idle Mac sleep.
+/// Seconds since the keyboard or mouse was last used anywhere on this computer (idle.rs).
+#[tauri::command]
+fn idle_seconds() -> Option<f64> {
+    idle::seconds()
+}
+
 #[tauri::command]
 fn keep_awake(window: WebviewWindow, active: bool) -> Result<(), String> {
     require_app(&window)?;
@@ -992,6 +999,7 @@ fn main() {
             notification_settings,
             local_gateway,
             keep_awake,
+            idle_seconds,
             dialog,
             open_shared_file,
             fetch_drag_file,

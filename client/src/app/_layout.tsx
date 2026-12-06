@@ -16,6 +16,7 @@ import { useDesktopShell } from '../ui/desktopShell';
 import { useDesktopMenu } from '../ui/useDesktopShortcuts';
 import { QuickOpen } from '../ui/QuickOpen';
 import { useMenuBarStatus } from '../ui/menuBar';
+import { usePresenceReport } from '../ui/usePresenceReport';
 import { useReadOnScreen } from '../ui/useReadOnScreen';
 import { activeTheme, colors } from '../ui/theme';
 import { desktopBridge } from '../platform/desktop';
@@ -51,6 +52,7 @@ export default function RootLayout() {
   // A result for the terminal on screen is seen; ⌘K, ⌘J and the menu bar list the rest.
   useReadOnScreen(phase === 'ready' ? machine : null, pathname);
   useMenuBarStatus();
+  usePresenceReport();
 
   useEffect(() => {
     void loadPrefs();
