@@ -7,6 +7,7 @@ mod quick_look;
 mod security;
 mod shared_file;
 mod transport;
+mod tray;
 #[cfg(target_os = "macos")]
 mod updater;
 mod vault;
@@ -416,6 +417,19 @@ fn set_window_background(window: WebviewWindow, app: tauri::AppHandle, color: St
     Ok(())
 }
 
+/// The menu bar's status item (tray.rs): the page's model, or `None` to remove it. Mac only.
+#[tauri::command]
+fn set_tray(window: WebviewWindow, app: tauri::AppHandle, model: Option<tray::TrayModel>) -> Result<(), String> {
+    require_app(&window)?;
+    #[cfg(target_os = "macos")]
+    return tray::set(&app, model).map_err(|e| e.to_string());
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, model);
+        Ok(())
+    }
+}
+
 /// Fetches a file the user is about to drag out of the window: a copy of a
 /// download link's file in the app's cache, for files of a shared window or
 /// of another computer.
@@ -732,7 +746,7 @@ fn save_window(window: &WebviewWindow, path: Option<&std::path::Path>) {
 /// page leaves those keys to it, so a shortcut runs once whether it is typed
 /// or chosen from the menu.
 #[cfg(target_os = "macos")]
-const PAGE_MENU_ITEMS: [&str; 9] = [
+const PAGE_MENU_ITEMS: [&str; 11] = [
     "new-workspace",
     "new-terminal",
     "close-terminal",
@@ -742,6 +756,8 @@ const PAGE_MENU_ITEMS: [&str; 9] = [
     "zoom-reset",
     "find",
     "toggle-sidebar",
+    "quick-open",
+    "next-attention",
 ];
 
 /// Served with the download page, which loads in China where GitHub often does not.
@@ -828,6 +844,16 @@ fn mac_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
             &PredefinedMenuItem::fullscreen(app, Some("进入全屏幕"))?,
         ],
     )?;
+    // Getting to a terminal by name (⌘K), or to the next one waiting for the person (⌘J).
+    let go = Submenu::with_items(
+        app,
+        "前往",
+        true,
+        &[
+            &item("quick-open", "快速打开终端…", Some("Cmd+K"))?,
+            &item("next-attention", "下一个等你处理的终端", Some("Cmd+J"))?,
+        ],
+    )?;
     let window = Submenu::with_id_and_items(
         app,
         "window-menu",
@@ -850,7 +876,7 @@ fn mac_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wr
             &item("privacy", "隐私政策", None)?,
         ],
     )?;
-    Menu::with_items(app, &[&app_menu, &file, &edit, &view, &window, &help])
+    Menu::with_items(app, &[&app_menu, &file, &edit, &view, &go, &window, &help])
 }
 
 /// Installs the menu bar: the Window menu lists the open windows and Help
@@ -879,6 +905,12 @@ fn install_mac_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
 fn menu_event(app: &tauri::AppHandle, id: &str) {
     if id == "check-update" {
         check_from_menu(app);
+    } else if id == tray::OPEN_ID {
+        let _ = open_window(app);
+    } else if let Some(item) = id.strip_prefix(tray::ITEM_PREFIX) {
+        // A terminal chosen in the menu bar: the window comes back and opens it.
+        let _ = open_window(app);
+        let _ = app.emit_to("main", "panecast-tray", item);
     } else if id == "close-window" {
         if main_is_key(app) {
             close_main_window(app);
@@ -969,6 +1001,7 @@ fn main() {
             quick_look,
             read_text_file,
             set_window_background,
+            set_tray,
             update_status,
             update_check,
             update_restart

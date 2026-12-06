@@ -22,7 +22,9 @@ export type DesktopCommand =
   | { kind: 'font'; step: 1 | -1 | 0 }
   | { kind: 'settings' }
   | { kind: 'sidebar' }
-  | { kind: 'focus' };
+  | { kind: 'focus' }
+  | { kind: 'quickOpen' }
+  | { kind: 'nextAttention' };
 
 type KeyLike = { key: string; code?: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean };
 
@@ -34,7 +36,8 @@ type KeyLike = { key: string; code?: string; metaKey: boolean; ctrlKey: boolean;
  * ⌘1–⌘9 terminal in this workspace (⌘9 the last), ⌘⇧[ / ⌘⇧] previous and
  * next terminal, ⌘⌥↑ / ⌘⌥↓ previous and next workspace, ⌘N new workspace,
  * ⌘T new terminal, ⌘W close the terminal, ⌘F search the output, ⌘= / ⌘- /
- * ⌘0 text size, ⌘, settings, ⌘L focus the terminal input.
+ * ⌘0 text size, ⌘, settings, ⌘L focus the terminal input, ⌘K open any
+ * terminal by name, ⌘J the next terminal that waits for the person.
  *
  * On the Mac the menu bar carries some of these (`menuShortcut`); the menu,
  * not this mapping, handles those keys there.
@@ -57,6 +60,8 @@ export function desktopCommand(event: KeyLike, windows = desktopOnWindows()): De
   if (key === 'w') return { kind: 'close' };
   if (key === 'f') return { kind: 'find' };
   if (key === 'l') return { kind: 'focus' };
+  if (key === 'k') return { kind: 'quickOpen' };
+  if (key === 'j') return { kind: 'nextAttention' };
   if (key === ',' || key === '<') return { kind: 'settings' };
   if (key === '=' || key === '+') return { kind: 'font', step: 1 };
   if (key === '-' || key === '_') return { kind: 'font', step: -1 };
@@ -65,7 +70,7 @@ export function desktopCommand(event: KeyLike, windows = desktopOnWindows()): De
 }
 
 /** The keys the Mac menu bar shows beside its items (desktop/src-tauri/src/main.rs `mac_menu`). */
-const MENU_KEYS = new Set(['n', 't', 'w', 'f', ',', '=', '-', '0']);
+const MENU_KEYS = new Set(['n', 't', 'w', 'f', ',', '=', '-', '0', 'k', 'j']);
 /** …and with ⇧: 关闭窗口. */
 const MENU_SHIFTED_KEYS = new Set(['w']);
 
@@ -91,6 +96,8 @@ const MENU_COMMANDS: Readonly<Record<string, DesktopCommand>> = {
   'zoom-reset': { kind: 'font', step: 0 },
   find: { kind: 'find' },
   'toggle-sidebar': { kind: 'sidebar' },
+  'quick-open': { kind: 'quickOpen' },
+  'next-attention': { kind: 'nextAttention' },
 };
 export function menuCommand(id: unknown): DesktopCommand | null {
   return typeof id === 'string' && Object.hasOwn(MENU_COMMANDS, id) ? MENU_COMMANDS[id] : null;

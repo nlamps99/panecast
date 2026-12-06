@@ -86,7 +86,7 @@ async function mount({ access = 'control', load = true }: { access?: string; loa
   } };
   const session = new TerminalSession(channel), workspaceStore = new WorkspaceStore(channel);
   if (load) await workspaceStore.refresh();
-  const inboxState = { pendingByWorkspace: {} };
+  const inboxState = { pendingByWorkspace: {}, items: [] };
   mockMachine = { channel, session, workspaces: workspaceStore, computer: { id: 'mac' }, inbox: { getState: () => inboxState, subscribe: () => () => {} },
     activity: { getState: () => activity, subscribe: (listener: () => void) => { activityListeners.add(listener); return () => activityListeners.delete(listener); } } };
   await act(async () => root.render(<WorkspaceSidebar />));

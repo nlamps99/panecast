@@ -22,7 +22,8 @@ import { sidebarEmptyText, sidebarWorkspaces } from './sidebarModel';
 import { WindowChips } from './WindowChips';
 import { colors } from './theme';
 import { activityKey } from '../session/terminalActivity';
-import { TerminalActivityBadge, useTerminalActivity } from './TerminalActivityBadge';
+import { attentionText, TerminalActivityBadge, useTerminalActivity } from './TerminalActivityBadge';
+import { attentionEntries, attentionMarks, terminalKey } from '../session/attention';
 import { useTerminalRename } from './useTerminalRename';
 import { CloseButton } from './CloseButton';
 import { moveWorkspace } from '../state/workspaceOrder';
@@ -56,9 +57,11 @@ export function WorkspaceSidebar() {
   const [closeError, setCloseError] = useState<string | null>(null);
   const { workspaces, surfaces, windows, selectedWindowId, loaded, error } = useStore(machine.workspaces);
   const { target } = useStore(machine.session);
-  const { pendingByWorkspace } = useStore(machine.inbox);
+  const { pendingByWorkspace, items } = useStore(machine.inbox);
   const id = machine.computer?.id ?? 'demo';
   const memory = useSessionMemory(id);
+  // Questions and new results by terminal (session/attention.ts); opening a terminal clears its mark.
+  const marks = attentionMarks(attentionEntries({ computerId: id, items, activity, terminals: [] }));
   const { query } = useSidebarState();
   const shown = sidebarWorkspaces(workspaces, surfaces, memory.pinned, memory.order, query);
   const empty = sidebarEmptyText({ status, loaded, total: workspaces.length, shown: shown.length });
@@ -128,6 +131,7 @@ export function WorkspaceSidebar() {
         return <View key={workspace.id} style={styles.group} {...(desktop ? workspaceRowProps(workspace.id, group) : {})}>
           <View style={styles.row} {...workspaceMenu} {...drag}>
             <Text ref={desktop ? hoverTitle(workspace.title) : undefined} numberOfLines={1} style={styles.workspace}>{workspace.title}</Text>
+            {marks.workspaces.has(workspace.id) ? <TerminalActivityBadge attention={marks.workspaces.get(workspace.id)} /> : null}
             <Pressable ref={hoverTitle(pinned ? '取消置顶' : '置顶')} onPress={() => sessionMemory.pin(id, workspace.id)} accessibilityRole="button" accessibilityLabel={`${pinned ? '取消置顶' : '置顶'}${workspace.title}`} style={styles.pin}><Text style={styles.pinText}>{pinned ? '★' : '☆'}</Text></Pressable>
             <CloseButton label={`关闭工作区 ${workspace.title}`} disabled={!connected || !canManage(workspace) || busy(workspace.id)}
               onPress={() => { setCloseError(null); void requestWorkspaceClose(machine, workspace, confirmClose).catch(error => setCloseError(describeError(error))); }} />
@@ -135,6 +139,8 @@ export function WorkspaceSidebar() {
           {pendingByWorkspace[workspace.id] ? <Text style={styles.attention}>{pendingByWorkspace[workspace.id]} 项待处理</Text> : null}
           {list.map((surface) => {
             const selected = target?.surfaceId === surface.id;
+            const surfaceActivity = activity[activityKey({ workspaceId: workspace.id, surfaceId: surface.id })];
+            const mark = marks.terminals.get(terminalKey(workspace.id, surface.id));
             const terminalMenu = desktop ? contextMenuProps((point) => {
               setCloseError(null);
               menu.open(point, terminalMenuItems({ ...common, actions: terminalActions, rename: terminalRename, surface, count: list.length }));
@@ -142,8 +148,9 @@ export function WorkspaceSidebar() {
             return <View key={surface.id} style={[styles.surfaceRow, selected && styles.selected]} {...terminalMenu}>
               <Pressable ref={desktop ? hoverTitle(surface.title) : undefined} onPress={() => openSurface(machine, workspace.id, surface.id)}
                 style={({ hovered }: { pressed: boolean; hovered?: boolean }) => [styles.surface, hovered && !selected && styles.hovered]}
-                accessibilityRole="button" accessibilityLabel={surface.title} accessibilityState={{ selected }}>
-                <TerminalActivityBadge activity={activity[activityKey({ workspaceId: workspace.id, surfaceId: surface.id })]} />
+                accessibilityRole="button" accessibilityLabel={surface.title} accessibilityState={{ selected }}
+                accessibilityValue={attentionText(mark, surfaceActivity?.status === 'running') ? { text: attentionText(mark, surfaceActivity?.status === 'running') } : undefined}>
+                <TerminalActivityBadge activity={surfaceActivity} attention={mark} />
                 <Text numberOfLines={2} style={styles.surfaceText}>{surface.title}</Text>
               </Pressable>
               <CloseButton label={`关闭终端 ${surface.title}`} disabled={!connected || !canCloseTerminal(workspace, list.length) || busy(workspace.id)}
@@ -178,5 +185,5 @@ const pointerDown = (handler: (event: PointerLike & { target?: unknown }) => voi
 const styles = StyleSheet.create({ sidebar: { flex: 1, minHeight: 0, width: 270, backgroundColor: colors.surfaceSunken, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: colors.border, padding: 12, gap: 12 }, controls: { flexShrink: 0, gap: 12 }, scroller: { flex: 1, minHeight: 0 }, header: { gap: 8 },
   titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, title: { color: colors.ink, fontSize: 21, fontWeight: '600' }, desktopTitle: { fontSize: 15 },
   add: { width: 28, height: 28, borderRadius: 6, alignItems: 'center', justifyContent: 'center' }, hovered: { backgroundColor: colors.surfaceRaised }, dimmed: { opacity: 0.4 },
-  search: { padding: 10, color: colors.ink, backgroundColor: colors.surface, borderRadius: 8 }, list: { gap: 14, paddingBottom: 20 }, group: { gap: 4 }, row: { flexDirection: 'row', alignItems: 'center' }, workspace: { flex: 1, color: colors.ink, fontSize: 14, fontWeight: '600' }, pin: { padding: 8 }, pinText: { color: colors.yellow, fontSize: 18 }, surfaceRow: { flexDirection: 'row', alignItems: 'center', borderRadius: 8 },
+  search: { padding: 10, color: colors.ink, backgroundColor: colors.surface, borderRadius: 8 }, list: { gap: 14, paddingBottom: 20 }, group: { gap: 4 }, row: { flexDirection: 'row', alignItems: 'center', gap: 6 }, workspace: { flex: 1, color: colors.ink, fontSize: 14, fontWeight: '600' }, pin: { padding: 8 }, pinText: { color: colors.yellow, fontSize: 18 }, surfaceRow: { flexDirection: 'row', alignItems: 'center', borderRadius: 8 },
   surface: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, padding: 10, borderRadius: 8 }, selected: { backgroundColor: colors.surfaceRaised, borderLeftWidth: 2, borderLeftColor: colors.green }, surfaceText: { flex: 1, color: colors.inkDim, fontSize: 13 }, hint: { color: colors.muted, fontSize: 13 }, attention: { color: colors.yellow, fontSize: 11 }, error: { color: colors.red, fontSize: 12 } });

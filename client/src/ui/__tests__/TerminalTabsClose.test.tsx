@@ -6,7 +6,8 @@ import { TerminalScreen } from '../TerminalScreen';
 type AlertButton = { text: string; style?: string; onPress?: () => void };
 const mockAlert = jest.fn<void, [string, string, AlertButton[]]>();
 const mockBack = jest.fn();
-let mockMachine: { channel: RpcChannel; session: TerminalSession; workspaces: WorkspaceStore; computer: null; mode: 'live' };
+const mockInboxState = { items: [], pendingByWorkspace: {} };
+let mockMachine: { channel: RpcChannel; session: TerminalSession; workspaces: WorkspaceStore; computer: null; mode: 'live'; inbox: object };
 jest.mock('react-native', () => {
   const React = jest.requireActual('react') as typeof import('react');
   const View = ({ children }: { children?: ReactNode }) => React.createElement('div', null, children);
@@ -101,7 +102,7 @@ async function mount(count = 2, readOnly = false) {
   } };
   const session = new TerminalSession(channel), workspaces = new WorkspaceStore(channel);
   await workspaces.refresh(); session.setTarget({ workspaceId: 'w', surfaceId: 's0' });
-  mockMachine = { channel, session, workspaces, computer: null, mode: 'live' };
+  mockMachine = { channel, session, workspaces, computer: null, mode: 'live', inbox: { getState: () => mockInboxState, subscribe: () => () => {} } };
   await act(async () => root.render(<TerminalScreen />));
 }
 const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);

@@ -49,6 +49,16 @@ export type DesktopBridge = {
   onMenu?(listener: (id: string) => void): () => void;
   /** Mac: closes the window as its red button does (it hides; the app keeps running). */
   closeWindow?(): void;
+  /** Mac: the menu bar's status item (ui/menuBar.ts), or null to remove it. */
+  setTray?(model: TrayModel | null): Promise<void>;
+  /** Mac: a terminal chosen in the status item's menu, by the id the model gave it; the window is already back. */
+  onTray?(listener: (id: string) => void): () => void;
+};
+export type TrayModel = {
+  /** Beside the icon; empty for the icon alone. */
+  title: string;
+  sections: { label: string; items: { id: string; text: string }[]; more: string | null }[];
+  empty: string | null;
 };
 declare global { interface Window { panecastDesktop?: DesktopBridge } }
 export function desktopBridge(): DesktopBridge | null {

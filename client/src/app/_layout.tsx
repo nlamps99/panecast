@@ -14,6 +14,9 @@ import { loadTerminalFonts } from '../platform/fonts';
 import { InboxToast } from '../ui/InboxToast';
 import { useDesktopShell } from '../ui/desktopShell';
 import { useDesktopMenu } from '../ui/useDesktopShortcuts';
+import { QuickOpen } from '../ui/QuickOpen';
+import { useMenuBarStatus } from '../ui/menuBar';
+import { useReadOnScreen } from '../ui/useReadOnScreen';
 import { activeTheme, colors } from '../ui/theme';
 import { desktopBridge } from '../platform/desktop';
 
@@ -43,7 +46,11 @@ export default function RootLayout() {
   useNotificationRouting();
   // The Mac menu bar works on every screen, the pairing screen included.
   const shell = useDesktopShell();
-  useDesktopMenu(phase === 'ready' ? machine : null, usePathname(), shell && phase === 'ready');
+  const pathname = usePathname();
+  useDesktopMenu(phase === 'ready' ? machine : null, pathname, shell && phase === 'ready');
+  // A result for the terminal on screen is seen; ⌘K, ⌘J and the menu bar list the rest.
+  useReadOnScreen(phase === 'ready' ? machine : null, pathname);
+  useMenuBarStatus();
 
   useEffect(() => {
     void loadPrefs();
@@ -79,6 +86,7 @@ export default function RootLayout() {
         <Stack.Screen name="appearance" />
       </Stack>
       {phase === 'ready' ? <InboxToast /> : null}
+      {phase === 'ready' && desktopBridge() ? <QuickOpen /> : null}
     </GestureHandlerRootView>
   );
 }

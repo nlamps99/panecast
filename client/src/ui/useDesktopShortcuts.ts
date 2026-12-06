@@ -4,7 +4,10 @@ import { Platform } from 'react-native';
 
 import { desktopBridge, desktopOnWindows } from '../platform/desktop';
 import type { Machine } from '../state/appStore';
-import { openSurface } from '../state/navigation';
+import { openPointer, openSurface } from '../state/navigation';
+import { attentionStore } from '../state/attention';
+import { nextAttention } from '../session/attention';
+import { quickOpenState, setQuickOpen, showNotice } from './quickOpenState';
 import { sessionMemory } from '../state/sessionMemory';
 import { SurfaceActions } from '../session/surfaceActions';
 import { desktopCommand, emitDesktopCommand, hideDesktopWindow, menuCommand, menuShortcut, setSidebarHidden, sidebarState, type DesktopCommand } from './desktopShell';
@@ -85,7 +88,22 @@ export function runDesktopCommand(machine: Machine, command: DesktopCommand, con
       router.navigate('/terminal');
       emitDesktopCommand(command);
       return true;
+    case 'quickOpen':
+      setQuickOpen(!quickOpenState().open);
+      return true;
+    case 'nextAttention':
+      openNextAttention(machine);
+      return true;
   }
+}
+
+/** ⌘J: the terminal that has waited longest for an answer, else the oldest new result; never the one on screen. */
+export function openNextAttention(machine: Machine): void {
+  const target = machine.session.getState().target;
+  const next = nextAttention(attentionStore().getState().rows, target ? { computerId: machine.computer?.id ?? null, ...target } : null);
+  if (!next) { showNotice('没有等你回答或新结果的终端'); return; }
+  setQuickOpen(false);
+  void openPointer(next).catch((error: unknown) => showNotice(error instanceof Error ? error.message : '没能打开这个终端'));
 }
 
 /**

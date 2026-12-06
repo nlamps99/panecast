@@ -4,7 +4,10 @@ import { appStore, type Machine } from './appStore';
 import { listSurfaces } from '../session/surfaces';
 import { sessionMemory, type RecentTerminal } from './sessionMemory';
 
-/** Opens a terminal: subscribe to it, clear its workspace's unread count, and switch to the terminal tab. */
+/**
+ * Opens a terminal: subscribe to it, mark what it reported read (not its
+ * neighbours': their new results stay marked), and switch to the terminal tab.
+ */
 export function openSurface(machine: Machine, workspaceId: string, surfaceId: string): void {
   machine.session.setTarget({ workspaceId, surfaceId });
   if (machine.computer) {
@@ -13,7 +16,7 @@ export function openSurface(machine: Machine, workspaceId: string, surfaceId: st
     const surface = (state.surfaces[workspaceId] ?? state.known.surfaces[workspaceId] ?? []).find((s) => s.id === surfaceId);
     sessionMemory.visit(machine.computer.id, { workspaceId, surfaceId, title: surface?.title ?? '终端', workspaceTitle: workspace?.title ?? '工作区', windowId: state.workspaces.some((w) => w.id === workspaceId) ? state.selectedWindowId : null });
   }
-  machine.inbox.markWorkspaceRead(workspaceId);
+  machine.inbox.markTerminalRead(workspaceId, surfaceId);
   router.navigate('/terminal');
 }
 
@@ -61,4 +64,26 @@ export async function openRecentSurface(machine: Machine, entry: RecentTerminal)
   if (entry.windowId) await machine.workspaces.selectWindow(entry.windowId);
   if (appStore.getState().machine !== machine || machine.session.selectionVersion !== intent) return;
   openSurface(machine, entry.workspaceId, entry.surfaceId);
+}
+
+/** A terminal (or a workspace, `surfaceId` null) on a paired computer, as ⌘K, ⌘J and the menu bar point at it. */
+export type TerminalPointer = { computerId: string | null; workspaceId: string; surfaceId: string | null; title: string; workspaceTitle: string; windowId: string | null };
+
+/**
+ * Opens it: switches to its computer first when it is another one, picks the
+ * workspace's first terminal for a workspace, and goes through
+ * `openRecentSurface` (its window, a closed terminal's error).
+ */
+export async function openPointer(pointer: TerminalPointer): Promise<void> {
+  if (pointer.computerId && appStore.getState().machine?.computer?.id !== pointer.computerId) await appStore.select(pointer.computerId);
+  const machine = appStore.getState().machine;
+  if (!machine || (pointer.computerId && machine.computer?.id !== pointer.computerId)) throw new Error('没能切换到那台电脑');
+  let surfaceId = pointer.surfaceId;
+  if (!surfaceId) {
+    const state = machine.workspaces.getState();
+    surfaceId = (state.surfaces[pointer.workspaceId] ?? state.known.surfaces[pointer.workspaceId] ?? [])[0]?.id ?? null;
+    if (!surfaceId && machine.channel.isOpen) surfaceId = (await listSurfaces(machine.channel, pointer.workspaceId))[0]?.id ?? null;
+    if (!surfaceId) throw new Error('这个工作区已经没有终端了');
+  }
+  await openRecentSurface(machine, { workspaceId: pointer.workspaceId, surfaceId, title: pointer.title, workspaceTitle: pointer.workspaceTitle, windowId: pointer.windowId, at: 0 });
 }

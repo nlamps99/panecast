@@ -37,6 +37,16 @@ describe('desktop shortcuts', () => {
     expect(desktopCommand(key('W', { ctrlKey: true, shiftKey: true }), true)).toEqual({ kind: 'close' });
   });
 
+  it('maps ⌘K to quick open and ⌘J to the next terminal waiting, through the Mac menu', () => {
+    expect(desktopCommand(key('k', { metaKey: true }), false)).toEqual({ kind: 'quickOpen' });
+    expect(desktopCommand(key('j', { metaKey: true }), false)).toEqual({ kind: 'nextAttention' });
+    expect(desktopCommand(key('K', { ctrlKey: true, shiftKey: true }), true)).toEqual({ kind: 'quickOpen' });
+    expect(menuShortcut(key('k', { metaKey: true }))).toBe(true);
+    expect(menuShortcut(key('j', { metaKey: true }))).toBe(true);
+    // Ctrl-K and Ctrl-J stay the terminal's.
+    expect(desktopCommand(key('k', { ctrlKey: true }), false)).toBeNull();
+  });
+
   it('leaves the keys the Mac menu shows to the menu, and nothing else', () => {
     for (const owned of ['n', 't', 'w', 'f', ',', '=', '-', '0', 'T']) expect(menuShortcut(key(owned, { metaKey: true }))).toBe(true);
     // ⌘1–⌘9, ⌘⇧], ⌘⌥↓, ⌘L and ⌘+ have no menu item: the page keeps them.
@@ -56,6 +66,8 @@ describe('desktop shortcuts', () => {
     expect(menuCommand('zoom-reset')).toEqual({ kind: 'font', step: 0 });
     expect(menuCommand('find')).toEqual({ kind: 'find' });
     expect(menuCommand('toggle-sidebar')).toEqual({ kind: 'sidebar' });
+    expect(menuCommand('quick-open')).toEqual({ kind: 'quickOpen' });
+    expect(menuCommand('next-attention')).toEqual({ kind: 'nextAttention' });
     for (const other of ['check-update', 'toString', '__proto__', 42, null]) expect(menuCommand(other)).toBeNull();
   });
 

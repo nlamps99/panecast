@@ -10,8 +10,9 @@ const mockOpenTools = jest.fn();
 const mockOpenOutput = jest.fn();
 const mockViewProps = jest.fn();
 const mockTreeProps = jest.fn();
+const mockInboxState = { items: [], pendingByWorkspace: {} };
 let mockFilesPanel = false;
-let mockMachine: { channel: RpcChannel; session: TerminalSession; workspaces: WorkspaceStore; computer: null; mode: 'live' };
+let mockMachine: { channel: RpcChannel; session: TerminalSession; workspaces: WorkspaceStore; computer: null; mode: 'live'; inbox: object };
 type MockProps = { children?: ReactNode | ((state: object) => ReactNode); onPress?: () => void; disabled?: boolean; accessibilityLabel?: string; accessibilityRole?: string; onContextMenu?: unknown; visible?: boolean };
 jest.mock('react-native', () => {
   const React = jest.requireActual('react') as typeof import('react');
@@ -95,7 +96,7 @@ async function mount(access = 'control') {
   } };
   const session = new TerminalSession(channel), workspaces = new WorkspaceStore(channel);
   await workspaces.refresh(); session.setTarget({ workspaceId: 'w', surfaceId: 's0' });
-  mockMachine = { channel, session, workspaces, computer: null, mode: 'live' };
+  mockMachine = { channel, session, workspaces, computer: null, mode: 'live', inbox: { getState: () => mockInboxState, subscribe: () => () => {} } };
   await act(async () => root.render(<TerminalScreen />));
 }
 const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);

@@ -228,6 +228,11 @@ export class InboxStore {
     this.apply((items) => items.map((item) => item.id === id ? { ...item, snoozedUntil: until, reminderId } : item));
   }
 
+  /** The terminal is open on screen: its items, and its workspace's items that name no terminal, are read. */
+  markTerminalRead(workspaceId: string, surfaceId: string): void {
+    this.apply((items) => mapItems(items, (item) => !item.read && item.workspaceId === workspaceId && (!item.surfaceId || item.surfaceId === surfaceId)));
+  }
+
   markWorkspaceRead(workspaceId: string): void {
     this.apply((items) => mapItems(items, (item) => item.workspaceId === workspaceId && !item.read));
   }

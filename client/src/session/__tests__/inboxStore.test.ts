@@ -537,3 +537,20 @@ describe('stored format', () => {
     expect(parseStoredInbox(JSON.stringify({ version: 1, items: [legacy] }))).toEqual([item('x')]);
   });
 });
+
+describe('reading a terminal', () => {
+  it('marks only that terminal’s items read, and its workspace’s items that name no terminal', () => {
+    const channel = new FakeChannel();
+    const inbox = new InboxStore(channel);
+    channel.emit(notification('mine', { surface_id: 's1' }));
+    channel.emit(notification('neighbour', { surface_id: 's2' }));
+    channel.emit(notification('workspace'));
+    channel.emit(notification('elsewhere', { workspace_id: 'w2', surface_id: 's1' }));
+    inbox.markTerminalRead('w1', 's1');
+    const read = Object.fromEntries(inbox.getState().items.map((i) => [i.id, i.read]));
+    expect(read).toEqual({ mine: true, neighbour: false, workspace: true, elsewhere: false });
+    const before = inbox.getState();
+    inbox.markTerminalRead('w1', 's1');
+    expect(inbox.getState()).toBe(before);
+  });
+});

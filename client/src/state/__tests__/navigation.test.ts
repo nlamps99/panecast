@@ -18,7 +18,7 @@ const surface = (id: string) => ({ id, title: id, type: 'terminal', index: 0, fo
 beforeEach(() => {
   jest.clearAllMocks();
   const channel: RpcChannel = { isOpen: true, call: async <T>() => ({} as T), onPush: () => () => {}, onStatus: () => () => {} };
-  mockMachine = { mode: 'demo', computer: null, channel, session: new TerminalSession(channel), workspaces: { selectWindow: async () => {} }, inbox: { markWorkspaceRead: () => {} } } as unknown as Machine;
+  mockMachine = { mode: 'demo', computer: null, channel, session: new TerminalSession(channel), workspaces: { selectWindow: async () => {} }, inbox: { markTerminalRead: () => {} } } as unknown as Machine;
 });
 afterEach(() => mockMachine.session.dispose());
 it('the newer recent click wins even if the earlier lookup resolves first', async () => {

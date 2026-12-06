@@ -97,5 +97,14 @@
       return () => { disposed = true; unsubscribe?.(); };
     },
     closeWindow: () => { void window.__TAURI__.event.emit('panecast-close-window').catch(() => {}); },
+    // The menu bar's status item (Mac): the page's model, or null to remove it; a chosen terminal arrives by id.
+    setTray: model => invoke('set_tray', { model: model ?? null }),
+    onTray: listener => {
+      let disposed = false, unsubscribe;
+      void window.__TAURI__.event.listen('panecast-tray', event => {
+        if (!disposed && typeof event.payload === 'string') listener(event.payload);
+      }).then(stop => { if (disposed) stop(); else unsubscribe = stop; }).catch(() => {});
+      return () => { disposed = true; unsubscribe?.(); };
+    },
   });
 })();

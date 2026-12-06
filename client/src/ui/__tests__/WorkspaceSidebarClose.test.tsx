@@ -61,7 +61,7 @@ async function mount(count = 2, readOnly = false) {
   } };
   const session = new TerminalSession(channel), workspaces = new WorkspaceStore(channel);
   await workspaces.refresh(); session.setTarget({ workspaceId: 'w', surfaceId: 's0' });
-  const inboxState = { pendingByWorkspace: {} };
+  const inboxState = { pendingByWorkspace: {}, items: [] };
   mockMachine = { channel, session, workspaces, computer: null, inbox: { getState: () => inboxState, subscribe: () => () => {} } };
   await act(async () => root.render(<WorkspaceSidebar />));
 }

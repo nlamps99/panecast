@@ -50,7 +50,8 @@ import { useTerminalRename } from './useTerminalRename';
 import type { Machine } from '../state/appStore';
 import type { SurfaceInfo } from '../session/surfaces';
 import { activityKey } from '../session/terminalActivity';
-import { TerminalActivityBadge, useTerminalActivity } from './TerminalActivityBadge';
+import { attentionText, TerminalActivityBadge, useTerminalActivity } from './TerminalActivityBadge';
+import { attentionEntries, attentionMarks, terminalKey } from '../session/attention';
 import { bannerAction, placeholderLabel, staleScreenNotice, terminalPlaceholder, useOfflineFor, type PlaceholderAction } from './terminalPlaceholder';
 
 /**
@@ -154,6 +155,8 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
   const host = useMemo(() => new HostStatusStore(channel), [channel]);
   const { battery } = useStore(host);
   const activity = useTerminalActivity(machine);
+  const { items: inboxItems } = useStore(machine.inbox);
+  const tabMarks = attentionMarks(attentionEntries({ computerId: machine.computer?.id ?? null, items: inboxItems, activity, terminals: [] }));
   useEffect(() => () => conversation.dispose(), [conversation]);
   useEffect(() => {
     if (!sharedFiles || !terminalActive) return;
@@ -290,6 +293,7 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
     if (!target) return null;
     const selected = item.id === target.surfaceId && !shownFile;
     const itemActivity = activity[activityKey({ workspaceId: target.workspaceId, surfaceId: item.id })];
+    const itemMark = tabMarks.terminals.get(terminalKey(target.workspaceId, item.id));
     const closable = canCloseTerminal(workspace, siblings.length);
     const busy = running !== null || Boolean(workspaceActionState.pending[target.workspaceId]);
     const close = () => {
@@ -322,10 +326,10 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
         accessibilityRole="tab"
         accessibilityLabel={item.title}
         accessibilityState={{ selected, disabled: busy }}
-        accessibilityValue={itemActivity?.status === 'running' ? { text: '正在运行' } : undefined}
+        accessibilityValue={attentionText(itemMark, itemActivity?.status === 'running') ? { text: attentionText(itemMark, itemActivity?.status === 'running') } : undefined}
         accessibilityHint={closable ? '长按可以关闭这个终端' : undefined}
       >
-        <TerminalActivityBadge activity={itemActivity} color={selected ? colors.green : colors.muted} />
+        <TerminalActivityBadge activity={itemActivity} attention={selected ? undefined : itemMark} color={selected ? colors.green : colors.muted} />
         <Text style={[styles.chipText, selected && styles.chipTextSelected]} numberOfLines={1}>
           {item.title}
         </Text>

@@ -7,7 +7,8 @@
     localStorage.setItem('panecast.session-memory.v1', JSON.stringify({ version: 1, computers: { fixture: { recent: [], windowId: 'window', lastTarget: { workspaceId: 'w-a', surfaceId: 'a' } } } }));
     sessionStorage.setItem('sidebar-order-fixture', '1');
   }
-  const listeners = new Set(), calls = [];
+  const listeners = new Set(), calls = [], trays = [];
+  let trayListener = null;
   const secrets = new Map([['panecast.computers.v2', JSON.stringify({ version: 2, selectedId: 'fixture', computers: [computer], transport: { fixture: 'broker' } })]]);
   // cmux's own order, which it changes when a notification arrives. Workspace C has two terminals.
   let cmuxOrder = ['a', 'b', 'c', 'd'];
@@ -48,9 +49,15 @@
     closeSocket() {}, onSocket: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
     notify: async () => true, onNotification: () => () => {},
     dialog: async (options) => options.cancelId, writeClipboard: async () => true,
+    // The menu bar's status item, recorded; a chosen item comes back by id.
+    setTray: async (model) => { trays.push(model); },
+    onTray: (listener) => { trayListener = listener; return () => { trayListener = null; }; },
   };
   window.panecastFixture = {
-    calls,
+    calls, trays,
+    chooseTray(id) { trayListener?.(id); },
+    /** Claude Code asks for permission in a terminal (a hook the computer pushes). */
+    ask(workspaceId, surfaceId) { frame({ type: 'event', category: 'hook', name: 'claude.permission_prompt', payload: { workspace_id: workspaceId, surface_id: surfaceId, source: 'Claude Code', message: '要运行 rm -rf build 吗？' } }); },
     run(id) { const current = runs.get(id); runs.set(id, { active: true, turn: current.turn + 1 }); },
     complete(id) { runs.get(id).active = false; },
     /** cmux moves workspaces itself (a notification arrived) and says so. */

@@ -8,6 +8,10 @@
 // paths, and that the page cannot ask for a file outside an absolute path.
 // The drag itself needs a person's mouse: macOS starts it only while the
 // button that began it is still held.
+//
+// Also the menu bar's status item (set_tray): shown, updated in place,
+// removed and shown again without an error; the menu bar is captured to
+// build/file-drag-native-qa/menu-bar.png when the system allows it.
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -71,6 +75,15 @@ for (const [kind, f] of Object.entries(made)) {
   catch (error) { inside[kind] = { error: String(error) }; }
 }
 results.frame = { heard, violations, inside };
+const model = (title, text) => ({ title, sections: [{ label: '等你回答（1）', items: [{ id: 't0', text }], more: null }, { label: '有新结果（0）', items: [], more: null }], empty: '没有正在运行或等你处理的终端' });
+results.tray = {
+  shown: await outcome(invoke('set_tray', { model: model('?1', '项目 · 终端') })),
+  updated: await outcome(invoke('set_tray', { model: model('▶1 ●2 ?1', '项目 · 另一个终端') })),
+  removed: await outcome(invoke('set_tray', { model: null })),
+  removedAgain: await outcome(invoke('set_tray', { model: null })),
+  empty: await outcome(invoke('set_tray', { model: { title: '', sections: [], empty: null } })),
+  again: await outcome(invoke('set_tray', { model: model('▶1 ●2 ?1', '项目 · 终端') })),
+};
 await invoke('request', { id: 'drag-qa', url: 'http://127.0.0.1:${server.address().port}/v1/health', options: { method: 'POST', body: JSON.stringify(results) }, onStarted: new Channel() });
 document.body.textContent = 'done';
 `);
@@ -101,6 +114,9 @@ try {
   console.log('frames:', JSON.stringify(result.frame));
   assert.equal(result.frame.heard.blob, '预览', 'the preview\'s blob: frame loads under the app\'s content security policy');
   assert.equal(result.frame.heard.self, undefined, 'other frames stay blocked');
+  for (const [step, value] of Object.entries(result.tray)) assert.deepEqual(value, { ok: true, value: null }, `menu bar status item: ${step}`);
+  await new Promise((resolve) => setTimeout(resolve, 1000));
+  await new Promise((resolve) => spawn('screencapture', ['-x', '-R0,0,2560,30', join(output, 'menu-bar.png')], { stdio: 'ignore' }).once('exit', resolve));
   console.log('Native file-drag commands answer as expected:', JSON.stringify(result));
 } finally {
   if (child && child.exitCode === null) child.kill('SIGTERM');

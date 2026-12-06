@@ -13,6 +13,7 @@ import { ActionRow, Section, settingsStyles as s } from './Section';
 import { formatClock, HOUR_CHOICES, MINUTE_CHOICES, withHour, withMinute } from './quietHours';
 import { desktopBridge } from '../../platform/desktop';
 import { desktopNotifications, testDesktopNotification } from '../../notifications/desktop';
+import { menuBarAvailable, setMenuBarEnabled, useMenuBarEnabled } from '../menuBar';
 
 const IOS_FOOTNOTE =
   'App 打开或刚切到后台时，新通知会马上提醒。App 在后台久了还能不能收到，要看电脑是否开启了 Apple 推送；可以发一条测试通知看看。';
@@ -84,9 +85,11 @@ export function NotificationSection() {
 function DesktopNotificationSection() {
   const state = useSyncExternalStore(desktopNotifications.subscribe, desktopNotifications.getState, desktopNotifications.getState);
   const [result, setResult] = useState<string | null>(null);
+  const menuBar = useMenuBarEnabled();
   useEffect(() => { void desktopNotifications.load(); }, []);
-  return <Section title="通知" footnote="连接期间，任务完成和待回应事项会显示提醒。切到其他应用时使用系统通知；请在系统通知设置中允许 Panecast。关闭窗口或退出应用后不再接收。">
+  return <Section title="通知" footnote="连接期间，任务完成和待回应事项会显示提醒。切到其他应用时使用系统通知；请在系统通知设置中允许 Panecast。关闭窗口后照常提醒，退出应用后不再接收。菜单栏状态在屏幕顶部显示正在运行（▶）、有新结果（●）、等你回答（?）的终端数，点开可以直接跳过去。">
     <View style={s.row}><Text style={[s.rowTitle, s.grow]}>系统通知</Text><Switch value={state.enabled} disabled={!state.loaded} onValueChange={value => { void desktopNotifications.enable(value); }} accessibilityLabel="系统通知" /></View>
+    {menuBarAvailable() ? <View style={s.row}><Text style={[s.rowTitle, s.grow]}>菜单栏状态</Text><Switch value={menuBar} onValueChange={setMenuBarEnabled} accessibilityLabel="菜单栏状态" /></View> : null}
     <ActionRow label="去系统通知设置" onPress={() => { void desktopBridge()?.openNotificationSettings?.().catch(() => setResult('无法打开系统通知设置')); }} />
     <ActionRow label="测试本机提醒" onPress={() => { void testDesktopNotification().then(() => setResult('已发送，请检查系统通知')).catch(error => setResult(error instanceof Error ? error.message : '测试失败')); }} />
     {result || state.error ? <View style={s.row}><Text style={s.rowDetail}>{state.error ?? result}</Text></View> : null}
