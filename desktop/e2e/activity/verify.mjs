@@ -40,15 +40,12 @@ try {
   await b.getByTestId('terminal-running-indicator').waitFor();
   assert.ok(!(await b.innerText()).includes('正在处理'));
   await page.getByRole('button', { name: /窗口 2，/ }).getByTestId('terminal-running-indicator').waitFor();
-  assert.ok((await b.boundingBox()).y < (await a.boundingBox()).y, 'Running terminal moves above the idle terminal');
+  // Rows keep their place while a terminal runs; only a finished turn moves its workspace up (e2e/sidebar-order).
+  assert.ok((await a.boundingBox()).y < (await b.boundingBox()).y, 'A running terminal does not move');
   assert.match(await page.getByTestId('terminal-output-list').innerText(), /HISTORY_ROW_2399/, 'Background activity preserves the selected terminal');
   await page.screenshot({ path: `${artifact}/running.png` });
-  await page.getByRole('button', { name: '返回工作区' }).click();
-  await page.getByText('最近访问', { exact: true }).waitFor();
-  const recent = page.getByText('最近访问', { exact: true }).locator('..');
-  const recentButtons = recent.getByRole('button');
-  assert.match(await recentButtons.first().innerText(), /终端 B/);
-  await recent.getByRole('button', { name: /终端 A/ }).click();
+  // The desktop has no 工作区 page with recent visits (the phone's); the sidebar opens terminals.
+  await a.click();
   await page.getByTestId('terminal-output-list').waitFor();
 
   const list = page.getByTestId('terminal-output-list');
@@ -76,11 +73,16 @@ try {
   await page.getByRole('button', { name: '回到最新输出' }).click();
   await page.waitForFunction(() => document.querySelector('[data-testid="terminal-output-list"]').innerText.includes('LIVE_OUTPUT_WHILE_READING'));
   await b.click();
-  await page.getByTestId('terminal-application-scroll').waitFor();
+  // The desktop shows no program-scroll bar (only the phone does); wait for the program's screen and mode.
+  await page.getByText('APP_HISTORY_1042').waitFor();
+  await page.waitForFunction(() => window.panecastFixture.calls.filter(call => call.method === 'terminal.replay' && call.params.surface_id === 'b').length > 0);
+  await page.waitForTimeout(500);
   await list.hover();
   for (let i = 0; i < 8; i++) { await page.mouse.wheel(0, -150); await page.waitForTimeout(100); }
-  await page.waitForFunction(() => document.querySelector('[data-testid="terminal-output-list"]').innerText.includes('APP_HISTORY_0991'));
-  assert.ok(await page.evaluate(() => window.panecastFixture.calls.some(call => call.method === 'terminal.scroll' && call.params.delta_lines > 0)));
+  // A full-screen program with a session record: the wheel reads the record, nothing is sent to the program (e2e/scroll).
+  await page.waitForFunction(() => document.querySelector('[data-testid="terminal-output-list"]').innerText.includes('会话 b 已完成'));
+  await page.getByText(/已读取会话记录/).waitFor();
+  assert.ok(!(await page.evaluate(() => window.panecastFixture.calls.some(call => call.method === 'terminal.scroll'))), 'nothing is sent to the program');
   await page.screenshot({ path: `${artifact}/application-history.png` });
 
   await page.getByRole('button', { name: '回到最新输出' }).click();
@@ -91,6 +93,8 @@ try {
   await page.getByTestId('terminal-chat-messages').getByText('会话 c 已完成 0', { exact: true }).waitFor();
   await page.getByRole('button', { name: /窗口 1，/ }).click();
   await a.click();
+  // Each terminal keeps its own 对话 / 终端 choice: A shows its terminal until it is switched too.
+  await page.getByRole('tab', { name: '对话模式', exact: true }).click();
   await page.getByTestId('terminal-chat-messages').getByText('会话 a 已完成 0', { exact: true }).waitFor();
   await page.evaluate(() => window.panecastFixture.delay(2000));
   const start = Date.now();

@@ -9,9 +9,9 @@ replaces only the desktop transport with `bridge.js`. All credentials,
 conversations and terminal output are fixtures; it never contacts a user's
 gateway or sends real terminal input. Screenshots go to `build/activity-qa/`.
 
-It checks inline running indicators across multiple windows, sidebar and recent-visit ordering, background
+It checks inline running indicators across multiple windows, rows that keep their place while a terminal runs, background
 updates preserving the selected terminal, natural wheel direction, loading
-history from a short shell screen and an alternate-screen program, stable
+history from a short shell screen and a full-screen program's session record, stable
 reading during live output, return to live output and one native-notification
 request per completion, cached switching with a two-second serialized relay delay,
 and persisted conversation/window restoration in a new page instance. Measured

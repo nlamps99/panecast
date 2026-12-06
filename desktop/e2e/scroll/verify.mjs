@@ -37,7 +37,9 @@ const errors = [];
 page.on('pageerror', error => errors.push(error.message));
 try {
   await page.goto(`http://127.0.0.1:${server.address().port}`);
-  await page.getByText('向上滑动查看会话记录').waitFor();
+  // The desktop shows the history hint only while reading back; wait for the program's screen and its mode instead.
+  await page.getByText('APP_HISTORY_1042').waitFor();
+  await page.waitForFunction(() => window.panecastFixture.calls.some(call => call.method === 'terminal.replay' && call.params.surface_id === 'b'));
   await page.waitForTimeout(1000);
   const list = page.getByTestId('terminal-output-list');
   const top = () => list.evaluate(node => Math.round(node.scrollTop));
