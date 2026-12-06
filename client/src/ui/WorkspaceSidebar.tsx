@@ -25,6 +25,9 @@ import { activityKey } from '../session/terminalActivity';
 import { TerminalActivityBadge, useTerminalActivity } from './TerminalActivityBadge';
 import { useTerminalRename } from './useTerminalRename';
 import { CloseButton } from './CloseButton';
+import { moveWorkspace } from '../state/workspaceOrder';
+import type { PointerLike } from './fileDrag';
+import { pressWorkspace, workspaceRowProps } from './workspaceDrag';
 
 /** The name prompt, remounted (`key`) per opening; `open` false while it fades out. */
 type Dialog = { key: number; open: boolean } & ({ kind: 'create' } | { kind: 'rename'; workspace: WorkspaceInfo });
@@ -32,10 +35,13 @@ type Dialog = { key: number; open: boolean } & ({ kind: 'create' } | { kind: 're
 /**
  * Workspaces and their terminals beside the terminal: the desktop window's
  * left column, and the iPad's. Rows keep their place: pinned first, then the
- * computer's own order; a running terminal only shows its spinner.
+ * sidebar's own order (state/workspaceOrder.ts), where a workspace moves only
+ * when it is dragged or one of its terminals finishes a turn; a running
+ * terminal only shows its spinner. The terminals keep the computer's order.
  *
- * On the desktop the header adds 新建工作区 (⌘N), and a right click on a
- * workspace or a terminal opens its menu (rename, pin, new terminal, close).
+ * On the desktop the header adds 新建工作区 (⌘N), a workspace's header drags
+ * it to another place, and a right click on a workspace or a terminal opens
+ * its menu (rename, pin, new terminal, close).
  */
 export function WorkspaceSidebar() {
   const machine = useMachine();
@@ -54,7 +60,7 @@ export function WorkspaceSidebar() {
   const id = machine.computer?.id ?? 'demo';
   const memory = useSessionMemory(id);
   const { query } = useSidebarState();
-  const shown = sidebarWorkspaces(workspaces, surfaces, memory.pinned, query);
+  const shown = sidebarWorkspaces(workspaces, surfaces, memory.pinned, memory.order, query);
   const empty = sidebarEmptyText({ status, loaded, total: workspaces.length, shown: shown.length });
   const menu = useContextMenu();
   const terminalRename = useTerminalRename(machine);
@@ -63,6 +69,12 @@ export function WorkspaceSidebar() {
   const canCreate = connected && !workspaceActionState.creating && canManage(windows.find((w) => w.id === selectedWindowId));
   const busy = (workspaceId: string) => Boolean(workspaceActionState.pending[workspaceId]) || terminalActionState.running !== null;
   const showError = (message: string) => setCloseError(message);
+  // Workspaces seen for the first time are written down at the bottom; cmux moving them later changes nothing here.
+  useEffect(() => { if (workspaces.length) sessionMemory.adopt(id, workspaces); }, [id, workspaces, memory.order]);
+  const dropWorkspace = (moved: string, before: string | null) => {
+    const full = sidebarWorkspaces(workspaces, surfaces, memory.pinned, memory.order).map((w) => w.id);
+    sessionMemory.arrange(id, moveWorkspace(full, memory.pinned, moved, before));
+  };
 
   const openCreate = () => setDialog((d) => ({ key: (d?.key ?? 0) + 1, open: true, kind: 'create' }));
   const openRename = (workspace: WorkspaceInfo) => setDialog((d) => ({ key: (d?.key ?? 0) + 1, open: true, kind: 'rename', workspace }));
@@ -111,8 +123,10 @@ export function WorkspaceSidebar() {
           setCloseError(null);
           menu.open(point, workspaceMenuItems({ ...common, computerId: id, pinned, onRename: () => openRename(workspace) }));
         }) : {};
-        return <View key={workspace.id} style={styles.group}>
-          <View style={styles.row} {...workspaceMenu}>
+        const group = pinned ? 'pinned' as const : 'rest' as const;
+        const drag = desktop ? pointerDown((event) => pressWorkspace(event, { id: workspace.id, label: workspace.title, group, onDrop: (before) => dropWorkspace(workspace.id, before) })) : {};
+        return <View key={workspace.id} style={styles.group} {...(desktop ? workspaceRowProps(workspace.id, group) : {})}>
+          <View style={styles.row} {...workspaceMenu} {...drag}>
             <Text ref={desktop ? hoverTitle(workspace.title) : undefined} numberOfLines={1} style={styles.workspace}>{workspace.title}</Text>
             <Pressable ref={hoverTitle(pinned ? '取消置顶' : '置顶')} onPress={() => sessionMemory.pin(id, workspace.id)} accessibilityRole="button" accessibilityLabel={`${pinned ? '取消置顶' : '置顶'}${workspace.title}`} style={styles.pin}><Text style={styles.pinText}>{pinned ? '★' : '☆'}</Text></Pressable>
             <CloseButton label={`关闭工作区 ${workspace.title}`} disabled={!connected || !canManage(workspace) || busy(workspace.id)}
@@ -158,6 +172,9 @@ export function WorkspaceSidebar() {
     /> : null}
   </View>;
 }
+/** `onPointerDown` for a view on the web, where React Native's types expect its own event. */
+const pointerDown = (handler: (event: PointerLike & { target?: unknown }) => void): object => ({ onPointerDown: handler });
+
 const styles = StyleSheet.create({ sidebar: { flex: 1, minHeight: 0, width: 270, backgroundColor: colors.surfaceSunken, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: colors.border, padding: 12, gap: 12 }, controls: { flexShrink: 0, gap: 12 }, scroller: { flex: 1, minHeight: 0 }, header: { gap: 8 },
   titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, title: { color: colors.ink, fontSize: 21, fontWeight: '600' }, desktopTitle: { fontSize: 15 },
   add: { width: 28, height: 28, borderRadius: 6, alignItems: 'center', justifyContent: 'center' }, hovered: { backgroundColor: colors.surfaceRaised }, dimmed: { opacity: 0.4 },

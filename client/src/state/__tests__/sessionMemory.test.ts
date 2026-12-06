@@ -64,3 +64,17 @@ it('sets a pin idempotently, so a doubled press cannot undo it', async () => {
   memory.setPinned('a', 'w', false);
   expect(memory.computer('a').pinned).toEqual([]);
 });
+it('keeps the sidebar’s workspace order across relaunches', async () => {
+  const { memory, storage } = fixture(); await memory.load();
+  const cmux = [{ id: 'c', index: 0 }, { id: 'a', index: 1 }, { id: 'b', index: 2 }];
+  memory.adopt('a', cmux);
+  expect(memory.computer('a').order).toEqual(['c', 'a', 'b']);
+  memory.arrange('a', ['a', 'b', 'c']);
+  memory.raise('a', 'b', cmux);
+  expect(memory.computer('a').order).toEqual(['b', 'a', 'c']);
+  await memory.settle();
+  const restored = new SessionMemory(storage); await restored.load();
+  expect(restored.computer('a').order).toEqual(['b', 'a', 'c']);
+  expect(parseSessionMemory(JSON.stringify({ version: 1, computers: { a: { order: ['x', 3, '', 'x', 'y'] } } })).a.order).toEqual(['x', 'y']);
+  expect(parseSessionMemory(JSON.stringify({ version: 1, computers: { a: {} } })).a.order).toEqual([]);
+});

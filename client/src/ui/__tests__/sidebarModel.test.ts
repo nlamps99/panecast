@@ -7,16 +7,21 @@ describe('sidebar order', () => {
   const workspaces = [workspace('c', 2), workspace('a', 0), workspace('b', 1, 'api server')];
   const surfaces = { a: [{ id: 's1', title: 'vim', index: 0, focused: false, type: 'terminal' }] };
 
-  it('keeps the computer’s order, pinned workspaces first', () => {
+  it('keeps the computer’s order until the sidebar has its own, pinned workspaces first', () => {
     expect(sidebarWorkspaces(workspaces, surfaces, []).map((w) => w.id)).toEqual(['a', 'b', 'c']);
     expect(sidebarWorkspaces(workspaces, surfaces, ['c']).map((w) => w.id)).toEqual(['c', 'a', 'b']);
-    // Among pinned ones the computer's order still decides, not the order they were pinned in.
     expect(sidebarWorkspaces(workspaces, surfaces, ['c', 'b']).map((w) => w.id)).toEqual(['b', 'c', 'a']);
   });
 
+  it('follows the sidebar’s own order, among pinned ones too', () => {
+    expect(sidebarWorkspaces(workspaces, surfaces, [], ['c', 'a', 'b']).map((w) => w.id)).toEqual(['c', 'a', 'b']);
+    expect(sidebarWorkspaces(workspaces, surfaces, ['b'], ['c', 'a', 'b']).map((w) => w.id)).toEqual(['b', 'c', 'a']);
+    expect(sidebarWorkspaces(workspaces, surfaces, ['a', 'c'], ['c', 'a', 'b']).map((w) => w.id)).toEqual(['c', 'a', 'b']);
+  });
+
   it('filters by workspace or terminal title without reordering', () => {
-    expect(sidebarWorkspaces(workspaces, surfaces, ['c'], ' VIM ').map((w) => w.id)).toEqual(['a']);
-    expect(sidebarWorkspaces(workspaces, surfaces, [], 'server').map((w) => w.id)).toEqual(['b']);
+    expect(sidebarWorkspaces(workspaces, surfaces, ['c'], [], ' VIM ').map((w) => w.id)).toEqual(['a']);
+    expect(sidebarWorkspaces(workspaces, surfaces, [], [], 'server').map((w) => w.id)).toEqual(['b']);
   });
 
   it('falls back to the listed order when indexes tie', () => {

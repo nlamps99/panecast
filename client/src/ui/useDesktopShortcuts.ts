@@ -18,8 +18,8 @@ export type DesktopContext = { pathname: string; shell: boolean };
 function terminalsAround(machine: Machine) {
   const state = machine.workspaces.getState();
   const target = machine.session.getState().target;
-  const pinned = sessionMemory.computer(machine.computer?.id ?? 'demo').pinned;
-  const workspaces = sidebarWorkspaces(state.workspaces, state.surfaces, pinned, sidebarState().query);
+  const { pinned, order } = sessionMemory.computer(machine.computer?.id ?? 'demo');
+  const workspaces = sidebarWorkspaces(state.workspaces, state.surfaces, pinned, order, sidebarState().query);
   const workspaceIndex = target ? workspaces.findIndex((w) => w.id === target.workspaceId) : -1;
   // The sidebar and the tab row list a workspace's terminals in the computer's order.
   const surfaces = target ? state.surfaces[target.workspaceId] ?? state.known.surfaces[target.workspaceId] ?? [] : [];

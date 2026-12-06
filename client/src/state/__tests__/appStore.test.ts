@@ -88,6 +88,7 @@ jest.mock('../connect', () => {
 import { AppStore, PairingError } from '../appStore';
 import * as accountApi from '../../account/api';
 import { loadComputers, saveComputers } from '../pairingStorage';
+import { sessionMemory } from '../sessionMemory';
 /* eslint-enable import/first */
 
 const SERVER = 'https://broker.example/cmux-remote';
@@ -397,6 +398,34 @@ describe('AppStore on the desktop', () => {
     expect(b.stopped).toBe(true);
     expect(store.getState().machine?.channel).not.toBe(b);
     expect(watched(store).sort()).toEqual(['a', 'c']);
+  });
+
+  it('a finished turn moves its whole workspace to the top of the sidebar, on every computer', async () => {
+    const store = await storeWith([stored('a'), stored('b')], 'a');
+    const machine = store.getState().machine!;
+    type Complete = (target: object, id: string, body: string) => void;
+    const complete = (activity: unknown): Complete => (activity as { options: { onComplete: Complete } }).options.onComplete;
+    const target = (workspaceId: string) => ({ workspaceId, surfaceId: 's', title: 'claude', workspaceTitle: workspaceId, windowId: null });
+    sessionMemory.arrange('a', ['w1', 'w2', 'w3']);
+    complete(machine.activity)(target('w3'), 'terminal-complete:c:1', '好了');
+    expect(sessionMemory.computer('a').order.slice(0, 3)).toEqual(['w3', 'w1', 'w2']);
+    expect(machine.inbox.getState().items[0]).toMatchObject({ title: '对话已完成', workspaceId: 'w3' });
+    // A computer only watched for its inbox keeps an order too.
+    complete(store.watchedInboxes()[0].activity)(target('x2'), 'terminal-complete:c:2', '');
+    expect(sessionMemory.computer('b').order[0]).toBe('x2');
+  });
+
+  it('a question does not move its workspace', async () => {
+    const store = await storeWith([stored('a')], 'a');
+    const machine = store.getState().machine!;
+    sessionMemory.arrange('a', ['w1', 'w2']);
+    machine.inbox.ingest({ type: 'event', category: 'notification', name: 'notification.created',
+      payload: { workspace_id: 'w2', title: '需要确认', body: 'Allow?', needs_input: true, ts: Date.now() / 1000 } });
+    expect(machine.inbox.getState().items[0]).toMatchObject({ workspaceId: 'w2', needsInput: true });
+    expect(sessionMemory.computer('a').order.slice(0, 2)).toEqual(['w1', 'w2']);
+    machine.inbox.ingest({ type: 'event', category: 'notification', name: 'notification.created',
+      payload: { id: 'done-1', workspace_id: 'w2', state: 'completed', title: 'Claude 已完成', body: '好了', ts: Date.now() / 1000 } });
+    expect(sessionMemory.computer('a').order[0]).toBe('w2');
   });
 
   it('reads a watched computer\'s recent terminals at the hidden pace and stops when it is selected', async () => {

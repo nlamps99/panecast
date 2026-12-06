@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { SurfaceTarget } from '../session/terminalSession';
 import type { ReadingPosition } from '../session/readingPosition';
+import { adoptWorkspaces, orderChanged, ORDER_LIMIT, raiseWorkspace, withWindowOrder } from './workspaceOrder';
 
 type Storage = { getItem(key: string): Promise<string | null>; setItem(key: string, value: string): Promise<void> };
 export type RecentTerminal = SurfaceTarget & { title: string; workspaceTitle: string; windowId: string | null; at: number };
@@ -9,12 +10,14 @@ export type ComputerMemory = {
   windowId: string | null;
   recent: readonly RecentTerminal[];
   pinned: readonly string[];
+  /** The sidebar's order of workspace ids (workspaceOrder.ts). */
+  order: readonly string[];
   reading: Readonly<Record<string, ReadingPosition>>;
   source: { sourceId: string; threadId: string | null } | null;
   lastView?: 'terminal' | 'source';
 };
 export type SessionMemoryState = { loaded: boolean; computers: Readonly<Record<string, ComputerMemory>>; error: string | null };
-const EMPTY: ComputerMemory = { lastTarget: null, windowId: null, recent: [], pinned: [], reading: {}, source: null };
+const EMPTY: ComputerMemory = { lastTarget: null, windowId: null, recent: [], pinned: [], order: [], reading: {}, source: null };
 const KEY = 'panecast.session-memory.v1';
 export const surfaceMemoryKey = (target: SurfaceTarget): string => JSON.stringify([target.workspaceId, target.surfaceId]);
 
@@ -63,6 +66,21 @@ export class SessionMemory {
     const previous = this.computer(id);
     if (previous.pinned.includes(workspaceId) === pinned) return;
     this.update(id, { ...previous, pinned: pinned ? [...previous.pinned, workspaceId] : previous.pinned.filter((w) => w !== workspaceId) });
+  }
+  /** One window's workspaces now read in this order (a drag in the sidebar). */
+  arrange(id: string, ids: readonly string[]): void {
+    const previous = this.computer(id), order = withWindowOrder(previous.order, ids);
+    if (orderChanged(previous.order, order)) this.update(id, { ...previous, order });
+  }
+  /** A terminal of the workspace finished a turn: the whole workspace goes to the top. `current`: its window's list. */
+  raise(id: string, workspaceId: string, current: readonly { id: string; index: number }[] = []): void {
+    const previous = this.computer(id), order = raiseWorkspace(previous.order, workspaceId, current);
+    if (orderChanged(previous.order, order)) this.update(id, { ...previous, order });
+  }
+  /** Writes down workspaces seen for the first time, at the bottom. */
+  adopt(id: string, current: readonly { id: string; index: number }[]): void {
+    const previous = this.computer(id), order = adoptWorkspaces(previous.order, current);
+    if (orderChanged(previous.order, order)) this.update(id, { ...previous, order });
   }
   rememberReading(id: string, target: SurfaceTarget, position: ReadingPosition | null): void {
     const previous = this.computer(id), key = surfaceMemoryKey(target), reading = { ...previous.reading };
@@ -122,7 +140,8 @@ export function parseSessionMemory(raw: string | null): Record<string, ComputerM
     result[id] = { lastTarget: target(data.lastTarget) ? { workspaceId: data.lastTarget.workspaceId, surfaceId: data.lastTarget.surfaceId } : null,
       ...(data.lastView === 'source' || data.lastView === 'terminal' ? { lastView: data.lastView } : {}),
       windowId: typeof data.windowId === 'string' ? data.windowId : null, recent,
-      pinned: Array.isArray(data.pinned) ? [...new Set(data.pinned.filter((x): x is string => typeof x === 'string'))].slice(0, 100) : [], reading,
+      pinned: Array.isArray(data.pinned) ? [...new Set(data.pinned.filter((x): x is string => typeof x === 'string'))].slice(0, 100) : [],
+      order: Array.isArray(data.order) ? [...new Set(data.order.filter((x): x is string => typeof x === 'string' && Boolean(x)))].slice(0, ORDER_LIMIT) : [], reading,
       source: object(data.source) && typeof data.source.sourceId === 'string' ? { sourceId: data.source.sourceId, threadId: typeof data.source.threadId === 'string' ? data.source.threadId : null } : null };
   }
   return result;

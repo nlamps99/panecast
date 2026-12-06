@@ -22,7 +22,7 @@ jest.mock('../../state/hooks', () => {
     useStore: (store: { subscribe: (fn: () => void) => () => void; getState: () => unknown }) => React.useSyncExternalStore(store.subscribe, store.getState, store.getState) };
 });
 jest.mock('../../state/navigation', () => ({ openSurface: (...args: unknown[]) => mockOpen(...args) }));
-jest.mock('../../state/sessionMemory', () => ({ useSessionMemory: () => ({ pinned: [] }), sessionMemory: { pin: jest.fn() } }));
+jest.mock('../../state/sessionMemory', () => ({ useSessionMemory: () => ({ pinned: [], order: [] }), sessionMemory: { pin: jest.fn(), adopt: jest.fn(), arrange: jest.fn() } }));
 jest.mock('../ComputerSwitcher', () => ({ ComputerSwitcher: () => null }));
 jest.mock('../WindowChips', () => ({ WindowChips: () => null }));
 jest.mock('../ConnectionNotice', () => ({ ConnectionNotice: () => null }));

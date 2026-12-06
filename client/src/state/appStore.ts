@@ -478,6 +478,8 @@ export class AppStore {
       computerId: computer.id, background: (method, params) => terminalRepository.background(method, params),
     } : {});
     const inbox = new InboxStore(channel, computer ? { storageKey: inboxStorageKey(computer.id) } : {});
+    // A finished turn moves its whole workspace to the top of the sidebar (workspaceOrder.ts).
+    if (computer) raiseOnResult(inbox, (workspaceId) => sessionMemory.raise(computer.id, workspaceId, workspaces.getState().workspaces));
     const activity = computer ? new TerminalActivityStore(channel, {
       repository: terminalRepository,
       // Passes over the terminals that are not on screen (the one shown reads
@@ -489,7 +491,7 @@ export class AppStore {
         return [...sessionMemory.computer(computer.id).recent, ...workspaces.activityTargets()];
       },
       onActivity: (target, at) => sessionMemory.activity(computer.id, target, at),
-      onComplete: completionAlert(inbox),
+      onComplete: completionAlert(inbox, (workspaceId) => sessionMemory.raise(computer.id, workspaceId, workspaces.getState().workspaces)),
     }) : undefined;
     if (this.windowHidden) activity?.setHidden(true);
     return {
@@ -531,10 +533,11 @@ export class AppStore {
       const channel = createComputerChannel(computer, preference, (message) => log(`[inbox ${computer.name}] ${message}`));
       if (!channel) continue;
       const inbox = new InboxStore(channel, { storageKey: inboxStorageKey(id) });
+      raiseOnResult(inbox, (workspaceId) => sessionMemory.raise(id, workspaceId));
       const activity = new TerminalActivityStore(channel, {
         targets: () => [...sessionMemory.computer(id).recent],
         onActivity: (target, at) => sessionMemory.activity(id, target, at),
-        onComplete: completionAlert(inbox),
+        onComplete: completionAlert(inbox, (workspaceId) => sessionMemory.raise(id, workspaceId)),
         pollMs: 5000, hiddenPollMs: 10_000,
       });
       // Nobody is looking at this computer: pace it like a hidden window.
@@ -628,9 +631,13 @@ export class AppStore {
   }
 }
 
-/** A finished turn found by reading the terminal becomes an inbox item (once, unless a hook already reported it). */
-function completionAlert(inbox: InboxStore) {
+/**
+ * A finished turn found by reading the terminal becomes an inbox item (once,
+ * unless a hook already reported it), and its workspace goes to the top.
+ */
+function completionAlert(inbox: InboxStore, raise: (workspaceId: string) => void) {
   return (target: ActivityTarget, id: string, body: string) => {
+    raise(target.workspaceId);
     // Some hosts already send completion hooks. Keep one alert for the turn.
     if (inbox.getState().items.some(item => !item.id.startsWith('terminal-complete:') && !item.needsInput && item.workspaceId === target.workspaceId &&
       (!item.surfaceId || item.surfaceId === target.surfaceId) && Date.now() - item.at < 10_000)) return;
@@ -639,6 +646,11 @@ function completionAlert(inbox: InboxStore) {
       title: '对话已完成', subtitle: `${target.workspaceTitle} · ${target.title}`, body, ts: Date.now() / 1000,
     } });
   };
+}
+
+/** A completion the computer reports (a hook, the gateway's own detection) moves its workspace up too; questions do not. */
+function raiseOnResult(inbox: InboxStore, raise: (workspaceId: string) => void) {
+  inbox.onNew((item) => { if (!item.needsInput && item.workspaceId) raise(item.workspaceId); });
 }
 
 function sameCredentials(a: StoredComputer, b: StoredComputer): boolean {

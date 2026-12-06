@@ -1,24 +1,26 @@
 import type { ConnectionStatus } from '../protocol/connection';
 import type { SurfaceInfo, WorkspaceInfo } from '../session/surfaces';
+import { orderWorkspaces } from '../state/workspaceOrder';
 
 /**
- * The sidebar's workspaces: pinned first, then in the computer's own order.
- * Running terminals and recent visits only show as indicators; ordering by
- * them moved rows under the pointer every time the activity poll ran.
- * ⌘⌥↑ / ⌘⌥↓ walk this same list.
+ * The sidebar's workspaces: pinned first, then in the sidebar's own order
+ * (state/workspaceOrder.ts), which moves only when the person drags a
+ * workspace or one of its terminals finishes a turn. cmux's own reordering
+ * and running terminals do not move rows; a running terminal only shows its
+ * spinner. ⌘⌥↑ / ⌘⌥↓ walk this same list.
  */
 export function sidebarWorkspaces(
   workspaces: readonly WorkspaceInfo[],
   surfaces: Readonly<Record<string, readonly SurfaceInfo[]>>,
   pinned: readonly string[],
+  order: readonly string[] = [],
   query = '',
 ): WorkspaceInfo[] {
   const needle = query.trim().toLocaleLowerCase();
   const matches = (workspace: WorkspaceInfo) => !needle || workspace.title.toLocaleLowerCase().includes(needle)
     || (surfaces[workspace.id] ?? []).some((surface) => surface.title.toLocaleLowerCase().includes(needle));
-  const position = new Map(workspaces.map((workspace, index) => [workspace.id, index]));
-  return workspaces.filter(matches).sort((a, b) => Number(pinned.includes(b.id)) - Number(pinned.includes(a.id))
-    || a.index - b.index || (position.get(a.id) ?? 0) - (position.get(b.id) ?? 0));
+  const arranged = orderWorkspaces(workspaces, order);
+  return [...arranged.filter((w) => pinned.includes(w.id)), ...arranged.filter((w) => !pinned.includes(w.id))].filter(matches);
 }
 
 /** What the sidebar says when it lists nothing; null while it lists something. */
