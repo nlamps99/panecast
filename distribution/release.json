@@ -260,37 +260,38 @@
     }
   ],
   "desktop": {
-    "version": "0.2.27",
+    "version": "0.2.28",
     "platform": "macOS",
     "architecture": "arm64",
     "framework": "Tauri 2",
-    "file": "panecast-desktop-0.2.27-mac-arm64.dmg",
-    "size": 4766209,
-    "sha256": "535d6728eb81c35b4c623d7a2cce0468e25bb20f79e500388a3b8c670143a48e",
+    "file": "panecast-desktop-0.2.28-mac-arm64.dmg",
+    "size": 4799748,
+    "sha256": "6a7e4a7c0f5885a5818b695665b0bb15bfb78b96f889e4b425cf72c5be2630c9",
     "archive": {
-      "file": "panecast-desktop-0.2.27-mac-arm64.zip",
-      "size": 4490616,
-      "sha256": "0e7f33b28a875cfe241f61696eca9afa516fe1852ca58d664d77849b6c6a0d39"
+      "file": "panecast-desktop-0.2.28-mac-arm64.zip",
+      "size": 4525136,
+      "sha256": "7c6d166707c25c407ec56694c2b3ebf684adaf79bf87d8326aa234092b13fba2"
     },
     "installer": {
-      "file": "install-desktop-0.2.27-mac-arm64.sh",
+      "file": "install-desktop-0.2.28-mac-arm64.sh",
       "size": 5632,
-      "sha256": "4325ab649b2f59859ece6acee7c5adb20aa0b9696ea4f4b7640882d381f53447"
+      "sha256": "7c8a45ed6af52fdfd12a55df7ab3206e7e8f0fb90774d87d300b1ee69876f2f9"
     },
     "update": {
-      "file": "panecast-desktop-0.2.27-mac-arm64.app.tar.gz",
-      "size": 4489312,
-      "sha256": "69b32718ead30ea9a471ebd6c71cd34c7040e0aebe40a7d8609c98adbe89b901",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaXBkTnBZNVRxQ1JuQzV6U2ZxeDR3MVI3ckY2OHQ3VHRJM2M4S01kUmtIeWZXd1ZvUGw1Q2RKSWFGdHpiakdRcXBmT0dEYzZpNUgraUVjMG5oVWVLUTR6Yy9qOEg2emdvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTYxNzU0CWZpbGU6cGFuZWNhc3QtZGVza3RvcC0wLjIuMjctbWFjLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjIuMjcKMnNpUDhJc09NanhLREs0VkxodzI2WUNCTFNvbWV0ZStiMjlMWHJsQ0Q1S05HZDdDa2prOUZXYW1TNFNKaUJ2WDJ2RWpPWTFwdzZyZjZTWTM5K2ZLQVE9PQo="
+      "file": "panecast-desktop-0.2.28-mac-arm64.app.tar.gz",
+      "size": 4523721,
+      "sha256": "ea0f9fb8cf8a5f2f7cbc609380df8a281c3b042e4c19c7a0100049a356880b0b",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaXBkTnBZNVRxQ1loRHVzMVQwN3hVN3lHSllhWHI0cW1aenByQTlGL2l3NStCMklJNENPQjJpcmRVRDNBd1YxRFR1eWgwU0RtTHRaYWhvRDNLMWsxTmFMd1AzRThvbmdVPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NTczMzgyCWZpbGU6cGFuZWNhc3QtZGVza3RvcC0wLjIuMjgtbWFjLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjIuMjgKcXVkS1A0U3pzdlR4U25ZUzFyaDlVc25kVStXQlBZdURsNERYUHNqbENxYUw0MUlmZm5VaXAzbTFTSUw3WWdRcmtTOGwzRHQ3czYyUEZFSGZzblVsRFE9PQo="
     },
     "minimumMacOS": "13.0",
     "date": "2026-12-06",
     "notarized": false,
-    "sourceCommit": "cfb313e6c9e4e8d074e7f3cdab1fa8c18c26977b",
+    "sourceCommit": "d1c62158f80842c64e99625a4edfbc2dc4ac460a",
     "notes": [
-      "新增「外观」设置（设置 → 外观）：六套主题，夜蓝、纯黑、暗紫、浅色、暖纸、豆沙绿，整个界面一起换色",
-      "终端可以单独选背景色、文字色、字体（Geist Mono 或系统等宽）和行距，改了马上生效；对话模式的文字大小也能调",
-      "浅色背景下，Claude Code、git 等按深色终端配色的淡色字和深色色块会自动调成看得清的颜色"
+      "你在用电脑时，手机不再跟着响：做完的结果只在电脑上提醒；Claude 问你的问题如果你离开时还没回答，才推到手机",
+      "有新结果的终端显示蓝点，等你回答的显示问号；⌘K 快速打开终端，⌘J 跳到下一个等你处理的终端；菜单栏显示正在运行、新结果和提问的数量",
+      "Claude 接着干活或做完后，之前的提问自动算已回答，「待处理」不再一直挂着",
+      "左侧工作区可以拖动排序；只有出了结果的工作区才会整个移到最上面"
     ]
   },
   "windows": {
