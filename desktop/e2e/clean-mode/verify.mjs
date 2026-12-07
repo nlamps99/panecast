@@ -50,6 +50,29 @@ try {
   // What it is doing now.
   await page.getByText('正在运行 npm test -- --watch').waitFor();
   await page.screenshot({ path: `${artifact}clean-open.png` });
+  // The bar under the log is the bottom of the terminal: never empty.
+  const footer = page.getByTestId('terminal-clean-footer');
+  // The record says a command runs; the screen is a shell prompt.
+  assert.ok((await footer.innerText()).includes('正在运行 npm test -- --watch'));
+  const rule = '─'.repeat(80);
+  // Claude working: its own line, the empty prompt and the mode line.
+  await page.evaluate(rows => window.__fixtureScreen(rows), ['⏺ 先看一下登录相关的代码。', '', '✶ Pondering… (2m 53s · ↓ 14.9k tokens · still thinking with max effort)',
+    '  ⎿  Tip: Use /btw to ask a side question', rule, '❯ ', rule, '  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt']);
+  await footer.getByText('Pondering…').waitFor();
+  for (const shown of ['2m 53s · ↓ 14.9k tokens', '❯', '⏵⏵ auto mode on']) assert.ok((await footer.innerText()).includes(shown), shown);
+  await page.screenshot({ path: `${artifact}clean-footer-working.png` });
+  // Claude waiting, with text typed in the terminal and not sent.
+  await page.evaluate(() => Object.assign(window.__fixtureConversation, { active: false, revision: 'r2' }));
+  await page.evaluate(rows => window.__fixtureScreen(rows), ['⏺ 已修好', '', rule, '❯ 顺手补上测试', rule, '  ⏵⏵ auto mode on (shift+tab to cycle)']);
+  await footer.getByText('顺手补上测试').waitFor();
+  await page.waitForFunction(() => !document.querySelector('[data-testid="terminal-clean-footer"]').innerText.includes('正在'));
+  await page.evaluate(rows => window.__fixtureScreen(rows), ['⏺ 已修好', '', rule, '❯ ', rule, '  ⏵⏵ auto mode on (shift+tab to cycle)']);
+  await footer.getByText('等待输入').waitFor();
+  await page.screenshot({ path: `${artifact}clean-footer-waiting.png` });
+  // Claude gone: the shell prompt.
+  await page.evaluate(rows => window.__fixtureScreen(rows), ['Resume this session with: claude --resume c1', '(base) nzx@mac app %']);
+  await footer.getByText('(base) nzx@mac app %').waitFor();
+  await page.screenshot({ path: `${artifact}clean-footer-shell.png` });
   // The 对话 view drops the task notification too, and shows the command as typed.
   await page.getByRole('tab', { name: '对话模式' }).click();
   await page.getByTestId('terminal-chat-messages').getByText('/review 42').waitFor();

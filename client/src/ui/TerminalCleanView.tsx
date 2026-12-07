@@ -4,6 +4,7 @@ import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from '
 import { cleanTimeline, currentActivity, toolOutput, type CleanRow, type CleanTool } from '../session/cleanTimeline';
 import type { TerminalConversationStore } from '../session/terminalConversation';
 import type { TerminalSession } from '../session/terminalSession';
+import { terminalFooter, type TerminalFooter } from '../session/terminalFooter';
 import { terminalDecision, terminalPrompt } from '../session/terminalPrompt';
 import { useStore } from '../state/hooks';
 import { plainTerminalRows } from '../terminal/textTools';
@@ -17,7 +18,9 @@ import { colors, fonts } from './theme';
  * tool calls folded into one dim line that opens into one line per call,
  * each opening into its output. What Claude Code itself puts into the
  * conversation (task notifications, reminders, command echoes) is left out.
- * Questions and permission prompts show as in the chat view.
+ * Questions and permission prompts show as in the chat view. Underneath,
+ * the bottom of the terminal as a bar: the agent's working line or its
+ * waiting prompt, or the shell prompt once no agent runs there.
  */
 const EMPTY: ReadonlySet<string> = new Set();
 const OUTPUT_LINES = 40;
@@ -42,6 +45,7 @@ export function TerminalCleanView({ store, session, connected, onShowTerminal, r
   const live = state.available && !terminal.fromCache;
   const prompt = live ? terminalPrompt(plainTerminalRows(terminal.screen.rows)) : null;
   const decision = live ? terminalDecision(plainTerminalRows(terminal.screen.rows)) : null;
+  const footer = useMemo(() => terminalFooter(terminal.screen.rows), [terminal.screen.rows]);
   const lastSubmission = state.submissions.at(-1)?.id;
   useEffect(() => { if (lastSubmission) list.current?.scrollToOffset({ offset: 0, animated: true }); }, [lastSubmission]);
   const isAway = away.identity === identity && away.value;
@@ -54,7 +58,7 @@ export function TerminalCleanView({ store, session, connected, onShowTerminal, r
       <Text style={styles.promptTitle}>终端等待选择</Text><Text selectable numberOfLines={6} style={styles.output}>{prompt}</Text>
       <Pressable onPress={onShowTerminal} accessibilityRole="button" hitSlop={LINK_SLOP}><Text style={styles.link}>打开终端进行选择 →</Text></Pressable>
     </View> : null}
-    <FlatList
+    <View style={styles.list}><FlatList
       key={identity} ref={list} testID="terminal-clean-log" style={styles.list} contentContainerStyle={styles.content}
       data={rows} keyExtractor={(row) => row.key} inverted
       maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 60 }}
@@ -74,10 +78,6 @@ export function TerminalCleanView({ store, session, connected, onShowTerminal, r
           <Text style={styles.dim}>这个终端没有可读取的对话记录，纯净模式只用于 Claude 和 Codex。</Text>
           <Pressable onPress={onShowTerminal} accessibilityRole="button" hitSlop={LINK_SLOP}><Text style={styles.link}>回到终端 →</Text></Pressable>
         </View> : null}
-        {state.active && connected && !decision && !prompt ? <View style={styles.activity} accessibilityLiveRegion="polite">
-          <ActivityIndicator size="small" color={colors.yellow} style={styles.spinner} />
-          <Text style={styles.activityText} numberOfLines={1}>{currentActivity(state.items)}</Text>
-        </View> : null}
       </View>}
       ListFooterComponent={<View style={styles.boundary}>
         {(state.loading && !state.items.length) || state.loadingOlder ? <ActivityIndicator color={colors.green} /> : null}
@@ -89,7 +89,59 @@ export function TerminalCleanView({ store, session, connected, onShowTerminal, r
     />
     {isAway ? <Pressable onPress={() => list.current?.scrollToOffset({ offset: 0, animated: true })} style={styles.jump} accessibilityRole="button" hitSlop={LINK_SLOP}>
       <Text style={styles.link}>回到最新 ↓</Text></Pressable> : null}
+    </View>
+    <CleanFooter footer={footer} connected={connected} reading={terminal.fromCache === true || terminal.subscription === 'subscribing'} choosing={Boolean(decision || prompt)}
+      working={state.active ? currentActivity(state.items) : null} />
   </View>;
+}
+
+const SPINNERS = { claude: ['·', '✢', '✳', '✶', '✻', '✽', '✻', '✶', '✳', '✢'], codex: ['•', '◦'] };
+
+/** The agent's working mark, turning as in the terminal. */
+function Spinner({ agent }: { agent: 'claude' | 'codex' }) {
+  const frames = SPINNERS[agent];
+  const [frame, setFrame] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setFrame((current) => (current + 1) % frames.length), agent === 'codex' ? 500 : 120);
+    return () => clearInterval(timer);
+  }, [agent, frames.length]);
+  return <Text style={[styles.footerMark, styles.working]}>{frames[frame % frames.length]}</Text>;
+}
+
+/**
+ * The bar under the log, never empty: offline or reading, a question to
+ * answer above, the agent working (its own line, else what the record says it
+ * is doing) or waiting with whatever sits unsent in its prompt, the shell
+ * prompt, or the terminal's last line.
+ */
+function CleanFooter({ footer, connected, reading, choosing, working }: {
+  footer: TerminalFooter | null; connected: boolean; reading: boolean; choosing: boolean; working: string | null;
+}) {
+  const body = !connected ? <Text style={styles.footerDim}>○ 未连接到电脑</Text>
+    : reading ? <Text style={styles.footerDim}>○ 正在读取终端…</Text>
+    : choosing ? <View style={styles.footerRow}><Text style={[styles.footerMark, styles.working]}>?</Text><Text style={styles.footerWorking}>等你在上面选择</Text></View>
+    : footer?.kind === 'agent' ? <>
+      {footer.busy || working ? <View style={styles.footerRow}>
+        <Spinner agent={footer.agent} />
+        <Text style={styles.footerText} numberOfLines={2}>
+          <Text style={styles.footerWorking}>{footer.status?.text ?? working ?? '正在处理…'}</Text>
+          {footer.status?.detail ? <Text style={styles.footerDetail}>{`  ${footer.status.detail.replace(/\s*[·•]?\s*esc to interrupt/i, '')}`}</Text> : null}
+        </Text>
+      </View> : null}
+      <View style={styles.footerRow}>
+        <Text style={[styles.footerMark, styles.promptMark]}>{footer.agent === 'codex' ? '›' : '❯'}</Text>
+        {footer.input ? <Text style={styles.footerInput} numberOfLines={3}>{footer.input}</Text>
+          : <Text style={styles.footerDim}>{footer.busy || working ? '▍' : '等待输入'}</Text>}
+      </View>
+      {footer.hint ? <Text style={styles.footerHint} numberOfLines={1}>{footer.hint}</Text> : null}
+    </>
+    : <>
+      {working ? <View style={styles.footerRow}><Spinner agent="claude" /><Text style={[styles.footerText, styles.footerWorking]} numberOfLines={1}>{working}</Text></View> : null}
+      {footer?.kind === 'shell' ? <Text style={styles.footerInput} numberOfLines={2}>{footer.line}<Text style={styles.footerDim}> ▍</Text></Text>
+        : footer ? <Text style={styles.footerDim} numberOfLines={1}>{footer.line}</Text>
+        : !working ? <Text style={styles.footerDim}>○ 终端暂时没有内容</Text> : null}
+    </>;
+  return <View style={styles.footer} testID="terminal-clean-footer" accessibilityLiveRegion="polite">{body}</View>;
 }
 
 const UserLine = memo(function UserLine({ text }: { text: string }) {
@@ -148,9 +200,17 @@ const styles = StyleSheet.create({
   error: { color: colors.red, fontSize: 12 },
   pressed: { opacity: 0.6 },
   receipt: { color: colors.muted, fontSize: 11, alignSelf: 'flex-end', marginTop: 2 },
-  activity: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 2 },
-  spinner: { transform: [{ scale: 0.7 }] },
-  activityText: { flex: 1, color: colors.yellow, fontFamily: fonts.mono, fontSize: 12 },
+  footer: { paddingHorizontal: 14, paddingTop: 7, paddingBottom: 8, gap: 2, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, backgroundColor: colors.terminal },
+  footerRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
+  footerMark: { width: 12, fontFamily: fonts.mono, fontSize: 13, lineHeight: 19, textAlign: 'center' },
+  promptMark: { color: colors.green },
+  working: { color: colors.yellow },
+  footerText: { flex: 1, fontFamily: fonts.mono, fontSize: 12, lineHeight: 19 },
+  footerWorking: { color: colors.yellow, fontFamily: fonts.mono, fontSize: 12, lineHeight: 19 },
+  footerDetail: { color: colors.muted, fontFamily: fonts.mono, fontSize: 11 },
+  footerInput: { flex: 1, color: colors.ink, fontFamily: fonts.mono, fontSize: 12, lineHeight: 19 },
+  footerDim: { color: colors.muted, fontFamily: fonts.mono, fontSize: 12, lineHeight: 19 },
+  footerHint: { color: colors.muted, fontFamily: fonts.mono, fontSize: 11, lineHeight: 16, paddingLeft: 20 },
   unavailable: { gap: 6, padding: 12, borderRadius: 8, backgroundColor: colors.surfaceSunken },
   notice: { padding: 12, backgroundColor: colors.surface, gap: 4 },
   prompt: { padding: 12, backgroundColor: colors.surfaceRaised, gap: 6, maxHeight: 210 },

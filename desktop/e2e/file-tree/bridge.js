@@ -28,6 +28,10 @@
   let socket, revision = 0;
   const emit = event => { for (const listener of listeners) listener(event); };
   const frame = data => emit({ id: socket, type: 'message', data: JSON.stringify(data) });
+  // Tests may show another screen (window.__fixtureScreen(rows)) and change the record (window.__fixtureConversation).
+  const showScreen = rows => frame({ type: 'screen.full', surface_id: 'a', rev: ++revision, rows, cols: 90, rowsCount: rows.length, cursor: { x: 2, y: rows.length - 1 } });
+  window.__fixtureScreen = showScreen;
+  window.__fixtureConversation = conversation;
   const fail = (code, message) => Object.assign(new Error(message), { code });
   async function rpc(method, params) {
     calls.push({ method, params });
@@ -35,7 +39,7 @@
     if (method === 'window.list') return { windows: [{ id: 'window', ref: 'window:1', workspace_count: 1, key: true }] };
     if (method === 'workspace.list') return { window_id: 'window', workspaces: [{ id: 'w-a', title: '项目 A', index: 0, ...(guest ? { access: 'shared' } : {}) }] };
     if (method === 'surface.list') return { surfaces: [{ id: 'a', title: '终端 A', type: 'terminal', focused: true }] };
-    if (method === 'surface.subscribe') { setTimeout(() => frame({ type: 'screen.full', surface_id: 'a', rev: ++revision, rows: ['$ ls', 'README.md  src  docs', '已写入 /fixture/app/docs/确认书-v3.html （共 3 页）', '大文件：~/项目/心灯-确认书-v3.html', '$ '], cols: 90, rowsCount: 5, cursor: { x: 2, y: 4 } }), 30); return {}; }
+    if (method === 'surface.subscribe') { setTimeout(() => showScreen(['$ ls', 'README.md  src  docs', '已写入 /fixture/app/docs/确认书-v3.html （共 3 页）', '大文件：~/项目/心灯-确认书-v3.html', '$ ']), 30); return {}; }
     if (method === 'terminal.conversation.batch') return { results: params.requests.map(() => ({ ok: true, result: { ...conversation, items: conversation.items.slice(-3), summary: true } })) };
     if (method === 'terminal.conversation') return conversation;
     if (method === 'inbox.sync') return { events: [], cursor: '0', head: '0', more: false };
