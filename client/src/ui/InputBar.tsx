@@ -6,6 +6,7 @@ import { Alert } from '../platform/alert';
 import { TerminalInputView, type TerminalInputHandle, type TerminalInputKey } from '../../modules/terminal-input';
 import { encodeImage, pickImage, type ImageSource } from '../input/attachImage';
 import { uploadAttachments, type AttachmentFile } from '../input/fileAttachments';
+import { pickDocuments } from '../input/pickDocuments';
 import { pickFiles, useWebAttachments } from '../input/webAttachments';
 import { onPathDrop } from '../input/pathDrops';
 import { terminalHardwareKey } from '../input/hardwareKeys';
@@ -36,7 +37,7 @@ import { KeyBar, useKeyboardProfileEditor } from './KeyBar';
 import { useKeyboardVisible } from './useKeyboardVisible';
 import { InputLibrarySheet } from './InputLibrarySheet';
 import { useSheet } from './Sheet';
-import { colors, fonts } from './theme';
+import { activeTheme, colors, fonts } from './theme';
 import { ExpandedComposer } from './ExpandedComposer';
 
 const INPUT_FONT_SIZE = 15;
@@ -57,7 +58,7 @@ const DELIVERED_NOTE_MS = 1500;
 const LINK_SLOP = { top: 5, bottom: 5, left: 8, right: 8 };
 
 /** SF Symbol on iOS, Material Symbol on Android and the web. */
-const ATTACH_ICON = { ios: 'photo.badge.plus', android: 'add_photo_alternate', web: 'attach_file' } as const;
+const ATTACH_ICON = { ios: 'paperclip', android: 'attach_file', web: 'attach_file' } as const;
 
 type Props = {
   session: TerminalSession;
@@ -81,7 +82,8 @@ type Props = {
  * Live mode: every committed character goes to the terminal as it is typed.
  * In both, text the input method is still composing is never sent.
  *
- * The photo button sends an image to the Mac (`file.upload`); the path the
+ * The attach button sends a photo or any file to the Mac (`file.upload`;
+ * files go as they are, in chunks when the computer takes them); the path the
  * relay saved it at goes into the command draft, or to the terminal in live
  * mode.
  *
@@ -418,8 +420,23 @@ export function InputBar({ session, disabled, error, inputRef, presentation = 't
     }
   };
 
-  /** Photo library or camera. The web has no camera choice. */
-  const chooseImageSource = () => {
+  /** Any files from the system's document picker, sent as they are, in chunks when the computer takes them. */
+  const attachDocuments = async () => {
+    if (attaching.current) return;
+    if (!channel.isOpen) { setAttach({ kind: 'error', message: '还没有连上电脑，连上后再上传文件' }); return; }
+    let picked: Awaited<ReturnType<typeof pickDocuments>> = null;
+    try {
+      picked = await pickDocuments();
+      if (picked) await attachFiles(picked.files);
+    } catch (failure) {
+      if (mounted.current) setAttach({ kind: 'error', message: failure instanceof AttachmentError ? failure.message : `没能打开文件：${describeError(failure)}` });
+    } finally {
+      picked?.release();
+    }
+  };
+
+  /** Photo library, camera or any file. The web picks files only. */
+  const chooseAttachment = () => {
     if (attaching.current) return;
     if (Platform.OS === 'web') {
       void pickFiles().then(attachFiles).catch(failure => setAttach({ kind: 'error', message: describeError(failure) }));
@@ -427,21 +444,23 @@ export function InputBar({ session, disabled, error, inputRef, presentation = 't
     }
     if (Platform.OS === 'ios') {
       ActionSheetIOS.showActionSheetWithOptions(
-        { options: ['从相册选择', '拍照', '取消'], cancelButtonIndex: 2, userInterfaceStyle: 'dark' },
+        { options: ['从相册选择', '拍照', '选择文件', '取消'], cancelButtonIndex: 3, userInterfaceStyle: activeTheme.dark ? 'dark' : 'light' },
         (index) => {
           if (index === 0) void attachFrom('library');
           else if (index === 1) void attachFrom('camera');
+          else if (index === 2) void attachDocuments();
         },
       );
       return;
     }
+    // Android shows at most three buttons; tapping outside cancels.
     Alert.alert(
-      '发送图片到电脑',
+      '发送到电脑',
       undefined,
       [
-        { text: '取消', style: 'cancel' },
+        { text: '文件', onPress: () => void attachDocuments() },
         { text: '拍照', onPress: () => void attachFrom('camera') },
-        { text: '从相册选择', onPress: () => void attachFrom('library') },
+        { text: '相册', onPress: () => void attachFrom('library') },
       ],
       { cancelable: true },
     );
@@ -565,11 +584,11 @@ export function InputBar({ session, disabled, error, inputRef, presentation = 't
           {mode === 'line' ? <Pressable onPress={() => void openExpanded().catch(() => setHint('暂时无法展开，请重试'))} disabled={!ready || sending || disabled || attachBusy} style={styles.desktopLink} accessibilityRole="button" accessibilityLabel="全屏编辑长文本"><Text style={styles.libraryText}>展开 ↗</Text></Pressable> : null}
         </View> : null}
         <Pressable
-          onPress={chooseImageSource}
+          onPress={chooseAttachment}
           disabled={disabled || attachBusy || sending || !ready}
           style={({ pressed }) => [styles.attach, disabled && styles.attachDisabled, pressed && styles.sendPressed]}
           accessibilityRole="button"
-          accessibilityLabel={Platform.OS === 'web' ? '上传文件或图片到电脑' : '发送图片到电脑'}
+          accessibilityLabel={Platform.OS === 'web' ? '上传文件或图片到电脑' : '发送图片或文件到电脑'}
           accessibilityState={{ disabled: disabled || attachBusy, busy: attachBusy }}
           hitSlop={4}
         >
