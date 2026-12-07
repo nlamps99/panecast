@@ -1,7 +1,7 @@
 {
   "name": "panecast-desktop",
   "productName": "Panecast",
-  "version": "0.2.28",
+  "version": "0.2.29",
   "private": true,
   "type": "module",
   "scripts": {
