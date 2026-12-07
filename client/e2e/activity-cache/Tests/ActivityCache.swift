@@ -60,7 +60,8 @@ final class ActivityCache: XCTestCase {
     let alert = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "对话已完成")).firstMatch
     XCTAssertTrue(alert.waitForExistence(timeout: 20), "completion alert on the phone")
     shot(app, "Completion alert")
-    waitForValue(runningTab, nil)
+    // The finished turn, not yet looked at, leaves a result mark on its tab instead of the spinner.
+    waitForValue(runningTab, "有新结果")
 
     // Offline after a restart: the last screen and the list come from the phone's cache.
     sleep(3)
