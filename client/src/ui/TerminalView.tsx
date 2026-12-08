@@ -22,7 +22,8 @@ import { LayoutCache, type Span } from '../terminal/layout';
 import { cellRuns } from '../terminal/cellRuns';
 import { codePointWidth } from '../terminal/cellWidth';
 import { desktopBridge } from '../platform/desktop';
-import { TERMINAL_LINE_DATA, useTerminalCopy } from '../input/terminalCopy';
+import { terminalLineData, useTerminalCopy } from '../input/terminalCopy';
+import { cellOfOffset, offsetOfCell, paintSelection, rangeIn, selectedCells, textOffset } from '../input/terminalMouseSelect';
 import { TERMINAL_CURSOR_DATA } from '../input/terminalFocus';
 import { makeReadingPosition, PositionedLineCache, positionedLineKey, restoredLineIndex, type PositionedLine, type ReadingPosition } from '../session/readingPosition';
 import { styleForAttr, terminalColors, type TerminalColors } from '../terminal/palette';
@@ -159,7 +160,10 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
   // (the long press does not always cancel the line's own press): ignore it.
   const longPressing = useRef(false);
   const longPressEnded = useRef(0);
+  /** Desktop: the click that ends the press which made a selection (a drag, a double click) is not a tap. */
+  const swallowTap = useRef(false);
   const tap = useCallback(() => {
+    if (swallowTap.current) { swallowTap.current = false; return; }
     if (longPressing.current || Date.now() - longPressEnded.current < LONG_PRESS_TAP_GUARD_MS) return;
     if (endSelectionRef.current) endSelectionRef.current();
     else tapRef.current();
@@ -805,6 +809,182 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
     if (autoScroll.current) clearInterval(autoScroll.current);
     if (copyNoticeTimer.current) clearTimeout(copyNoticeTimer.current);
   }, []);
+
+  // Desktop: the mouse selects (terminalMouseSelect). A drag freezes the
+  // screen as a long press does; ⌘C copies the rows; a click elsewhere,
+  // typing or Esc ends it. Double click: a word; triple click: the row.
+  const mouseSelect = Platform.OS === 'web' && !nativeSelect;
+  const mouse = useRef({ lines, allRows, session, choose, endSelection, flash: flashCopyNotice, lineHeight });
+  mouse.current = { lines, allRows, session, choose, endSelection, flash: flashCopyNotice, lineHeight };
+  useEffect(() => {
+    if (!mouseSelect || typeof document === 'undefined') return;
+    const node = () => list.current?.getScrollableNode() as Element | undefined;
+    const lineOf = (element: Element) => mouse.current.lines.find((line) => String(line.rowFromBottom) === element.getAttribute('data-terminal-row')
+      && String(line.segmentFromBottom) === element.getAttribute('data-terminal-segment')) ?? null;
+    /** The place between characters under (x, y); beside or past the lines, the nearest line's start or end. */
+    const pointAt = (x: number, y: number): SelectionPoint | null => {
+      const root = node();
+      if (!root) return null;
+      let element = document.elementFromPoint(x, y)?.closest('[data-terminal-line]') ?? null;
+      if (!element || !root.contains(element)) {
+        let best: { element: Element; distance: number } | null = null;
+        for (const candidate of Array.from(root.querySelectorAll('[data-terminal-line]'))) {
+          const box = candidate.getBoundingClientRect();
+          const distance = y < box.top ? box.top - y : y > box.bottom ? y - box.bottom : 0;
+          if (!best || distance < best.distance) best = { element: candidate, distance };
+        }
+        element = best?.element ?? null;
+      }
+      const line = element ? lineOf(element) : null;
+      if (!element || !line) return null;
+      const box = element.getBoundingClientRect();
+      const inside = Math.max(box.top + 1, Math.min(box.bottom - 1, y));
+      const caret = (document as Document & { caretRangeFromPoint?(x: number, y: number): Range | null }).caretRangeFromPoint?.(x, inside);
+      const offset = caret && element.contains(caret.startContainer) ? textOffset(element, caret.startContainer, caret.startOffset)
+        : x <= box.left ? 0 : (element.textContent ?? '').length;
+      return { row: line.rowFromBottom, segment: line.segmentFromBottom, cell: cellOfOffset(line, offset) };
+    };
+    const freeze = () => {
+      const { session: current } = mouse.current;
+      if (!selectionRef.current) wasLiveBeforeSelect.current = !current.getState().browse;
+      current.stopApplicationScroll();
+      current.startBrowsing({ freezeApplication: true });
+    };
+    let anchor: SelectionPoint | null = null, dragged = false, pointer = { x: 0, y: 0 };
+    let edgeTimer: ReturnType<typeof setInterval> | null = null;
+    const stopEdge = () => { if (edgeTimer) clearInterval(edgeTimer); edgeTimer = null; };
+    const extend = () => {
+      const focus = pointAt(pointer.x, pointer.y);
+      if (!anchor || !focus || comparePoints(anchor, focus) === 0) return;
+      if (!dragged) { dragged = true; freeze(); }
+      mouse.current.choose(orderedSelection(anchor, focus));
+    };
+    // Held above or below the text, the list keeps moving toward older or newer lines.
+    const edgeStep = () => {
+      const root = node();
+      if (!root || !anchor) { stopEdge(); return; }
+      const box = root.getBoundingClientRect();
+      const pull = pointer.y < box.top ? 1 : pointer.y > box.bottom ? -1 : 0;
+      if (!pull) { stopEdge(); return; }
+      const offset = Math.max(0, scrollOffset.current + pull * mouse.current.lineHeight * 2);
+      if (offset !== scrollOffset.current) {
+        scrollOffset.current = offset; lastFromBottom.current = offset; requestedOffset.current = null;
+        list.current?.scrollToOffset({ offset, animated: false });
+      }
+      extend();
+    };
+    const down = (event: MouseEvent) => {
+      const root = node();
+      const target = event.target as Element | null;
+      if (event.button !== 0 || event.metaKey || !root || !target || !root.contains(target)) return;
+      const point = pointAt(event.clientX, event.clientY);
+      if (!point) return;
+      // The browser's own selection would follow the document, upside down: never started.
+      event.preventDefault();
+      swallowTap.current = false;
+      pointer = { x: event.clientX, y: event.clientY };
+      dragged = false;
+      if (event.detail >= 2) {
+        const line = mouse.current.lines.find((l) => l.rowFromBottom === point.row && l.segmentFromBottom === point.segment);
+        const rowLines = mouse.current.lines.filter((l) => l.rowFromBottom === point.row);
+        const range = event.detail === 2 && line ? wordAt(line, Math.min(point.cell, Math.max(0, cellTexts(line.plain).length - 1))) : null;
+        const top = rowLines.reduce((a, b) => (b.segmentFromBottom > a.segmentFromBottom ? b : a), rowLines[0]);
+        const selection: TerminalSelection | null = range ? { start: { ...point, cell: range[0] }, end: { ...point, cell: range[1] } }
+          : event.detail >= 3 && top ? { start: { row: point.row, segment: top.segmentFromBottom, cell: 0 }, end: { row: point.row, segment: 0, cell: cellTexts(rowLines.find((l) => l.segmentFromBottom === 0)?.plain ?? '').length } } : null;
+        if (selection) { freeze(); mouse.current.choose(selection); swallowTap.current = true; }
+        anchor = null;
+        return;
+      }
+      anchor = point;
+    };
+    const move = (event: MouseEvent) => {
+      if (!anchor || !(event.buttons & 1)) return;
+      pointer = { x: event.clientX, y: event.clientY };
+      extend();
+      const box = node()?.getBoundingClientRect();
+      if (box && (pointer.y < box.top || pointer.y > box.bottom)) { if (!edgeTimer) edgeTimer = setInterval(edgeStep, 50); } else stopEdge();
+    };
+    const up = () => {
+      stopEdge();
+      if (anchor && dragged) swallowTap.current = true; // The click after a drag does not end it.
+      anchor = null;
+    };
+    /** The selection as text, or null when there is none to copy here. */
+    const selected = () => {
+      const current = selectionRef.current;
+      if (!current) return null;
+      // A selection inside the input box is the input's to copy.
+      const active = document.activeElement as HTMLInputElement | null;
+      if (active && typeof active.selectionStart === 'number' && active.selectionStart !== active.selectionEnd) return null;
+      return selectionText(mouse.current.lines, mouse.current.allRows, current);
+    };
+    const key = (event: KeyboardEvent) => {
+      if (!selectionRef.current) return;
+      if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); mouse.current.endSelection(); return; }
+      if (!(event.metaKey && (event.key === 'c' || event.key === 'C'))) return;
+      const text = selected();
+      if (text === null) return;
+      event.preventDefault(); event.stopPropagation();
+      const count = text.replace(/\n$/, '').split('\n').length;
+      void Clipboard.setStringAsync(text).then((ok) => mouse.current.flash(ok ? (count > 1 ? `已复制 ${count} 行` : '已复制') : '复制失败')).catch(() => mouse.current.flash('复制失败'));
+    };
+    const copy = (event: ClipboardEvent) => {
+      const text = selected();
+      if (text === null || !event.clipboardData) return;
+      event.clipboardData.setData('text/plain', text);
+      event.preventDefault();
+    };
+    document.addEventListener('mousedown', down, true);
+    document.addEventListener('mousemove', move, true);
+    document.addEventListener('mouseup', up, true);
+    window.addEventListener('keydown', key, true);
+    document.addEventListener('copy', copy, true);
+    return () => {
+      stopEdge();
+      document.removeEventListener('mousedown', down, true);
+      document.removeEventListener('mousemove', move, true);
+      document.removeEventListener('mouseup', up, true);
+      window.removeEventListener('keydown', key, true);
+      document.removeEventListener('copy', copy, true);
+    };
+  }, [mouseSelect]);
+  // Drawn on the lines on screen, again as the list scrolls or redraws; cleared only when it ends (no flicker while dragging).
+  const paintSelectionRef = useRef<() => void>(() => {});
+  useEffect(() => {
+    if (!mouseSelect || typeof document === 'undefined' || typeof MutationObserver === 'undefined' || typeof requestAnimationFrame === 'undefined') return;
+    const root = list.current?.getScrollableNode() as Element | undefined;
+    if (!root || typeof root.querySelectorAll !== 'function') return;
+    let frame = 0, painted = false;
+    const paint = () => {
+      if (!selectionRef.current && !painted) return;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const current = selectionRef.current;
+        const ranges: Range[] = [];
+        if (current) {
+          for (const element of Array.from(root.querySelectorAll('[data-terminal-line]'))) {
+            const line = mouse.current.lines.find((l) => String(l.rowFromBottom) === element.getAttribute('data-terminal-row') && String(l.segmentFromBottom) === element.getAttribute('data-terminal-segment'));
+            const cells = line ? selectedCells(line, current) : null;
+            const range = line && cells ? rangeIn(element, offsetOfCell(line, cells[0]), offsetOfCell(line, cells[1])) : null;
+            if (range) ranges.push(range);
+          }
+        }
+        paintSelection(ranges);
+        painted = ranges.length > 0;
+      });
+    };
+    paintSelectionRef.current = paint;
+    const observer = new MutationObserver(paint);
+    observer.observe(root, { childList: true, subtree: true, characterData: true });
+    root.addEventListener('scroll', paint, { passive: true });
+    window.addEventListener('resize', paint);
+    return () => {
+      cancelAnimationFrame(frame); observer.disconnect(); root.removeEventListener('scroll', paint); window.removeEventListener('resize', paint);
+      paintSelectionRef.current = () => {};
+      paintSelection([]);
+    };
+  }, [mouseSelect, terminalWrap]);
+  useEffect(() => { paintSelectionRef.current(); }, [selection, lines]);
   const selectionLine = (point: SelectionPoint) => {
     const first = firstLineOfRow(lines, point.row);
     const index = first < 0 ? -1 : first + point.segment;
@@ -1038,7 +1218,7 @@ const TerminalLine = memo(function TerminalLine({ line, style, tint, size, onPre
     onPress, onPressOut, suppressHighlighting: true,
     onPressIn: onPressIn ? (event: { nativeEvent: { locationX: number } }) => onPressIn(line, event.nativeEvent.locationX) : undefined,
   }) as object;
-  const text = { style, ...press, selectable: web, allowFontScaling: false, ...TERMINAL_LINE_DATA };
+  const text = { style, ...press, selectable: web, allowFontScaling: false, ...terminalLineData(line) };
   if (cursor !== undefined) {
     const { before, at, after } = splitAtCursor(line.spans, cursor);
     return (

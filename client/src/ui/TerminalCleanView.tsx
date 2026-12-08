@@ -9,6 +9,7 @@ import { terminalDecision, terminalPrompt } from '../session/terminalPrompt';
 import { useStore } from '../state/hooks';
 import { plainTerminalRows } from '../terminal/textTools';
 import { MarkdownLite } from './MarkdownLite';
+import { PATH_TEXT_DATA } from '../input/terminalCopy';
 import { TerminalDecisionCard } from './TerminalDecisionCard';
 import { colors, fonts } from './theme';
 
@@ -147,7 +148,7 @@ function CleanFooter({ footer, connected, reading, choosing, working }: {
 const UserLine = memo(function UserLine({ text }: { text: string }) {
   return <View style={styles.user} accessibilityLabel={`你：${text}`}>
     <Text style={styles.userMark}>›</Text>
-    <Text selectable style={styles.userText}>{text}</Text>
+    <Text selectable style={styles.userText} {...PATH_TEXT_DATA}>{text}</Text>
   </View>;
 });
 
@@ -175,7 +176,7 @@ function ToolCall({ tool, open, onToggle }: { tool: CleanTool; open: boolean; on
       style={({ pressed }) => [styles.callLine, pressed && styles.pressed]}>
       <Text style={[styles.callText, tool.failed && styles.error, tool.running && styles.running]} numberOfLines={1}>{tool.summary}</Text>
     </Pressable>
-    {open ? <Text selectable style={styles.output}>{output.slice(0, OUTPUT_LINES).join('\n')}{output.length > OUTPUT_LINES ? `\n… 还有 ${output.length - OUTPUT_LINES} 行` : ''}</Text> : null}
+    {open ? <Text selectable style={styles.output} {...PATH_TEXT_DATA}>{output.slice(0, OUTPUT_LINES).join('\n')}{output.length > OUTPUT_LINES ? `\n… 还有 ${output.length - OUTPUT_LINES} 行` : ''}</Text> : null}
   </View>;
 }
 

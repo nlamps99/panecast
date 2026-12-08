@@ -2,6 +2,7 @@ import { memo, type ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { colors, fonts } from './theme';
+import { PATH_TEXT_DATA } from '../input/terminalCopy';
 
 /**
  * The few Markdown forms an agent's replies use, drawn without the marks:
@@ -53,7 +54,7 @@ export function inlineRuns(text: string): { text: string; bold?: boolean; code?:
 }
 
 function Inline({ text, style }: { text: string; style?: object }): ReactNode {
-  return <Text selectable style={[styles.text, style]}>
+  return <Text selectable style={[styles.text, style]} {...PATH_TEXT_DATA}>
     {inlineRuns(text).map((run, index) => <Text key={index} style={run.bold ? styles.bold : run.code ? styles.inlineCode : undefined}>{run.text}</Text>)}
   </Text>;
 }
@@ -62,7 +63,7 @@ export const MarkdownLite = memo(function MarkdownLite({ text }: { text: string 
   const blocks = markdownBlocks(text);
   return <View style={styles.box}>
     {blocks.map((block, index) => {
-      if (block.kind === 'code') return <Text key={index} selectable style={styles.code}>{block.text}</Text>;
+      if (block.kind === 'code') return <Text key={index} selectable style={styles.code} {...PATH_TEXT_DATA}>{block.text}</Text>;
       if (block.kind === 'heading') return <Inline key={index} text={block.text} style={[styles.bold, block.level <= 2 && styles.heading]} />;
       if (block.kind === 'quote') return <Inline key={index} text={block.text} style={styles.quote} />;
       if (block.kind === 'item') return <View key={index} style={[styles.item, { paddingLeft: block.indent * 14 }]}>

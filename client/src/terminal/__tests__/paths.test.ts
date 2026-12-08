@@ -36,3 +36,11 @@ describe('pathAt', () => {
     expect(asPath('.env')).toBeNull();
   });
 });
+
+describe('paths in Chinese text', () => {
+  it('stops at Chinese quotes and an ellipsis', () => {
+    const line = '已保存到 “./notes/计划.md”。也写了‘第二篇.html’…';
+    expect(pathAt(line, line.indexOf('计'))).toBe('./notes/计划.md');
+    expect(pathAt(line, line.indexOf('二'))).toBe('第二篇.html');
+  });
+});

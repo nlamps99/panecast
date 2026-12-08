@@ -838,7 +838,7 @@ describe('selecting text on phones', () => {
     expect(session.getState().browse).toBeNull();
   });
 
-  it('leaves selection to the browser on the desktop', async () => {
+  it('selects with the mouse on the desktop (no long press there)', async () => {
     mockOS = 'web'; await mount();
     expect(mockLongPress.enabled).toBe(false);
     mockOS = 'ios'; await act(async () => root.render(<Harness />));

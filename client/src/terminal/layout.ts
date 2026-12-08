@@ -4,8 +4,11 @@ import { DEFAULT_ATTR, FLAG_HIDDEN, FLAG_INVERSE, parseAnsiRow, type Attr, type 
 export type Span = { text: string; attr: Attr };
 
 /** One line on the phone: a wrapped piece of a terminal row. */
-/** `indent`: blank cells put in front of a continuation line (not in the row's text). */
-export type VisualLine = { spans: readonly Span[]; plain: string; indent?: number };
+/**
+ * `indent`: blank cells put in front of a continuation line (not in the row's text).
+ * `gap`: spaces of the row left out where it wrapped before this continuation line.
+ */
+export type VisualLine = { spans: readonly Span[]; plain: string; indent?: number; gap?: true };
 
 export const EMPTY_LINE: VisualLine = { spans: [], plain: '' };
 
@@ -30,7 +33,14 @@ export function layoutRow(row: string, columns: number, wrap = true): VisualLine
   if (isRuleRow(cells)) return [toVisualLine(fitRule(cells, limit))];
   cells = dropRightBorder(cells, limit);
   const indent = hangingIndent(cells, limit);
-  return wrapCells(cells, limit, limit - indent).map((line, index) => toVisualLine(line, index === 0 ? 0 : indent));
+  const lines = wrapCells(cells, limit, limit - indent);
+  const position = new Map(cells.map((cell, index) => [cell, index]));
+  return lines.map((line, index) => {
+    const visual = toVisualLine(line, index === 0 ? 0 : indent);
+    const before = lines[index - 1]?.at(-1);
+    // A wrap at spaces drops them: marked, so the row's text can be put back together (⌘-click on a wrapped path).
+    return before && line.length && (position.get(line[0]) ?? 0) > (position.get(before) ?? 0) + 1 ? { ...visual, gap: true as const } : visual;
+  });
 }
 
 /**
@@ -335,6 +345,11 @@ const SUBSTITUTIONS: Record<string, string> = {
   '⏮': '≪', // ⏮ → ≪
   '⏯': '▶︎', // ⏯ → ▶
 };
+
+/** How many characters of the page's text a cell is drawn with (a symbol may get a text-style selector). */
+export function displayLength(text: string): number {
+  return displayText(text).length;
+}
 
 function displayText(text: string): string {
   const substitute = SUBSTITUTIONS[text];

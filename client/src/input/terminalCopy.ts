@@ -3,6 +3,17 @@ import { Platform } from 'react-native';
 
 /** Marks one terminal line for `terminalSelectionText` (rendered as `data-terminal-line`). */
 export const TERMINAL_LINE_DATA = { dataSet: { terminalLine: '1' } } as object;
+/**
+ * A wrapped terminal line's place in its row, for ⌘-click (ui/terminalPaths):
+ * which row, the blank cells in front of a continuation, and whether spaces
+ * were left out where it wrapped.
+ */
+export function terminalLineData(line: { rowFromBottom: number; segmentFromBottom: number; indent?: number; gap?: true }): object {
+  return { dataSet: { terminalLine: '1', terminalRow: String(line.rowFromBottom), terminalSegment: String(line.segmentFromBottom),
+    ...(line.indent ? { terminalIndent: String(line.indent) } : {}), ...(line.gap ? { terminalGap: '1' } : {}) } };
+}
+/** Text outside the terminal grid (纯净 and 对话 messages) where ⌘-click finds paths. */
+export const PATH_TEXT_DATA = { dataSet: { pathText: '1' } } as object;
 
 type LineGeometry = { element: Element; top: number };
 

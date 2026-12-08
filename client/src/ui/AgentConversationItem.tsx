@@ -5,6 +5,7 @@ import type { AgentToolGroup } from '../session/agentTimeline';
 import { useAppearance } from '../state/appearance';
 import { itemText, type AgentItem } from '../session/sourceStore';
 import { colors, fonts } from './theme';
+import { PATH_TEXT_DATA } from '../input/terminalCopy';
 
 const RUNNING = new Set(['inProgress', 'in_progress', 'running']);
 const FAILED = new Set(['failed', 'error']);
@@ -50,7 +51,7 @@ export const AgentMessage = memo(function AgentMessage({ item, agentLabel = 'Cod
       <Text style={styles.meta}>{label}</Text>
       {FAILED.has(item.status ?? '') ? <Text style={[styles.meta, styles.failed]}>失败</Text> : RUNNING.has(item.status ?? '') ? <Text style={[styles.meta, styles.running]}>进行中</Text> : null}
     </View>
-    <Text testID={`codex-item-${item.id}`} selectable style={[styles.messageText, code && styles.code, scaled(chatScale, code)]}>{expanded ? content : content.slice(0, limit)}</Text>
+    <Text testID={`codex-item-${item.id}`} selectable style={[styles.messageText, code && styles.code, scaled(chatScale, code)]} {...PATH_TEXT_DATA}>{expanded ? content : content.slice(0, limit)}</Text>
     {content.length > limit ? <Pressable onPress={() => setExpanded(!expanded)} style={styles.contentToggle} accessibilityRole="button" accessibilityState={{ expanded }}><Text style={styles.toggle}>{expanded ? '收起内容' : '展开内容'}</Text></Pressable> : null}
     {item.truncated ? <Text style={styles.meta}>内容过长，已保留片段；完整记录可在电脑查看。</Text> : null}
   </View>;

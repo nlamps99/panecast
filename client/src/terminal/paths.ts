@@ -7,8 +7,8 @@
  * `:12` or `:12:3` (a line and column) and trailing sentence punctuation are
  * dropped. Web addresses are not paths.
  */
-const STOP = /[\s'"`()[\]{}<>|,;，。；：、！？「」『』（）《》【】〈〉]/;
-const TRAILING = /[.:!?)\]}>，。；：！？]+$/;
+const STOP = /[\s'"`()[\]{}<>|,;，。；：、！？「」『』（）《》【】〈〉“”‘’…]/;
+const TRAILING = /[.:!?)\]}>，。；：！？…]+$/;
 
 export function pathAt(text: string, offset: number): string | null {
   if (!text) return null;
