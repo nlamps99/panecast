@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod file_drag;
+mod folder_sync;
 mod local_gateway;
 mod quick_look;
 mod security;
@@ -504,6 +505,81 @@ async fn dialog(
     #[cfg(not(windows))]
     let parent = 0;
     native_dialog(&app, parent, title, message, buttons, options.cancel_id).await
+}
+
+#[derive(Clone)]
+struct SyncState(Arc<folder_sync::FolderSync>);
+
+/// Folder sync on this Mac (folder_sync.rs): one operation on a chosen folder, off the main thread.
+#[tauri::command]
+async fn folder_sync(
+    window: WebviewWindow,
+    state: State<'_, SyncState>,
+    op: String,
+    args: serde_json::Value,
+) -> Result<serde_json::Value, folder_sync::SyncError> {
+    require_app(&window).map_err(|message| folder_sync::SyncError { code: "forbidden", message })?;
+    let sync = state.0.clone();
+    tauri::async_runtime::spawn_blocking(move || folder_sync::dispatch(&sync, &op, &args))
+        .await
+        .map_err(|_| folder_sync::SyncError { code: "sync_failed", message: "同步操作中断".into() })?
+}
+
+/// The folder panel: the person picks a folder to sync with `title`; null when cancelled.
+#[tauri::command]
+async fn folder_sync_pick(
+    window: WebviewWindow,
+    app: tauri::AppHandle,
+    state: State<'_, SyncState>,
+    message: String,
+) -> Result<serde_json::Value, folder_sync::SyncError> {
+    require_app(&window).map_err(|message| folder_sync::SyncError { code: "forbidden", message })?;
+    let message: String = message.chars().take(300).collect();
+    let (send, receive) = tokio::sync::oneshot::channel::<Option<String>>();
+    app.run_on_main_thread(move || {
+        #[cfg(target_os = "macos")]
+        let chosen = {
+            use objc2::MainThreadMarker;
+            use objc2_app_kit::{NSModalResponseOK, NSOpenPanel};
+            use objc2_foundation::NSString;
+            let panel = NSOpenPanel::openPanel(MainThreadMarker::new().expect("main thread"));
+            panel.setCanChooseDirectories(true);
+            panel.setCanChooseFiles(false);
+            panel.setAllowsMultipleSelection(false);
+            panel.setCanCreateDirectories(true);
+            panel.setPrompt(Some(&NSString::from_str("选择")));
+            panel.setMessage(Some(&NSString::from_str(&message)));
+            if panel.runModal() == NSModalResponseOK {
+                panel.URL().and_then(|url| url.path()).map(|path| path.to_string())
+            } else {
+                None
+            }
+        };
+        #[cfg(not(target_os = "macos"))]
+        let chosen = {
+            let _ = &message;
+            None
+        };
+        let _ = send.send(chosen);
+    })
+    .map_err(|_| folder_sync::SyncError { code: "sync_failed", message: "无法显示文件夹面板".into() })?;
+    let Some(path) = receive.await.ok().flatten() else {
+        return Ok(serde_json::Value::Null);
+    };
+    let sync = state.0.clone();
+    tauri::async_runtime::spawn_blocking(move || sync.register(std::path::Path::new(&path)))
+        .await
+        .map_err(|_| folder_sync::SyncError { code: "sync_failed", message: "同步操作中断".into() })?
+}
+
+/// Shows a synced folder in Finder.
+#[tauri::command]
+fn folder_sync_reveal(window: WebviewWindow, app: tauri::AppHandle, state: State<'_, SyncState>, id: String) -> Result<(), folder_sync::SyncError> {
+    require_app(&window).map_err(|message| folder_sync::SyncError { code: "forbidden", message })?;
+    let root = state.0.root(&id)?;
+    app.opener()
+        .open_path(root.to_string_lossy().into_owned(), None::<&str>)
+        .map_err(|_| folder_sync::SyncError { code: "sync_failed", message: "无法在 Finder 中显示".into() })
 }
 
 /// A modal alert on the main thread; returns the chosen button index.
@@ -1012,7 +1088,10 @@ fn main() {
             set_tray,
             update_status,
             update_check,
-            update_restart
+            update_restart,
+            folder_sync,
+            folder_sync_pick,
+            folder_sync_reveal
         ])
         .setup(|app| {
             // macOS preserves the installed Electron app's credential directory.
@@ -1023,10 +1102,16 @@ fn main() {
             #[cfg(not(windows))]
             let directory = app.path().data_dir()?.join("Panecast");
             app.manage(VaultState(Arc::new(Mutex::new(Vault::new(
-                directory,
+                directory.clone(),
                 Box::new(SystemKeyStore),
             )))));
             app.manage(Transport::new().map_err(std::io::Error::other)?);
+            let home = app.path().home_dir()?;
+            app.manage(SyncState(Arc::new(folder_sync::FolderSync::new(
+                directory.join("sync"),
+                app.path().app_cache_dir()?.join("sync-parts"),
+                home,
+            ))));
             let notification_app = app.handle().clone();
             app.notification().on_action(move |action| {
                 if action.action_id() != "tap" {

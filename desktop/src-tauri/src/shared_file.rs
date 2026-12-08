@@ -112,7 +112,7 @@ pub async fn download(url: url::Url, directory: &Path, name: &str) -> Result<Pat
 }
 
 /// Marks the file as downloaded, as a browser would, so Gatekeeper checks anything executable in it.
-fn quarantine(path: &Path) {
+pub(crate) fn quarantine(path: &Path) {
     #[cfg(target_os = "macos")]
     {
         let seconds = std::time::SystemTime::now()

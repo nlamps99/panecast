@@ -138,3 +138,17 @@ test('file tree calls reach their native commands with the given arguments only'
     { command: 'set_window_background', args: { color: '#f5f1e8' } },
   ]);
 });
+
+test('folder sync names folders by id and passes operations through', async () => {
+  const { bridge, calls } = setup(async () => null);
+  await bridge.folderSync('scan', { id: 'abc', exclude: ['node_modules'] });
+  await bridge.folderSync('roots');
+  await bridge.pickSyncFolder('选择要同步的文件夹');
+  await bridge.revealSyncFolder('abc');
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [
+    { command: 'folder_sync', args: { op: 'scan', args: { id: 'abc', exclude: ['node_modules'] } } },
+    { command: 'folder_sync', args: { op: 'roots', args: {} } },
+    { command: 'folder_sync_pick', args: { message: '选择要同步的文件夹' } },
+    { command: 'folder_sync_reveal', args: { id: 'abc' } },
+  ]);
+});

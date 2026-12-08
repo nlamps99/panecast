@@ -27,6 +27,7 @@ const ICONS = {
   wrap: { ios: 'text.alignleft', android: 'wrap_text', web: 'wrap_text' },
   folder: { ios: 'folder', android: 'folder', web: 'folder' },
   copy: { ios: 'doc.on.doc', android: 'content_copy', web: 'content_copy' },
+  sync: { ios: 'arrow.triangle.2.circlepath', android: 'sync', web: 'sync' },
 } as const satisfies Record<string, SymbolName>;
 
 export type IconName = keyof typeof ICONS;

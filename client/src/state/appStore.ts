@@ -31,6 +31,7 @@ import { moveComputers, movedBroker } from './brokerMove';
 import { TerminalActivityStore, type ActivityTarget } from '../session/terminalActivity';
 import { TerminalRepository, terminalCaches, forgetTerminalCaches } from '../session/terminalRepository';
 import { watchDesktopLifecycle, type WakeReason } from './desktopLifecycle';
+import { folderSync } from '../sync/store';
 
 export { PairingError } from './connect';
 
@@ -88,6 +89,8 @@ export class AppStore {
   private accountGeneration = 0;
   private computerWrites: Promise<void> = Promise.resolve();
   private watches = new Map<string, InboxWatch>();
+  /** Connections of their own for folder sync, to computers neither selected nor watched (shared windows). */
+  private syncChannels = new Map<string, ComputerChannel>();
   private stopLifecycle: (() => void) | null = null;
   private windowHidden = false;
   private keptAwake: boolean | null = null;
@@ -126,6 +129,14 @@ export class AppStore {
     // change; check the connections when it comes back instead.
     if (desktopBridge() && !this.stopLifecycle) {
       this.stopLifecycle = watchDesktopLifecycle({ onWake: (reason) => this.wake(reason), onHidden: (hidden) => this.setWindowHidden(hidden) });
+    }
+    // Folder sync runs in the desktop app, over these connections.
+    if (desktopBridge()) {
+      void folderSync.attach({
+        channel: (id) => this.syncChannel(id),
+        release: (id) => this.releaseSyncChannel(id),
+        computer: (id) => this.state.computers.computers.find((c) => c.id === id),
+      });
     }
   }
 
@@ -209,6 +220,37 @@ export class AppStore {
     void forgetTerminalCaches(computerId); void forgetWorkspaceCache(computerId);
     sessionMemory.forgetComputer(computerId);
     void keyboardProfiles().forgetComputer(computerId);
+    void folderSync.forgetComputer(computerId);
+  }
+
+  /**
+   * A connection to a paired computer for folder sync (sync/store.ts): the
+   * selected computer's, an inbox watch's, or one of its own for a shared
+   * window nobody watches. Null for a computer no longer paired.
+   */
+  syncChannel(computerId: string): RpcChannel | null {
+    const machine = this.state.machine;
+    if (machine?.computer?.id === computerId) return machine.channel;
+    const watch = this.watches.get(computerId);
+    if (watch) return watch.channel;
+    let own = this.syncChannels.get(computerId);
+    if (!own) {
+      const computer = this.state.computers.computers.find((c) => c.id === computerId);
+      if (!computer || this.state.phase === 'loading') return null;
+      own = createComputerChannel(computer, this.state.computers.transport?.[computerId] ?? 'auto', (message) => log(`[sync ${computer.name}] ${message}`)) ?? undefined;
+      if (!own) return null;
+      this.syncChannels.set(computerId, own);
+      own.start();
+    }
+    return own;
+  }
+
+  /** Drops folder sync's own connection to a computer once no pair needs it. */
+  releaseSyncChannel(computerId: string): void {
+    const own = this.syncChannels.get(computerId);
+    if (!own) return;
+    own.stop();
+    this.syncChannels.delete(computerId);
   }
 
   /** Forgets the current computer. */
@@ -279,6 +321,8 @@ export class AppStore {
     const channel = this.state.machine?.channel;
     if (isComputerChannel(channel)) channel.wake();
     for (const watch of this.watches.values()) watch.channel.wake();
+    for (const own of this.syncChannels.values()) own.wake();
+    folderSync.wake();
     this.state.machine?.activity?.setBackground(false);
     this.state.machine?.workspaces.setBackground(false);
     if (this.state.account && reason !== 'focus') void this.refreshAccount().catch(() => {});
@@ -521,6 +565,11 @@ export class AppStore {
   private syncWatches(): void {
     const desktop = desktopBridge() !== null;
     const selected = this.state.machine?.computer?.id ?? null;
+    // A sync connection of its own is dropped once another one reaches that computer, or it is gone.
+    for (const [id, channel] of [...this.syncChannels]) {
+      const computer = this.state.computers.computers.find((c) => c.id === id);
+      if (!computer || id === selected || (desktop && !computer.share) || !folderSync.uses(id)) { channel.stop(); this.syncChannels.delete(id); }
+    }
     const transport = this.state.computers.transport ?? {};
     const wanted = new Map(desktop && this.state.phase !== 'loading'
       ? this.state.computers.computers.filter((c) => c.id !== selected && !c.share).map((c) => [c.id, c] as const) : []);
@@ -628,7 +677,7 @@ export class AppStore {
   private setState(state: AppStoreState): void {
     const previous = this.state;
     this.state = state;
-    if (state.computers !== previous.computers || state.machine !== previous.machine || state.phase !== previous.phase) this.syncWatches();
+    if (state.computers !== previous.computers || state.machine !== previous.machine || state.phase !== previous.phase) { this.syncWatches(); folderSync.refresh(); }
     for (const listener of this.listeners) listener();
   }
 }

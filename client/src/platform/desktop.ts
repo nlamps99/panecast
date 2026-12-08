@@ -53,6 +53,12 @@ export type DesktopBridge = {
   setTray?(model: TrayModel | null): Promise<void>;
   /** Mac: seconds since the keyboard or mouse was last used anywhere on this computer; null where unknown. */
   idleSeconds?(): Promise<number | null>;
+  /** Mac: folder sync on this computer (sync/sides.ts): an operation on a folder named by id (folder_sync.rs). */
+  folderSync?(op: string, args?: Record<string, unknown>): Promise<unknown>;
+  /** Mac: the folder panel; resolves with the chosen folder's `{id, path}`, or null when cancelled. */
+  pickSyncFolder?(message: string): Promise<unknown>;
+  /** Mac: shows a synced folder in Finder. */
+  revealSyncFolder?(id: string): Promise<void>;
   /** Mac: a terminal chosen in the status item's menu, by the id the model gave it; the window is already back. */
   onTray?(listener: (id: string) => void): () => void;
 };

@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
+import { realpath } from 'node:fs/promises';
 import { RpcError } from '../tmux.mjs';
 // A namespace import: gateways older than batched input have no inputItems.
 import * as relayServer from '../server.mjs';
@@ -9,6 +10,7 @@ import { scoped, scopeResult } from './ids.mjs';
 import { SHARE_MAX_TERMINALS, sharesDirectory, shareTerminalCommand, shareTerminals } from './share.mjs';
 import { listShareDirectory, listShareFiles, MAX_UPLOAD_BYTES, mimeFor, readShareFile, saveUpload, saveUploadChunk } from './share-files.mjs';
 import { TASK_AGENTS } from './share-tasks.mjs';
+import { SyncFolder, guestSyncWorker, syncDirectories, syncDispatch, syncInfo } from './folder-sync.mjs';
 import { shareViewports } from './share-viewport.mjs';
 
 /**
@@ -305,7 +307,7 @@ export class GuestSession extends HubSession {
     const own = this.target(share);
     if (method === 'relay.info') {
       const info = { backend: 'hub', protocol_version: 1, sources: [this.info(share)], share: { id: share.id, name: share.name, workspace_id: own.workspace_id, surface_id: own.surface_id,
-        max_terminals: SHARE_MAX_TERMINALS, ...(share.terminals_locked === true ? { terminals_locked: true } : {}), files: { list: true, tree: true, read: true, links: Boolean(this.fileLinks), upload: true }, ...(share.full === true ? { full: true } : {}), ...(share.network === 'open' ? { network: 'open' } : {}),
+        max_terminals: SHARE_MAX_TERMINALS, ...(share.terminals_locked === true ? { terminals_locked: true } : {}), files: { list: true, tree: true, read: true, links: Boolean(this.fileLinks), upload: true, ...(process.platform === 'darwin' ? { sync: true } : {}) }, ...(share.full === true ? { full: true } : {}), ...(share.network === 'open' ? { network: 'open' } : {}),
         ...(share.tasks === true && this.tasks ? { tasks: true, task_agents: TASK_AGENTS } : {}) } };
       if (p.source_id !== undefined || p.workspace_id !== undefined || p.surface_id !== undefined) {
         this.check(p, own);
@@ -386,6 +388,9 @@ export class GuestSession extends HubSession {
       // Relative to the shared folder, where Claude runs: a message starting with an absolute path would read as a / command.
       return { path: `./${saved.filename}`, filename: saved.filename, size: data.length, bytes: data.length, mime_type: mimeFor(saved.filename) };
     }
+    // Folder sync of the shared directory, nothing else (folder-sync.mjs).
+    if (method === 'sync.info') return syncInfo(await this.syncFolder(share), { name: share.name });
+    if (method.startsWith('sync.')) return syncDispatch(method, p, await this.syncFolder(share));
     if (!TARGETED.has(method)) throw forbidden();
     this.check(p, own);
     // Apps up to 0.2.17 name only the terminal here. Refusing that kept the old
@@ -421,6 +426,15 @@ export class GuestSession extends HubSession {
   uploadParts(share) {
     if (!/^[\w-]{1,80}$/.test(share.id)) throw new RpcError('upload_failed', '分享编号无效');
     return join(sharesDirectory(this.config), share.id, 'uploads');
+  }
+
+  /** The shared directory as a guest syncs it: chunks in the gateway's folder for the share. */
+  async syncFolder(share) {
+    if (!/^[\w-]{1,80}$/.test(share.id)) throw new RpcError('sync_failed', '分享编号无效');
+    let root;
+    try { root = await realpath(share.directory); } catch { throw new RpcError('not_found', '分享目录不存在'); }
+    return new SyncFolder({ root, guest: true, parts: join(sharesDirectory(this.config), share.id, 'sync-parts'), trash: syncDirectories(this.config.state_directory, 'guest').trash,
+      worker: guestSyncWorker(share.id) });
   }
 
   /** Whether the shared terminal takes `terminal.paste`, asked once per connection. */

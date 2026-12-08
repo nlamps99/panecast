@@ -26,6 +26,7 @@ import { ProjectBrowser } from './ProjectBrowser';
 import { SharedFilesBar, SharedFilesSheet } from './SharedFiles';
 import { SharedFilesStore } from '../session/sharedFiles';
 import { FileTreeStore, projectSource, shareSource, type FileSource } from '../session/fileTree';
+import { FolderSyncPanel, folderSyncAvailable, useFolderSyncSummary } from './FolderSyncPanel';
 import { fileName } from '../session/filePreview';
 import { FileTabsStore, type FileTab } from '../session/fileTabs';
 import { FilePreview } from './FilePreview';
@@ -114,6 +115,10 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
   const [targetError, setTargetError] = useState<string | null>(null);
   const [pickAttempt, setPickAttempt] = useState(0);
   const [projectOpen, setProjectOpen] = useState(false);
+  // 文件夹同步 (Mac app): the button right of 文件 and its panel.
+  const [syncOpen, setSyncOpen] = useState(false);
+  const syncAvailable = useMemo(() => folderSyncAvailable(), []);
+  const syncSummary = useFolderSyncSummary(machine.computer?.id ?? null);
   // A window someone shared: its folder's files open with this device's own apps.
   const shared = Boolean(machine.computer?.share);
   const sharedFiles = useMemo(() => shared ? new SharedFilesStore(channel) : null, [shared, channel]);
@@ -404,6 +409,10 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
           {!chat ? <HeaderButton icon="copy" onPress={() => { terminalView.current?.openOutput(); refocusSoon(); }} label="复制终端输出" title="复制输出" /> : null}
           {target ? <HeaderButton icon="folder" active={treeOpen} onPress={() => { setPrefs({ desktopFilesPanel: !treeOpen }); refocusSoon(); }}
             label={treeOpen ? '关闭文件栏' : shared ? '显示分享目录里的文件' : '显示终端所在目录的文件'} title={treeOpen ? '关闭文件栏' : shared ? '分享目录里的文件' : '文件'} /> : null}
+          {machine.computer && syncAvailable ? <View testID="folder-sync-button">
+            <HeaderButton icon="sync" active={syncOpen} onPress={() => setSyncOpen(true)} label="文件夹同步" title={syncSummary.text ?? '文件夹同步：和这台 Mac 上的文件夹保持一样'} />
+            {syncSummary.color ? <View pointerEvents="none" style={[styles.syncDot, { backgroundColor: syncSummary.color }]} /> : null}
+          </View> : null}
         </View>
       </View>
       {target && actionError ? <Text style={styles.actionError} numberOfLines={2}>{actionError}</Text> : null}
@@ -527,6 +536,7 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
           onKeep={(file) => { if (fileTabs && files) fileTabs.open(file, files.tree.source, { pin: true }); }} /> : null}
       </View> : mainColumn}
       {sharedFiles ? <SharedFilesSheet store={sharedFiles} visible={filesOpen} onClose={() => setFilesOpen(false)} /> : null}
+      {syncOpen && machine.computer ? <FolderSyncPanel computer={machine.computer} channel={channel} target={target ?? null} onClose={() => { setSyncOpen(false); refocusSoon(); }} /> : null}
       {projectOpen && target ? <ProjectBrowser key={`${machine.computer?.id}:${target.surfaceId}`} target={target} channel={channel} onClose={() => setProjectOpen(false)} /> : null}
       {tabMenu.element}
       {terminalRename.element}
@@ -634,6 +644,7 @@ const SEGMENT_SLOP = { top: 7, bottom: 7 };
 const CHIP_SLOP = { top: 4, bottom: 4 };
 
 const styles = StyleSheet.create({
+  syncDot: { position: 'absolute', right: 4, top: 4, width: 7, height: 7, borderRadius: 4, borderWidth: 1, borderColor: colors.surface },
   layout: { flex: 1, flexDirection: 'row', backgroundColor: colors.canvas },
   presentation: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: colors.surfaceSunken },
   presentationTab: { borderRadius: 7, paddingHorizontal: 16, paddingVertical: 7 }, presentationSelected: { backgroundColor: colors.surfaceRaised },

@@ -132,7 +132,7 @@ test('a guest sees one source, one workspace and one terminal', async (t) => {
   assert.deepEqual(sources.sources.map((s) => [s.id, s.name, s.status, s.capabilities.create]), [['cmux', '论文', 'online', false]]);
   assert.equal(JSON.stringify(sources).includes('upstream-secret'), false);
   const info = await relay.call('g', 'relay.info');
-  assert.deepEqual(info.share, { id: 's1', name: '论文', ...own, max_terminals: 5, files: { list: true, tree: true, read: true, links: true, upload: true } });
+  assert.deepEqual(info.share, { id: 's1', name: '论文', ...own, max_terminals: 5, files: { list: true, tree: true, read: true, links: true, upload: true, ...(process.platform === 'darwin' ? { sync: true } : {}) } });
   const { windows } = await relay.call('g', 'window.list');
   assert.equal(windows.length, 1);
   const listing = await relay.call('g', 'workspace.list', { window_id: windows[0].id });
@@ -477,6 +477,42 @@ test('a guest lists, links and uploads files of the shared directory only', asyn
   const viaLink = await relay.call('g', 'file.upload', { ...own, filename: 'key.txt', data_base64: 'aGk=' });
   assert.equal(viaLink.path, './key (2).txt', 'an existing link is never written through');
   assert.equal(await readFile(join(outside, 'id_rsa'), 'utf8'), 'secret');
+});
+
+test('a guest syncs the shared directory only, whatever root it names', { skip: process.platform !== 'darwin' }, async (t) => {
+  const outside = await realpath(await mkdtemp(join(tmpdir(), 'panecast-outside-'))); t.after(() => rm(outside, { recursive: true, force: true }));
+  const folder = await realpath(await mkdtemp(join(tmpdir(), 'panecast-shared-'))); t.after(() => rm(folder, { recursive: true, force: true }));
+  await writeFile(join(outside, 'id_rsa'), 'secret');
+  await writeFile(join(folder, '论文.docx'), 'paper');
+  await mkdir(join(folder, '.claude')); await writeFile(join(folder, '.claude', 'settings.json'), '{}');
+  await symlink(outside, join(folder, 'home'));
+  const { relay } = await setup(t, [{ ...SHARE, directory: folder }]);
+  relay.open('g', 'guest-a', { share_id: 's1' });
+  const info = await relay.call('g', 'sync.info', {});
+  assert.equal(info.protocol, 1);
+  const scan = await relay.call('g', 'sync.scan', { root: outside });
+  assert.equal(scan.root, folder);
+  // The link is listed as a link (never followed); hidden folders are not listed at all.
+  assert.deepEqual(scan.entries.map((e) => [e.path, e.link === true]).sort(), [['home', true], ['论文.docx', false]]);
+  const written = await relay.call('g', 'sync.write', { root: outside, path: '笔记.md', upload_id: 'guest-upload-1', offset: 0,
+    data_base64: Buffer.from('notes').toString('base64'), done: true, size: 5, mtime_ms: 1_700_000_000_000, expect: null });
+  assert.deepEqual(written, { size: 5, mtime_ms: 1_700_000_000_000 });
+  assert.equal(await readFile(join(folder, '笔记.md'), 'utf8'), 'notes');
+  await assert.rejects(relay.call('g', 'sync.write', { path: 'home/id_rsa', upload_id: 'guest-upload-2', offset: 0, data_base64: Buffer.from('x').toString('base64'),
+    done: true, size: 1, mtime_ms: 1, expect: null }), { code: 'forbidden' });
+  await assert.rejects(relay.call('g', 'sync.read', { path: '.claude/settings.json', offset: 0, length: 10, expect: { size: 2, mtime_ms: 0 } }), { code: 'forbidden' });
+  assert.deepEqual(await readdir(outside), ['id_rsa']);
+});
+
+test('the owner syncs a folder named by its path, beside typing', async (t) => {
+  const { relay, directory } = await setup(t);
+  const folder = join(await realpath(directory), 'project');
+  await mkdir(folder); await writeFile(join(folder, 'a.txt'), 'a');
+  relay.open('o', 'owner-phone');
+  await assert.rejects(relay.call('o', 'sync.scan', { root: '/' }), (error) => ['forbidden', 'invalid_params'].includes(error.code));
+  // The test folder is outside this user's home: the hub refuses it as it would any such folder.
+  await assert.rejects(relay.call('o', 'sync.scan', { root: folder }), { code: 'forbidden' });
+  assert.equal((await relay.call('o', 'sync.info', {})).protocol, 1);
 });
 
 test('a guest browses the shared directory one folder at a time and nothing outside it', async (t) => {

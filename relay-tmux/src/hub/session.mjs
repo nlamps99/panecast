@@ -6,6 +6,7 @@ import { realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { readShareFile } from './share-files.mjs';
+import { SyncFolder, ownerSyncRoot, syncDirectories, syncDispatch, syncInfo } from './folder-sync.mjs';
 import { TERMINAL_TYPES, terminalBackend } from './registry.mjs';
 import { TerminalConversationReader, localConversationSource } from './terminal-conversation.mjs';
 import { shareConversationBinding } from './share-binding.mjs';
@@ -190,6 +191,12 @@ export class HubSession extends RelaySession {
       return result;
     }
     if (method === 'terminal.conversation.batch') return this.conversationBatch(p);
+    // Folder sync (folder-sync.mjs): any folder of the owner's, named by its absolute path.
+    if (method === 'sync.info') return syncInfo(null, { home: homedir() });
+    if (method.startsWith('sync.')) {
+      const { parts, trash } = syncDirectories(this.config.state_directory, 'owner');
+      return syncDispatch(method, p, new SyncFolder({ root: await ownerSyncRoot(p.root), parts, trash }));
+    }
     // A path as programs print it (absolute or ~/…), from the terminal's output.
     if ((method === 'project.read' || method === 'project.file.link') && typeof p.path === 'string' && (p.path.startsWith('/') || p.path.startsWith('~/'))) return this.projectFileAnywhere(method, p);
     if (method === 'project.file.link') return this.projectFileLink(p);

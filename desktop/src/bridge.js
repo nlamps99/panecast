@@ -82,6 +82,10 @@
     downloadFile: (url, name) => invoke('download_shared_file', { url, name }),
     quickLook: path => invoke('quick_look', { path }),
     readTextFile: path => invoke('read_text_file', { path }),
+    // Folder sync on this Mac (folder_sync.rs): folders are named by the id the panel or `create` gave them.
+    folderSync: (op, args) => invoke('folder_sync', { op, args: args ?? {} }),
+    pickSyncFolder: message => invoke('folder_sync_pick', { message: String(message ?? '') }),
+    revealSyncFolder: id => invoke('folder_sync_reveal', { id }),
     setWindowBackground: color => invoke('set_window_background', { color }),
     onNotification: listener => {
       let disposed = false, unsubscribe;

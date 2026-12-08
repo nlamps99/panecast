@@ -35,6 +35,9 @@
   const fail = (code, message) => Object.assign(new Error(message), { code });
   async function rpc(method, params) {
     calls.push({ method, params });
+    // Other fixtures (folder-sync) answer their own methods first.
+    const extra = window.__fixtureRpc?.(method, params);
+    if (extra !== undefined) return extra;
     if (method === 'relay.info') return guest ? { backend: 'hub', protocol_version: 1, sources: [], share: { id: 's', name: '叶子分享', workspace_id: 'w-a', surface_id: 'a', files: { list: true, tree: true, links: true, upload: true } } } : { backend: 'hub' };
     if (method === 'window.list') return { windows: [{ id: 'window', ref: 'window:1', workspace_count: 1, key: true }] };
     if (method === 'workspace.list') return { window_id: 'window', workspaces: [{ id: 'w-a', title: '项目 A', index: 0, ...(guest ? { access: 'shared' } : {}) }] };

@@ -144,7 +144,8 @@ export class RelaySession {
   /** Starts a read or a slow transfer beside the ordered lane; false for everything else. */
   aside(request) {
     const method = request?.method;
-    const lane = CONCURRENT_READS.has(method) ? 'reads' : SLOW_REQUESTS.has(method) ? 'slow' : null;
+    // Folder sync (hub/folder-sync.mjs) moves files a chunk at a time, in a lane of its own beside typing.
+    const lane = CONCURRENT_READS.has(method) ? 'reads' : SLOW_REQUESTS.has(method) ? 'slow' : typeof method === 'string' && method.startsWith('sync.') ? 'sync' : null;
     if (!lane) return false;
     void this.concurrently(() => this.handle(request), lane).catch(() => this.close());
     return true;
@@ -152,7 +153,7 @@ export class RelaySession {
   async concurrently(run, lane = 'reads') {
     this.lanes ??= {};
     const state = this.lanes[lane] ??= { running: 0, waiters: [] };
-    if (state.running >= (lane === 'slow' ? MAX_SLOW_REQUESTS : MAX_CONCURRENT_READS)) await new Promise((resolve) => state.waiters.push(resolve));
+    if (state.running >= (lane === 'reads' ? MAX_CONCURRENT_READS : MAX_SLOW_REQUESTS)) await new Promise((resolve) => state.waiters.push(resolve));
     state.running++;
     try { return await run(); } finally { state.running--; state.waiters.shift()?.(); }
   }
