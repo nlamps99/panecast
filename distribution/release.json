@@ -260,38 +260,38 @@
     }
   ],
   "desktop": {
-    "version": "0.2.29",
+    "version": "0.2.30",
     "platform": "macOS",
     "architecture": "arm64",
     "framework": "Tauri 2",
-    "file": "panecast-desktop-0.2.29-mac-arm64.dmg",
-    "size": 4768023,
-    "sha256": "08c9399442461d2e3d81057f5fab501cf44fc890afc20b0cf0860e0d7cb7564c",
+    "file": "panecast-desktop-0.2.30-mac-arm64.dmg",
+    "size": 4860207,
+    "sha256": "2030b683eb22f4d904bd77c675e32b2fdf429e70492bc08b14212af6911ce516",
     "archive": {
-      "file": "panecast-desktop-0.2.29-mac-arm64.zip",
-      "size": 4493541,
-      "sha256": "0a14c652d03c7c4e60fcb7a08c1d35c3c284ead1ec23895ce90e3e2625d9f6e6"
+      "file": "panecast-desktop-0.2.30-mac-arm64.zip",
+      "size": 4584550,
+      "sha256": "093b3784ed6575f741fbd5aef7b0b51c6a8ca232ded4de6db3bf6e60b92b55e6"
     },
     "installer": {
-      "file": "install-desktop-0.2.29-mac-arm64.sh",
+      "file": "install-desktop-0.2.30-mac-arm64.sh",
       "size": 5632,
-      "sha256": "7fd7d48c75d4db2d0e11ee0e5f9c4398c35d75fde7f6c7ffd59ee8519dd0b053"
+      "sha256": "80049abb2437c3352ea56af830565d1f11727f827e252ee938b33c830407e337"
     },
     "update": {
-      "file": "panecast-desktop-0.2.29-mac-arm64.app.tar.gz",
-      "size": 4491336,
-      "sha256": "5280e62358345947a878c22ae1b5a0914e5a742a734a202e392a02863e81a9fc",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaXBkTnBZNVRxQ1pzU1hrcDFxaXlZZXdOLzZLV3ptY2p4WHVlZnlOMkJFZ2hKUFRSeTVvZGNNSncxdG1uaklHRnZmbEVxTlBoUXdjR1JEamI4bWJCajI1VFJ0MXQ5a1F3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NjM3NjYyCWZpbGU6cGFuZWNhc3QtZGVza3RvcC0wLjIuMjktbWFjLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjIuMjkKUXNob3pZMzZaVlZIMHNMdllQQThETTJPUENuakNzUHUvT1NGOWc0QXpSWlRwcmg4eG45eHJtcEYvR3JMZUNZUzU4bXpTZ0JxeDRIREtOdkpzTjFwQ1E9PQo="
+      "file": "panecast-desktop-0.2.30-mac-arm64.app.tar.gz",
+      "size": 4577280,
+      "sha256": "2ecfdf29a60be9a21ac127dc5aaf3a7671fecdf362dfc7c89620bf1cff120921",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaXBkTnBZNVRxQ2F4OGc4eDJzaUpFL0pFdWFLd2tHbThGMjl5NUNJMjBxOVMwUEQ4Lzg2bVhSSjlBRWZLTzVWR2FRTUUrWWFENmNiNHZ2My96dGQvQUcwcUdmc0pzcXdjPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzMxMzgyCWZpbGU6cGFuZWNhc3QtZGVza3RvcC0wLjIuMzAtbWFjLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjIuMzAKR1ZOZGlXa0l0VHJpTzQ0S3RUZ052cC8vVm1RU1NaVnR0eHM1QVV3Mis4VktiWnFxSkhCNkxySGRnK0NkTkV6NDIzanBxYTlEVW1TdDRGbW40NzlUQUE9PQo="
     },
     "minimumMacOS": "13.0",
-    "date": "2026-12-07",
+    "date": "2026-12-08",
     "notarized": false,
-    "sourceCommit": "14cf332af46107f2587bbd4f8c5b5da4e893230e",
+    "sourceCommit": "67b6c864a54afffce124e58eb41a04818ac22357",
     "notes": [
+      "新增文件夹同步（右上角的同步按钮）：这台 Mac 上的一个文件夹和终端所在电脑上的文件夹自动保持一样，大文件不同步；删掉的文件移到废纸篓，两边都改了就两份都留；分享窗口也能同步分享目录",
       "纯净模式底部显示终端的状态：Claude 干活时显示它自己的进度（用时、tokens），空闲时显示「❯ 等待输入」和当前模式，Claude 退出后显示 shell 提示符",
       "你在用电脑时，手机不再跟着响：做完的结果只在电脑上提醒；Claude 问你的问题如果你离开时还没回答，才推到手机",
-      "有新结果的终端显示蓝点，等你回答的显示问号；⌘K 快速打开终端，⌘J 跳到下一个等你处理的终端；菜单栏显示正在运行、新结果和提问的数量",
-      "Claude 接着干活或做完后，之前的提问自动算已回答，「待处理」不再一直挂着"
+      "有新结果的终端显示蓝点，等你回答的显示问号；⌘K 快速打开终端，⌘J 跳到下一个等你处理的终端；菜单栏显示正在运行、新结果和提问的数量"
     ]
   },
   "windows": {
