@@ -145,6 +145,49 @@ export async function openInside(root, path, { owner = false } = {}) {
   }
 }
 
+const MAX_FIND_ENTRIES = 20_000;
+
+/**
+ * A relative path as a terminal printed it, from wherever the program there
+ * stood (Claude often works in a subfolder and prints `./name.html`): the
+ * file under `root` whose path ends the same way, the newest if several.
+ * Hidden folders, links and tool folders are not searched; null when none.
+ */
+export async function findInside(root, path) {
+  const wanted = String(path).replace(/^(\.\/)+/, '');
+  if (!wanted || isAbsolute(wanted) || wanted.split('/').some((part) => !part || part === '..' || part === '.')) return null;
+  let base;
+  try { base = await realpath(root); } catch { return null; }
+  const queue = [{ directory: base, path: '', level: 0 }];
+  let scanned = 0, best = null;
+  while (queue.length && scanned < MAX_FIND_ENTRIES) {
+    const { directory, path: folder, level } = queue.shift();
+    let entries;
+    try { entries = await readdir(directory, { withFileTypes: true }); } catch { continue; }
+    for (const entry of entries) {
+      if (++scanned > MAX_FIND_ENTRIES) break;
+      if (entry.name.startsWith('.') || SKIP.has(entry.name)) continue;
+      const child = folder ? `${folder}/${entry.name}` : entry.name;
+      if (entry.isDirectory()) { if (level < 12) queue.push({ directory: join(directory, entry.name), path: child, level: level + 1 }); continue; }
+      if (!entry.isFile() || (child !== wanted && !child.endsWith(`/${wanted}`))) continue;
+      const info = await lstat(join(directory, entry.name)).catch(() => null);
+      if (info?.isFile() && (!best || info.mtimeMs > best.mtime)) best = { path: child, mtime: info.mtimeMs };
+    }
+  }
+  return best?.path ?? null;
+}
+
+/** openInside, and for a relative path not found where it says, the file findInside finds. */
+async function openPrinted(root, path, { owner = false } = {}) {
+  try { return await openInside(root, path, { owner }); }
+  catch (error) {
+    if (error?.code !== 'not_found' || typeof path !== 'string' || isAbsolute(path) || path.startsWith('~')) throw error;
+    const found = await findInside(root, path);
+    if (!found) throw error;
+    return openInside(root, found, { owner });
+  }
+}
+
 async function readAll(handle, size) {
   const data = Buffer.alloc(size + 1);
   let offset = 0;
@@ -168,7 +211,7 @@ const PREVIEW_TYPES = { bmp: 'image/bmp', ico: 'image/x-icon', avif: 'image/avif
  * `owner`: see openInside.
  */
 export async function readShareFile(root, path, { owner = false } = {}) {
-  const opened = await openInside(root, path, { owner });
+  const opened = await openPrinted(root, path, { owner });
   try {
     if (opened.info.size > MAX_READ_BYTES) throw new RpcError('too_large', `文件超过 ${MAX_READ_BYTES / 1024 / 1024} MB，请下载后查看`);
     const data = await readAll(opened.handle, opened.info.size);
@@ -195,7 +238,7 @@ export class ShareFileLinks {
 
   /** `owner`: see openInside. */
   async link(root, path, { owner = false } = {}) {
-    const opened = await openInside(root, path, { owner });
+    const opened = await openPrinted(root, path, { owner });
     const { info } = opened;
     let closeHere = true;
     try {

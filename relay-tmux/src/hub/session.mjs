@@ -200,6 +200,13 @@ export class HubSession extends RelaySession {
     // A path as programs print it (absolute or ~/…), from the terminal's output.
     if ((method === 'project.read' || method === 'project.file.link') && typeof p.path === 'string' && (p.path.startsWith('/') || p.path.startsWith('~/'))) return this.projectFileAnywhere(method, p);
     if (method === 'project.file.link') return this.projectFileLink(p);
+    // A relative path from the terminal's folder; one the program printed from a subfolder is found there too (share-files.mjs).
+    if (method === 'project.read' && typeof p.path === 'string' && p.path && this.localProjectSource(p)) {
+      if (p.path.length > 4096 || p.path.includes('\0') || p.path.split(/[\\/]/).includes('..')) throw new RpcError('invalid_params', '文件路径无效');
+      const { root } = await this.dispatch('project.list', { source_id: p.source_id, workspace_id: p.workspace_id, surface_id: p.surface_id, path: '' });
+      if (typeof root !== 'string' || !root.startsWith('/')) throw new RpcError('not_found', '终端没有提供项目目录');
+      return readShareFile(root, p.path, { owner: true });
+    }
     if (!READS.has(method) && !WRITES.has(method)) throw new RpcError('method_not_found', '统一网关不支持这个操作');
     if (method === 'window.list') {
       const lists = await Promise.all(this.terminals().map(async (source) => {
@@ -313,6 +320,14 @@ export class HubSession extends RelaySession {
    * project.read carries at most 4 MB in the reply. Only for terminals of this
    * computer, whose folder the hub reads itself.
    */
+  /** Whether the terminal's files are on this computer, where the hub reads them itself. */
+  localProjectSource(p) {
+    const { source: id } = targetParams(p);
+    if (!id || !p.workspace_id || !p.surface_id) return false;
+    const source = this.registry.sources.get(id);
+    return Boolean(source && (TERMINAL_TYPES.includes(source.config.type) || (source.config.type === 'cmux' && localConversationSource(source.config.url))));
+  }
+
   async projectFileLink(p) {
     if (!this.fileLinks) throw new RpcError('file_links_unavailable', '这台电脑没有配置中转服务器，不能发送文件');
     const { source: id } = targetParams(p);

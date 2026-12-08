@@ -162,3 +162,26 @@ test('a guest upload lands as a new file', async (t) => {
   assert.deepEqual([saved.filename, again.filename], ['a.txt', 'a (2).txt']);
   assert.equal(await readFile(saved.path, 'utf8'), 'one');
 });
+
+test('a path printed from a subfolder is found there, the newest if several', async (t) => {
+  const { root, outside } = await folder(t);
+  await mkdir(join(root, '请确认您是本人_公众号版'));
+  await writeFile(join(root, '请确认您是本人_公众号版', '第一篇_四个人.html'), '<h1>第一篇</h1>');
+  const read = await readShareFile(root, './第一篇_四个人.html');
+  assert.equal(read.path, '请确认您是本人_公众号版/第一篇_四个人.html');
+  assert.equal(read.text, '<h1>第一篇</h1>');
+  // Where the path itself leads wins; among several elsewhere, the newest.
+  await mkdir(join(root, 'old')); await writeFile(join(root, 'old', 'draft.md'), 'old');
+  await mkdir(join(root, 'new')); await writeFile(join(root, 'new', 'draft.md'), 'new');
+  await utimes(join(root, 'old', 'draft.md'), new Date(1_000_000), new Date(1_000_000));
+  assert.equal((await readShareFile(root, 'draft.md')).text, 'new');
+  await writeFile(join(root, 'draft.md'), 'top');
+  assert.equal((await readShareFile(root, './draft.md')).text, 'top');
+  // Never through links or hidden folders, never outside, never for absolute paths.
+  await writeFile(join(outside, 'secret.md'), 'secret');
+  await symlink(outside, join(root, 'home'));
+  await mkdir(join(root, '.claude')); await writeFile(join(root, '.claude', 'hidden.md'), 'hidden');
+  await assert.rejects(readShareFile(root, 'secret.md'), { code: 'not_found' });
+  await assert.rejects(readShareFile(root, 'hidden.md'), { code: 'not_found' });
+  await assert.rejects(readShareFile(root, '../secret.md'), (error) => ['not_found', 'forbidden'].includes(error.code));
+});

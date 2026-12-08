@@ -84,6 +84,12 @@ export class FilePreviewStore {
       if (file.size !== undefined && file.size > READ_MAX) { await this.showLarge(file, kind, generation); return; }
       const read = await this.source.read(file.path);
       if (generation !== this.generation) return;
+      // A printed path the gateway found in a subfolder: the buttons (Finder, open, download) use where it really is.
+      const relative = file.path.replace(/^\.\//, '');
+      if (read.path && read.path !== relative && !file.path.startsWith('/') && !file.path.startsWith('~/')) {
+        const local = file.local?.endsWith(`/${relative}`) ? `${file.local.slice(0, -relative.length)}${read.path}` : file.local;
+        this.set({ file: { ...file, path: read.path, local } });
+      }
       // Text over 512 KB comes as bytes only.
       const text = read.text ?? (kind !== 'image' ? decodeText(read.data_base64) : undefined);
       let content: PreviewContent;

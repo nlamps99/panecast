@@ -95,4 +95,12 @@ describe('file preview', () => {
     expect(fetchedCopy(a, 'k', 200_000)).toBeNull();
     expect(fetchedCopy(b, 'k', 2000)).toBeNull();
   });
+
+  it('takes up where the gateway found a printed path, for its buttons too', async () => {
+    const found = { ...file('<h1>第一篇</h1>', '<h1>第一篇</h1>'), path: '请确认您是本人_公众号版/第一篇_四个人.html' };
+    const store = new FilePreviewStore(source(async () => found));
+    await store.show({ path: '第一篇_四个人.html', name: '第一篇_四个人.html', local: '/Users/me/分享/第一篇_四个人.html' });
+    expect(store.getState().content).toEqual({ kind: 'html', html: '<h1>第一篇</h1>' });
+    expect(store.getState().file).toMatchObject({ path: '请确认您是本人_公众号版/第一篇_四个人.html', local: '/Users/me/分享/请确认您是本人_公众号版/第一篇_四个人.html' });
+  });
 });

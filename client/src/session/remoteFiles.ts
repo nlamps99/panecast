@@ -24,7 +24,8 @@ export type RemoteListing = {
   /** An older shared computer lists only its newest files, without folders. */
   flat: boolean;
 };
-export type ProjectFile = { name: string; mime_type: string; size: number; data_base64: string; text?: string };
+/** `path`: where the gateway found it, relative to the folder, when it says (a printed path found in a subfolder). */
+export type ProjectFile = { name: string; mime_type: string; size: number; data_base64: string; text?: string; path?: string };
 
 /** `project.read` answers with the whole file up to this size. */
 export const READ_MAX_BYTES = 4 * 1024 * 1024;
@@ -37,7 +38,8 @@ export function parseProjectFile(value: unknown): ProjectFile {
   if (!value || typeof value !== 'object') throw new Error('文件响应格式不正确');
   const v = value as Partial<ProjectFile>;
   if (typeof v.name !== 'string' || typeof v.mime_type !== 'string' || typeof v.size !== 'number' || typeof v.data_base64 !== 'string' || v.data_base64.length > 6 * 1024 * 1024) throw new Error('文件过大或格式不正确');
-  return { name: v.name || 'download', mime_type: v.mime_type, size: v.size, data_base64: v.data_base64, ...(typeof v.text === 'string' ? { text: v.text } : {}) };
+  const path = typeof v.path === 'string' && v.path && !v.path.startsWith('/') && !v.path.split('/').includes('..') ? v.path : undefined;
+  return { name: v.name || 'download', mime_type: v.mime_type, size: v.size, data_base64: v.data_base64, ...(typeof v.text === 'string' ? { text: v.text } : {}), ...(path ? { path } : {}) };
 }
 
 const joinPath = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
