@@ -27,6 +27,7 @@ export function folderSyncAvailable(): boolean {
 }
 
 const SIZE_CHOICES = [5, 20, 50, 100];
+const SPEED_CHOICES: [number, string][] = [[256 * 1024, '256 KB/s'], [512 * 1024, '512 KB/s'], [1024 * 1024, '1 MB/s'], [2 * 1024 * 1024, '2 MB/s'], [0, '不限']];
 const tilde = (path: string) => path.replace(/^\/Users\/[^/]+(?=\/|$)/, '~');
 const lastPart = (path: string) => path.replace(/\/+$/, '').split('/').pop() || path;
 const megabytes = (bytes: number) => bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(bytes >= 10 * 1024 * 1024 ? 0 : 1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -45,11 +46,31 @@ export function pairLine(status: PairStatus | undefined, pair: SyncPair): { text
   }
   if (status.phase === 'offline') return { text: '没有连上电脑，连上后继续', tone: 'quiet' };
   if (status.phase === 'error') return { text: status.message ?? '同步出错了', tone: 'bad' };
-  if (status.current) return { text: `${status.current.direction === 'up' ? '上传' : '下载'} ${lastPart(status.current.path)}（${megabytes(status.current.done)} / ${megabytes(status.current.total)}）`, tone: 'busy' };
+  const p = status.progress;
+  if (p) {
+    const bytes = p.bytesTotal >= 1024 * 1024 ? ` · ${megabytes(Math.min(p.bytesDone, p.bytesTotal))} / ${megabytes(p.bytesTotal)}` : '';
+    return { text: `${p.first ? '首次同步' : '正在同步'}：${Math.min(p.done, p.total)} / ${p.total} 项${bytes}${timeLeft(p)}`, tone: 'busy' };
+  }
   if (status.phase === 'syncing') return { text: `正在同步，还有 ${status.remaining} 项`, tone: 'busy' };
   if (status.errors.length) return { text: `${status.errors.length} 个文件没能同步`, tone: 'warn' };
   return { text: `已同步 ${status.files} 个文件${status.lastSyncedAt ? ` · ${clock(status.lastSyncedAt)}` : ''}`, tone: 'ok' };
 }
+
+type Progress = NonNullable<PairStatus['progress']>;
+const seconds = (p: Progress) => (Date.now() - p.startedAt) / 1000;
+
+/** 「大约还要 2 分钟」, from the pace so far (bytes when the round copies much, else items); nothing in the first seconds. */
+export function timeLeft(p: Progress): string {
+  const elapsed = seconds(p);
+  if (elapsed < 3) return '';
+  const left = p.bytesTotal >= 256 * 1024 && p.bytesDone > 0 ? (p.bytesTotal - p.bytesDone) / (p.bytesDone / elapsed)
+    : p.done > 0 ? (p.total - p.done) / (p.done / elapsed) : NaN;
+  if (!Number.isFinite(left) || left < 1) return '';
+  return left < 60 ? ` · 大约还要 ${Math.round(left)} 秒` : left < 3600 ? ` · 大约还要 ${Math.round(left / 60)} 分钟` : ` · 大约还要 ${(left / 3600).toFixed(1)} 小时`;
+}
+
+/** The round's share done: bytes when it copies much, else items. */
+const fraction = (p: Progress) => p.bytesTotal >= 256 * 1024 ? Math.min(1, p.bytesDone / p.bytesTotal) : p.total ? Math.min(1, p.done / p.total) : 0;
 
 /** The pairs of one computer, summed up for the button: the worst state wins. */
 function summary(pairs: SyncPair[], status: Record<string, PairStatus>): Tone | null {
@@ -80,6 +101,7 @@ export function FolderSyncPanel({ computer, channel, target, onClose }: PanelPro
           : `让「${computer.name}」上的文件夹和这台 Mac 上的一个文件夹保持一样：哪边改了、加了、删了，另一边跟着变。`}
         删掉的文件移到废纸篓；两边同时改了同一个文件，两份都留下。App 开着就同步，关掉窗口也照常。{guest ? '隐藏文件（.env、.git 等）不同步。' : ''}
       </Text>
+      {ready && supported ? <SpeedChoice /> : null}
       {!ready ? <ActivityIndicator color={colors.muted} style={s.spinner} /> : !supported
         ? <Text style={s.error}>这个版本的桌面应用不支持文件夹同步，请更新。</Text>
         : <>
@@ -103,6 +125,14 @@ function PairCard({ pair, status }: { pair: SyncPair; status: PairStatus | undef
       {line.tone === 'busy' ? <ActivityIndicator size="small" color={colors.blue} style={s.statusSpinner} /> : <View style={[s.dot, { backgroundColor: toneColor(line.tone) }]} />}
       <Text style={[s.status, { color: line.tone === 'bad' ? colors.red : line.tone === 'warn' ? colors.yellow : colors.inkDim }]} testID="folder-sync-status">{line.text}</Text>
     </View>
+    {status?.progress && !pair.paused ? <View style={s.progress} testID="folder-sync-progress">
+      <View style={s.track} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(fraction(status.progress) * 100)}>
+        <View style={[s.fill, { width: `${Math.round(fraction(status.progress) * 100)}%` }]} />
+      </View>
+      {status.current ? <Text style={s.currentFile} numberOfLines={1}>
+        {`${status.current.direction === 'up' ? '↑ 上传' : '↓ 下载'} ${status.current.path}${status.current.total >= 1024 * 1024 ? `（${megabytes(status.current.done)} / ${megabytes(status.current.total)}）` : ''}${pace(status.progress)}`}
+      </Text> : null}
+    </View> : null}
     {status?.phase === 'confirm' && status.held ? <View style={s.confirm}>
       <Text style={s.confirmText}>{status.held.local
         ? `对方电脑上删掉了 ${status.held.local} 个文件（或者那边的文件夹空了）。要在这台 Mac 上也删除吗？删除的文件会移到废纸篓。`
@@ -132,6 +162,23 @@ function PairCard({ pair, status }: { pair: SyncPair; status: PairStatus | undef
       </Text>)}
     </View> : null}
     {open === 'settings' ? <Settings pair={pair} /> : null}
+  </View>;
+}
+
+/** The average speed of this round, once there is enough to tell. */
+function pace(p: Progress): string {
+  const elapsed = seconds(p);
+  return elapsed >= 3 && p.bytesDone >= 64 * 1024 ? ` · ${megabytes(p.bytesDone / elapsed)}/s` : '';
+}
+
+/** One limit for every pair: what crosses the server, so the terminals and phones keep their share of its bandwidth. */
+function SpeedChoice() {
+  const { speedLimit } = useFolderSync();
+  return <View testID="folder-sync-speed">
+    <Text style={s.label}>经服务器同步时的速度上限（所有同步共用，局域网直连时不限）</Text>
+    <View style={s.row}>
+      {SPEED_CHOICES.map(([bytes, label]) => <Button key={label} label={label} selected={speedLimit === bytes} onPress={() => void folderSync.setSpeedLimit(bytes)} />)}
+    </View>
   </View>;
 }
 
@@ -239,6 +286,10 @@ const s = StyleSheet.create({
   statusRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   statusSpinner: { transform: [{ scale: 0.7 }], width: 12, height: 12 },
   dot: { width: 8, height: 8, borderRadius: 4 },
+  progress: { gap: 6 },
+  track: { height: 6, borderRadius: 3, backgroundColor: colors.surfaceSunken, overflow: 'hidden' },
+  fill: { height: 6, borderRadius: 3, backgroundColor: colors.blue },
+  currentFile: { color: colors.muted, fontSize: 12, fontFamily: fonts.mono },
   status: { fontSize: 13, flexShrink: 1 },
   confirm: { backgroundColor: colors.surfaceSunken, borderRadius: 8, padding: 10, gap: 8 },
   confirmText: { color: colors.ink, fontSize: 13, lineHeight: 19 },

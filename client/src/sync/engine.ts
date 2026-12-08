@@ -35,6 +35,8 @@ export type PairStatus = {
   phase: 'starting' | 'syncing' | 'idle' | 'paused' | 'offline' | 'error' | 'confirm';
   message: string | null;
   current: { path: string; direction: 'up' | 'down'; done: number; total: number } | null;
+  /** This round's changes: done of total, and the bytes of the files it copies. `first`: nothing synced before. */
+  progress: { first: boolean; done: number; total: number; bytesDone: number; bytesTotal: number; startedAt: number } | null;
   /** Changes left in this round. */
   remaining: number;
   lastSyncedAt: number | null;
@@ -60,6 +62,10 @@ export type EngineHooks = {
   idleMs?: number;
   /** A file gone from one side is deleted on the other only when it is still gone this much later (an editor saving by delete-and-write, a folder briefly unreadable). */
   confirmDeletionsMs?: number;
+  /** Waits until `bytes` more may cross the server (the speed limit, shared by every pair). */
+  throttle?(bytes: number): Promise<void>;
+  /** Bytes per chunk: smaller under a low speed limit, so progress moves evenly. */
+  chunkBytes?(): number;
 };
 
 export const CHUNK_BYTES = 1024 * 1024;
@@ -69,7 +75,7 @@ const SAVE_EVERY_MS = 10_000;
 const FULL_LISTING_MS = 60_000;
 const CONFIRM_DELETIONS_MS = 2000;
 
-export const initialStatus = (): PairStatus => ({ phase: 'starting', message: null, current: null, remaining: 0, lastSyncedAt: null, files: 0,
+export const initialStatus = (): PairStatus => ({ phase: 'starting', message: null, current: null, progress: null, remaining: 0, lastSyncedAt: null, files: 0,
   skipped: [], held: null, errors: [], recent: [] });
 
 /** Bytes in a base64 string. */
@@ -154,7 +160,7 @@ export class SyncEngine {
     this.roots = saved?.roots ?? {};
     while (!this.stopped) {
       if (this.hooks.pair().paused) {
-        this.set({ phase: 'paused', current: null, remaining: 0 });
+        this.set({ phase: 'paused', current: null, progress: null, remaining: 0 });
         await this.wait(60_000);
         continue;
       }
@@ -165,7 +171,7 @@ export class SyncEngine {
       } catch (error) {
         const e = error instanceof SyncError ? error : new SyncError('sync_failed', String(error));
         this.failures++;
-        this.set(OFFLINE_CODES.has(e.code) ? { phase: 'offline', message: null, current: null } : { phase: 'error', message: problem(e), current: null });
+        this.set(OFFLINE_CODES.has(e.code) ? { phase: 'offline', message: null, current: null, progress: null } : { phase: 'error', message: problem(e), current: null, progress: null });
       }
       if (this.dirty) await this.save();
       // Offline costs nothing to check again (no request leaves); other errors wait longer each time.
@@ -258,8 +264,10 @@ export class SyncEngine {
     const waiting = actions.filter((a) => (this.trouble.get(a.path)?.until ?? 0) <= now);
     const taken = new Set([...localScan.entries, ...remoteEntries].map((e) => e.path));
     const transfers = waiting.filter((a) => a.kind !== 'record' && a.kind !== 'forget').length;
+    const bytesTotal = waiting.reduce((sum, a) => sum + (a.kind === 'copy' ? a.state.size : a.kind === 'conflict' ? a.local.size + a.remote.size : 0), 0);
+    const progress = transfers ? { first: baseFiles === 0, done: 0, total: transfers, bytesDone: 0, bytesTotal, startedAt: now } : null;
     this.set({ phase: heldNow ? 'confirm' : transfers ? 'syncing' : this.status.phase === 'confirm' ? 'idle' : this.status.phase, held: heldNow, skipped: plan.skipped,
-      remaining: transfers, message: null });
+      remaining: transfers, progress, message: null });
     let changed = false, left = transfers;
     for (const action of waiting) {
       if (this.stopped || this.hooks.pair().paused) break;
@@ -275,12 +283,15 @@ export class SyncEngine {
           this.trouble.set(action.path, { until: this.now() + Math.min(10 * 60_000, 10_000 * 2 ** (attempts - 1)), attempts, message: e.message });
         } else this.trouble.set(action.path, { until: 0, attempts, message: e.message });
       }
-      if (action.kind !== 'record' && action.kind !== 'forget') this.set({ remaining: --left, current: null });
+      if (action.kind !== 'record' && action.kind !== 'forget') {
+        const p = this.status.progress;
+        this.set({ remaining: --left, current: null, progress: p ? { ...p, done: p.done + 1 } : null });
+      }
       if (this.dirty && this.now() - this.savedAt > SAVE_EVERY_MS) await this.save();
     }
     const errors = [...this.trouble].filter(([, t]) => t.until > 0).map(([path, t]) => ({ path, message: t.message }));
     const files = [...this.base.values()].filter((b) => !('dir' in b)).length;
-    this.set({ phase: heldNow ? 'confirm' : 'idle', current: null, remaining: 0, files, errors, lastSyncedAt: errors.length ? this.status.lastSyncedAt : this.now() });
+    this.set({ phase: heldNow ? 'confirm' : 'idle', current: null, progress: null, remaining: 0, files, errors, lastSyncedAt: errors.length ? this.status.lastSyncedAt : this.now() });
     return changed;
   }
 
@@ -361,18 +372,22 @@ export class SyncEngine {
     // going back, the shared copy keeps the permissions it has.
     const guest = this.hooks.pair().guest, fromShare = from === 'remote' && guest;
     const execTo = fromShare ? false : guest ? null : exec;
+    // Over the server, every chunk waits its turn under the speed limit; a direct LAN connection does not.
+    const throttled = this.remote.viaServer?.() ?? true;
     let offset = 0;
+    this.set({ current: { path: fromPath, direction, done: 0, total: state.size } });
     for (;;) {
-      const length = Math.min(CHUNK_BYTES, state.size - offset);
+      const length = Math.min(this.hooks.chunkBytes?.() ?? CHUNK_BYTES, state.size - offset);
+      if (throttled && length > 0) await this.hooks.throttle?.(length);
       const chunk = await source.read(fromPath, offset, Math.max(1, length), state);
       if (decodedLength(chunk.data) !== length) throw new SyncError('sync_conflict', '文件正在变化');
       const done = offset + length >= state.size;
       const result = await target.write({ path: toPath, uploadId, offset, data: chunk.data, done, size: state.size, mtimeMs: state.mtimeMs,
         exec: execTo, expect, ...(fromShare ? { quarantine: true } : {}) });
       offset += length;
-      if (state.size > CHUNK_BYTES) this.set({ current: { path: fromPath, direction, done: offset, total: state.size } });
+      const p = this.status.progress;
+      this.set({ current: { path: fromPath, direction, done: offset, total: state.size }, progress: p ? { ...p, bytesDone: p.bytesDone + length } : null });
       if (done) {
-        if (state.size > CHUNK_BYTES) this.set({ current: null });
         if (!result) throw new SyncError('sync_failed', '没有收到文件状态');
         return result;
       }

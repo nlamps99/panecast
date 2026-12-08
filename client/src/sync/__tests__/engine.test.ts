@@ -42,6 +42,9 @@ class MemorySide implements SyncSide {
     return { data: data.toString('base64'), state: this.state(path)!, done: offset + data.length >= f.data.length };
   }
   writes: WriteChunk[] = [];
+  /** Whether this side's files cross the server (the speed limit applies). */
+  server = true;
+  viaServer() { return this.server; }
   limitBytes: number | null = null;
   limitFails = 0;
   async limit() { if (this.limitFails > 0) { this.limitFails--; throw new SyncError('closed', 'offline'); } return this.limitBytes; }
@@ -87,7 +90,7 @@ const pair = (patch: Partial<SyncPair> = {}): SyncPair => ({ id: 'p1', computerI
   remoteLabel: 'paper', localId: 'l1', localPath: '/Users/you/Panecast 同步/paper', exclude: ['.DS_Store', 'node_modules'], maxBytes: 20 * 1024 * 1024,
   paused: false, createdAt: 0, ...patch });
 
-function setup(patch: Partial<SyncPair> = {}, options: { confirmDeletionsMs?: number } = {}) {
+function setup(patch: Partial<SyncPair> = {}, options: { confirmDeletionsMs?: number; throttle?: (bytes: number) => Promise<void>; chunkBytes?: () => number } = {}) {
   const local = new MemorySide(), remote = new MemorySide();
   remote.clock = 50_000;
   let saved: SavedBase = { entries: new Map<string, BaseEntry>(), roots: {} };
@@ -102,6 +105,8 @@ function setup(patch: Partial<SyncPair> = {}, options: { confirmDeletionsMs?: nu
     onStatus: (status) => statuses.push(status),
     now: () => clock.now,
     confirmDeletionsMs: options.confirmDeletionsMs ?? 0,
+    throttle: options.throttle,
+    chunkBytes: options.chunkBytes,
   });
   const round = async () => engine.round();
   return { local, remote, engine, round, statuses, clock, last: () => statuses.at(-1)!, setPair: (p: Partial<SyncPair>) => { config = { ...config, ...p }; } };
@@ -187,7 +192,13 @@ describe('folder sync engine', () => {
     await round();
     expect(remote.files.get('data.bin')!.data.length).toBe(2.5 * 1024 * 1024);
     expect(local.calls.filter((c) => c === 'read')).toHaveLength(3);
-    expect(statuses.map((s) => s.current?.done).filter(Boolean)).toEqual([1024 * 1024, 2 * 1024 * 1024, 2.5 * 1024 * 1024]);
+    const steps = statuses.map((s) => s.current?.done).filter(Boolean);
+    expect([...new Set(steps)]).toEqual([1024 * 1024, 2 * 1024 * 1024, 2.5 * 1024 * 1024]);
+    // The round's progress: one item, its bytes counted chunk by chunk, marked as the first sync.
+    const progress = statuses.map((s) => s.progress).filter(Boolean);
+    expect(progress[0]).toMatchObject({ first: true, done: 0, total: 1, bytesDone: 0, bytesTotal: 2.5 * 1024 * 1024 });
+    expect(progress.at(-1)).toMatchObject({ done: 1, bytesDone: 2.5 * 1024 * 1024 });
+    expect(statuses.at(-1)!.progress).toBeNull();
   });
 
   it('never overwrites a file that changed after the round looked at it', async () => {
@@ -378,5 +389,21 @@ describe('folder sync engine', () => {
     expect(local.dirs.has('app')).toBe(false);
     expect(remote.dirs.has('app')).toBe(true);
     expect(remote.calls.filter((c) => c === 'remove').length).toBe(2);
+  });
+
+  it('waits its turn under the speed limit for every chunk that crosses the server', async () => {
+    const asked: number[] = [];
+    const { local, remote, round } = setup({}, { throttle: async (bytes) => { asked.push(bytes); }, chunkBytes: () => 512 * 1024 });
+    local.put('a.bin', 'x'.repeat(1200 * 1024));
+    remote.put('b.md', 'small');
+    await round();
+    expect(asked.sort((a, b) => a - b)).toEqual([5, 176 * 1024, 512 * 1024, 512 * 1024]);
+    // Over a direct LAN connection nothing waits.
+    asked.length = 0;
+    remote.server = false;
+    local.put('c.bin', 'y'.repeat(700 * 1024));
+    await round();
+    expect(asked).toEqual([]);
+    expect(remote.files.get('c.bin')!.data.length).toBe(700 * 1024);
   });
 });

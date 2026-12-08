@@ -24,6 +24,8 @@ export interface SyncSide {
   rename?(from: string, to: string, expect: FileState): Promise<void>;
   /** The largest file this side takes, when it says. */
   limit?(): Promise<number | null>;
+  /** The other computer only: whether its files cross the server now (not a direct LAN connection), where the speed limit applies. */
+  viaServer?(): boolean;
 }
 
 export class SyncError extends Error {
@@ -98,6 +100,11 @@ export class RemoteSide implements SyncSide {
   async hash(path: string, expect: FileState) {
     const r = await this.call<Record<string, unknown>>('sync.hash', { path, expect: wire(expect) }, 300_000);
     return String(r.sha256);
+  }
+
+  viaServer() {
+    const channel = this.channel() as (RpcChannel & { transport?: unknown }) | null;
+    return channel?.transport !== 'lan';
   }
 
   async limit() {

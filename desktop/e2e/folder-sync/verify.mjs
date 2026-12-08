@@ -51,13 +51,27 @@ try {
   await page.screenshot({ path: `${artifact}panel-new.png` });
   assert.equal(await remoteField.inputValue(), '/fixture/app');
 
+  // The speed limit through the server, one for all pairs.
+  await panel.getByTestId('folder-sync-speed').getByRole('button', { name: '512 KB/s', exact: true }).waitFor();
+  await panel.getByTestId('folder-sync-speed').getByRole('button', { name: '1 MB/s', exact: true }).click();
+  // Slow transfers: the first sync shows a bar, the count and the file on its way.
+  await page.evaluate(() => { window.__syncFixture.delayMs = 700; });
   await page.getByTestId('folder-sync-start').click();
   const status = page.getByTestId('folder-sync-status');
-  await page.waitForFunction(() => /已同步 2 个文件/.test(document.querySelector('[data-testid="folder-sync-status"]')?.textContent ?? ''), null, { timeout: 20_000 });
+  await page.getByTestId('folder-sync-progress').waitFor({ timeout: 15_000 });
+  await page.waitForFunction(() => /首次同步：[1-9]\d* \/ 12 项/.test(document.querySelector('[data-testid="folder-sync-status"]')?.textContent ?? ''), null, { timeout: 15_000 });
+  await page.getByText(/↓ 下载 figures\/plot-\d\.svg/).waitFor();
+  await page.screenshot({ path: `${artifact}panel-progress.png` });
+  const bar = await page.evaluate(() => document.querySelector('[data-testid="folder-sync-progress"] [role="progressbar"]')?.getAttribute('aria-valuenow'));
+  assert.ok(bar !== null && Number(bar) > 0 && Number(bar) <= 100, `bar at ${bar}`);
+  await page.evaluate(() => { window.__syncFixture.delayMs = 0; });
+  await page.waitForFunction(() => /已同步 10 个文件/.test(document.querySelector('[data-testid="folder-sync-status"]')?.textContent ?? ''), null, { timeout: 20_000 });
+  assert.equal(await page.getByTestId('folder-sync-progress').count(), 0);
   // Both ends hold the same files; the large one stayed where it was.
   const ends = await page.evaluate(() => ({ local: [...window.__syncFixture.local.items.keys()].sort(), remote: [...window.__syncFixture.remote.items.keys()].sort() }));
-  assert.deepEqual(ends.local, ['notes.md', 'paper/main.tex']);
-  assert.deepEqual(ends.remote, ['big.mov', 'notes.md', 'paper/main.tex']);
+  assert.deepEqual(ends.local.filter((p) => !p.startsWith('figures/')), ['notes.md', 'paper/main.tex']);
+  assert.equal(ends.local.filter((p) => p.startsWith('figures/')).length, 8);
+  assert.deepEqual(ends.remote.filter((p) => !p.startsWith('figures/')), ['big.mov', 'notes.md', 'paper/main.tex']);
   assert.equal(await status.innerText(), (await status.innerText()).replace(/\s+/g, ' '));
   await panel.getByRole('button', { name: '跳过 1', exact: true }).click();
   await page.getByText(/big\.mov\s+30 MB，太大/).waitFor();
@@ -71,11 +85,11 @@ try {
 
   // The other folder emptied: nothing is deleted here until the person says so.
   await page.evaluate(() => { for (const key of [...window.__syncFixture.remote.items.keys()]) if (key !== 'big.mov') window.__syncFixture.remote.items.delete(key); });
-  await page.getByText(/对方电脑上删掉了 3 个文件/).waitFor({ timeout: 15_000 });
-  assert.equal(await page.evaluate(() => window.__syncFixture.local.items.size), 3);
+  await page.getByText(/对方电脑上删掉了 11 个文件/).waitFor({ timeout: 15_000 });
+  assert.equal(await page.evaluate(() => window.__syncFixture.local.items.size), 11);
   await page.screenshot({ path: `${artifact}panel-confirm.png` });
   await panel.getByRole('button', { name: '不删，把文件恢复回来', exact: true }).click();
-  await page.waitForFunction(() => window.__syncFixture.remote.items.size === 4, null, { timeout: 15_000 });
+  await page.waitForFunction(() => window.__syncFixture.remote.items.size === 12, null, { timeout: 15_000 });
   await page.waitForFunction(() => /已同步/.test(document.querySelector('[data-testid="folder-sync-status"]')?.textContent ?? ''), null, { timeout: 15_000 });
 
   // Pausing and showing the folder in Finder reach the app.
@@ -88,6 +102,7 @@ try {
   assert.equal(saved.pairs.length, 1);
   assert.equal(saved.pairs[0].remoteRoot, '/fixture/app');
   assert.equal(saved.pairs[0].paused, true);
+  assert.equal(saved.speedLimit, 1024 * 1024);
   await page.getByRole('button', { name: '关闭' }).last().click();
   await page.screenshot({ path: `${artifact}header.png`, clip: { x: 900, y: 0, width: 380, height: 60 } });
   assert.deepEqual(errors, []);

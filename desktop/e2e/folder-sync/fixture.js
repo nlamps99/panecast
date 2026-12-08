@@ -17,7 +17,11 @@
     return {
       items,
       scan: () => ({ entries: [...[...dirs()].map(path => ({ path, dir: true })), ...[...items].map(([path, f]) => ({ path, size: f.size, mtime_ms: f.mtime }))], truncated: false }),
-      read: p => { check(p.path, p.expect); return { data_base64: items.get(p.path).data ?? '', ...state(p.path), done: true }; },
+      // Slowed down on request (window.__syncFixture.delayMs), so the panel's progress can be seen.
+      read: async p => {
+        if (window.__syncFixture.delayMs) await new Promise(resolve => setTimeout(resolve, window.__syncFixture.delayMs));
+        check(p.path, p.expect); return { data_base64: items.get(p.path).data ?? '', ...state(p.path), done: true };
+      },
       hash: p => ({ sha256: items.get(p.path).data, ...state(p.path) }),
       write: p => {
         parts.set(p.upload_id, (p.offset ? parts.get(p.upload_id) : '') + p.data_base64);
@@ -36,10 +40,11 @@
     };
   }
   // The terminal's folder on the other computer, and this Mac's folder for it.
-  const remote = folder({ 'paper/main.tex': '\\documentclass{article}', 'notes.md': '# 笔记', 'big.mov': 30 * 1024 * 1024 });
+  const remote = folder({ 'paper/main.tex': '\\documentclass{article}', 'notes.md': '# 笔记', 'big.mov': 30 * 1024 * 1024,
+    ...Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`figures/plot-${i + 1}.svg`, `<svg>${i}</svg>`])) });
   const local = folder({});
   const stored = new Map();
-  window.__syncFixture = { remote, local, stored, calls: [] };
+  window.__syncFixture = { remote, local, stored, calls: [], delayMs: 0 };
   window.__fixtureRpc = (method, params) => {
     if (!method.startsWith('sync.')) return undefined;
     window.__syncFixture.calls.push({ method, params });
