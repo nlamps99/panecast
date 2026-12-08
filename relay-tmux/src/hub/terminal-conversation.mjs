@@ -6,6 +6,37 @@ import { createHash } from 'node:crypto';
 import { RpcError } from '../tmux.mjs';
 import { conversationUserText, visibleUserText } from './conversation-visibility.mjs';
 
+const FOLDER_TAIL_BYTES = 512 * 1024;
+
+/**
+ * The folders a Claude Code or Codex session worked in, the latest first,
+ * from its record's tail (`cwd` on each Claude line, `payload.cwd` on
+ * Codex's turn context), with when each was last seen. A relative path the
+ * agent printed is relative to one of them.
+ */
+export async function recentFolders(file, { max = 8 } = {}) {
+  let handle;
+  try { handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW); } catch { return []; }
+  try {
+    const { size } = await handle.stat();
+    const start = Math.max(0, size - FOLDER_TAIL_BYTES);
+    const buffer = Buffer.alloc(size - start);
+    await handle.read(buffer, 0, buffer.length, start);
+    const seen = new Map();
+    let order = 0;
+    for (const line of buffer.toString('utf8').split('\n')) {
+      if (!line.includes('cwd')) continue;
+      let entry; try { entry = JSON.parse(line); } catch { continue; }
+      const cwd = typeof entry?.cwd === 'string' ? entry.cwd : typeof entry?.payload?.cwd === 'string' ? entry.payload.cwd : null;
+      if (!cwd || !cwd.startsWith('/')) continue;
+      const at = Date.parse(entry.timestamp ?? '') || 0;
+      seen.set(cwd, { path: cwd, at, order: ++order });
+    }
+    return [...seen.values()].sort((a, b) => b.order - a.order).slice(0, max).map(({ path, at }) => ({ path, at }));
+  } catch { return []; }
+  finally { await handle.close().catch(() => {}); }
+}
+
 const WINDOW = 4 * 1024 * 1024;
 /** Newest pages kept per reader: one per open terminal is the common case. */
 const HEADS_CACHED = 64;

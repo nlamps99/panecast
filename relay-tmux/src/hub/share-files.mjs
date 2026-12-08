@@ -2,7 +2,7 @@ import { constants, createReadStream } from 'node:fs';
 import { chmod, lstat, mkdir, open, readdir, realpath, rename, stat, unlink } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { createHash } from 'node:crypto';
-import { basename, extname, isAbsolute, join, relative, sep } from 'node:path';
+import { basename, extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { RpcError } from '../tmux.mjs';
 
@@ -177,8 +177,22 @@ export async function findInside(root, path) {
   return best?.path ?? null;
 }
 
-/** openInside, and for a relative path not found where it says, the file findInside finds. */
-async function openPrinted(root, path, { owner = false } = {}) {
+/**
+ * A path as a terminal printed it. A relative one is relative to where the
+ * program stood when it printed it: tried first in `folders`, the folders
+ * the agent in that terminal worked in (latest first, from its record), then
+ * at `root`, and last the file findInside finds by its name. Inside `root`
+ * only, except that the owner may follow the agent's folders anywhere.
+ */
+async function openPrinted(root, path, { owner = false, folders = [] } = {}) {
+  if (typeof path === 'string' && path && !isAbsolute(path) && !path.startsWith('~')) {
+    for (const folder of folders) {
+      if (typeof folder !== 'string' || !isAbsolute(folder)) continue;
+      const target = resolve(folder, path);
+      try { return await openInside(root, target, { owner }); } catch { /* Not there, or outside the folder. */ }
+      if (owner) { try { return await openInside('/', target, { owner: true }); } catch { /* Not there either. */ } }
+    }
+  }
   try { return await openInside(root, path, { owner }); }
   catch (error) {
     if (error?.code !== 'not_found' || typeof path !== 'string' || isAbsolute(path) || path.startsWith('~')) throw error;
@@ -210,8 +224,8 @@ const PREVIEW_TYPES = { bmp: 'image/bmp', ico: 'image/x-icon', avif: 'image/avif
  * project.read: base64 and, for UTF-8 text, the text. Same checks as a link.
  * `owner`: see openInside.
  */
-export async function readShareFile(root, path, { owner = false } = {}) {
-  const opened = await openPrinted(root, path, { owner });
+export async function readShareFile(root, path, { owner = false, folders = [] } = {}) {
+  const opened = await openPrinted(root, path, { owner, folders });
   try {
     if (opened.info.size > MAX_READ_BYTES) throw new RpcError('too_large', `文件超过 ${MAX_READ_BYTES / 1024 / 1024} MB，请下载后查看`);
     const data = await readAll(opened.handle, opened.info.size);
@@ -237,8 +251,8 @@ export class ShareFileLinks {
   }
 
   /** `owner`: see openInside. */
-  async link(root, path, { owner = false } = {}) {
-    const opened = await openPrinted(root, path, { owner });
+  async link(root, path, { owner = false, folders = [] } = {}) {
+    const opened = await openPrinted(root, path, { owner, folders });
     const { info } = opened;
     let closeHere = true;
     try {

@@ -185,3 +185,20 @@ test('a path printed from a subfolder is found there, the newest if several', as
   await assert.rejects(readShareFile(root, 'hidden.md'), { code: 'not_found' });
   await assert.rejects(readShareFile(root, '../secret.md'), (error) => ['not_found', 'forbidden'].includes(error.code));
 });
+
+test('a printed relative path is taken from where the agent was working, inside the share only', async (t) => {
+  const { root, outside } = await folder(t);
+  await mkdir(join(root, 'a')); await mkdir(join(root, 'b'));
+  await writeFile(join(root, 'a', 'note.md'), 'from a');
+  await writeFile(join(root, 'b', 'note.md'), 'from b, newer');
+  await writeFile(join(root, 'top.md'), 'top');
+  await writeFile(join(outside, 'note.md'), 'outside');
+  // The agent was last in a/: its note, not the newest one elsewhere.
+  assert.equal((await readShareFile(root, './note.md', { folders: [join(root, 'a'), join(root, 'b')] })).text, 'from a');
+  // ../ from there, still inside.
+  assert.equal((await readShareFile(root, '../top.md', { folders: [join(root, 'a')] })).text, 'top');
+  // A folder outside the share is not followed for a guest; the owner may.
+  assert.equal((await readShareFile(root, 'note.md', { folders: [outside] })).text, 'from b, newer');
+  assert.equal((await readShareFile(root, 'note.md', { folders: [outside], owner: true })).text, 'outside');
+  await assert.rejects(readShareFile(root, '../id_rsa', { folders: [root] }), (error) => ['not_found', 'forbidden'].includes(error.code));
+});

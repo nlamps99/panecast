@@ -356,10 +356,11 @@ export class GuestSession extends HubSession {
     // One folder at a time, for the file tree (share-files.mjs). project.* stays out: a terminal's folder may lie outside the share.
     if (method === 'share.dir.list') return listShareDirectory(share.directory, p.path ?? '');
     // A preview's bytes, up to 4 MB, from the shared directory only.
-    if (method === 'share.file.read') return readShareFile(share.directory, p.path);
+    // A relative path as the share's Claude printed it: from where it was working (inside the shared directory only).
+    if (method === 'share.file.read') return readShareFile(share.directory, p.path, { folders: await this.shareFolders(share, p.path) });
     if (method === 'share.file.link') {
       if (!this.fileLinks) throw new RpcError('file_links_unavailable', '这台电脑没有配置中转服务器，不能发送文件');
-      return this.fileLinks.link(share.directory, p.path);
+      return this.fileLinks.link(share.directory, p.path, { folders: await this.shareFolders(share, p.path) });
     }
     // A share created with --tasks takes tasks for its first terminal (share-tasks.mjs).
     if (method.startsWith('task.')) {
@@ -426,6 +427,15 @@ export class GuestSession extends HubSession {
   uploadParts(share) {
     if (!/^[\w-]{1,80}$/.test(share.id)) throw new RpcError('upload_failed', '分享编号无效');
     return join(sharesDirectory(this.config), share.id, 'uploads');
+  }
+
+  /** For a relative path: the folders the share's agents worked in, latest first across its terminals. */
+  async shareFolders(share, path) {
+    if (typeof path !== 'string' || !path || path.startsWith('/') || path.startsWith('~')) return [];
+    const lists = await Promise.all(shareTerminals(share).map((terminal) => this.agentFolders(share.source_id, share.workspace_id, terminal.surface_id)));
+    const latest = new Map();
+    for (const folder of lists.flat()) if ((latest.get(folder.path) ?? -1) < folder.at) latest.set(folder.path, folder.at);
+    return [...latest].sort((a, b) => b[1] - a[1]).map(([folder]) => folder);
   }
 
   /** The shared directory as a guest syncs it: chunks in the gateway's folder for the share. */

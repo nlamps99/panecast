@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 import { readShareFile } from './share-files.mjs';
 import { SyncFolder, ownerSyncRoot, syncDirectories, syncDispatch, syncInfo } from './folder-sync.mjs';
 import { TERMINAL_TYPES, terminalBackend } from './registry.mjs';
-import { TerminalConversationReader, localConversationSource } from './terminal-conversation.mjs';
+import { TerminalConversationReader, localConversationSource, recentFolders } from './terminal-conversation.mjs';
 import { shareConversationBinding } from './share-binding.mjs';
 import { AntigravityProcesses } from './antigravity.mjs';
 import { ClaudeProcesses } from './claude-processes.mjs';
@@ -202,10 +202,10 @@ export class HubSession extends RelaySession {
     if (method === 'project.file.link') return this.projectFileLink(p);
     // A relative path from the terminal's folder; one the program printed from a subfolder is found there too (share-files.mjs).
     if (method === 'project.read' && typeof p.path === 'string' && p.path && this.localProjectSource(p)) {
-      if (p.path.length > 4096 || p.path.includes('\0') || p.path.split(/[\\/]/).includes('..')) throw new RpcError('invalid_params', '文件路径无效');
+      if (p.path.length > 4096 || p.path.includes('\0')) throw new RpcError('invalid_params', '文件路径无效');
       const { root } = await this.dispatch('project.list', { source_id: p.source_id, workspace_id: p.workspace_id, surface_id: p.surface_id, path: '' });
       if (typeof root !== 'string' || !root.startsWith('/')) throw new RpcError('not_found', '终端没有提供项目目录');
-      return readShareFile(root, p.path, { owner: true });
+      return readShareFile(root, p.path, { owner: true, folders: await this.agentFoldersOf(p) });
     }
     if (!READS.has(method) && !WRITES.has(method)) throw new RpcError('method_not_found', '统一网关不支持这个操作');
     if (method === 'window.list') {
@@ -320,6 +320,32 @@ export class HubSession extends RelaySession {
    * project.read carries at most 4 MB in the reply. Only for terminals of this
    * computer, whose folder the hub reads itself.
    */
+  /** The folders the agent in the request's terminal worked in, latest first (none when unknown). */
+  async agentFoldersOf(p) {
+    const { source: id, params } = targetParams(p);
+    return id ? (await this.agentFolders(id, params.workspace_id, params.surface_id)).map((folder) => folder.path) : [];
+  }
+
+  /**
+   * The folders the Claude Code or Codex in a terminal worked in, latest
+   * first, with when each was last seen: a relative path it printed is
+   * relative to one of them. Empty when the terminal runs no known agent.
+   */
+  async agentFolders(id, workspaceId, surfaceId) {
+    try {
+      const source = this.registry.get(id);
+      if (source.config.type !== 'cmux' || !localConversationSource(source.config.url) || !workspaceId || !surfaceId) return [];
+      source.conversationReader ??= new TerminalConversationReader({ codexHome: source.config.codex_home, claudeHome: source.config.claude_home });
+      source.claudeProcesses ??= new ClaudeProcesses({ claudeHome: source.config.claude_home });
+      let binding = await source.claudeProcesses.binding(surfaceId).catch(() => null);
+      if (!binding) binding = (await this.resumeBinding(source, id, workspaceId, surfaceId).catch(() => null))?.resume_binding;
+      if (!['codex', 'claude'].includes(binding?.kind)) binding = await shareConversationBinding(this.config, id, workspaceId, surfaceId).catch(() => null) ?? binding;
+      if (!['codex', 'claude'].includes(binding?.kind) || typeof binding.checkpoint_id !== 'string') return [];
+      const file = await source.conversationReader.find(binding.kind, binding.checkpoint_id);
+      return file ? await recentFolders(file) : [];
+    } catch { return []; }
+  }
+
   /** Whether the terminal's files are on this computer, where the hub reads them itself. */
   localProjectSource(p) {
     const { source: id } = targetParams(p);
@@ -336,10 +362,10 @@ export class HubSession extends RelaySession {
     if (!TERMINAL_TYPES.includes(source.config.type) && !(source.config.type === 'cmux' && localConversationSource(source.config.url))) {
       throw new RpcError('method_not_found', '这个终端来源不支持取文件');
     }
-    if (typeof p.path !== 'string' || !p.path || p.path.startsWith('/') || p.path.split(/[\\/]/).includes('..')) throw new RpcError('invalid_params', '文件路径无效');
+    if (typeof p.path !== 'string' || !p.path || p.path.startsWith('/') || p.path.length > 4096 || p.path.includes('\0')) throw new RpcError('invalid_params', '文件路径无效');
     const { root } = await this.dispatch('project.list', { source_id: p.source_id, workspace_id: p.workspace_id, surface_id: p.surface_id, path: '' });
     if (typeof root !== 'string' || !root.startsWith('/')) throw new RpcError('not_found', '终端没有提供项目目录');
-    return this.fileLinks.link(root, p.path, { owner: true });
+    return this.fileLinks.link(root, p.path, { owner: true, folders: await this.agentFoldersOf(p) });
   }
 
   /**

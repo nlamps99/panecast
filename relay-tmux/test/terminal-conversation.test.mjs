@@ -323,3 +323,17 @@ test('a delta holds only the items changed since a known revision, and every id 
   const plain = await reader.read(binding, { ...asked, delta: undefined });
   assert.equal(plain.delta, undefined); assert.deepEqual(plain.items, whole.items);
 });
+
+test('the folders an agent worked in come latest first, from its record', async (t) => {
+  const { recentFolders } = await import('../src/hub/terminal-conversation.mjs');
+  const { mkdtemp, writeFile, rm } = await import('node:fs/promises');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = await mkdtemp(join(tmpdir(), 'panecast-folders-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = join(dir, 'session.jsonl');
+  const line = (cwd, at) => JSON.stringify({ type: 'assistant', cwd, timestamp: new Date(at).toISOString(), message: { content: [] } });
+  await writeFile(file, [line('/p', 1), line('/p/a', 2), line('/p', 3), line('/p/b', 4), JSON.stringify({ type: 'turn_context', payload: { cwd: '/p/codex' }, timestamp: new Date(5).toISOString() }), 'not json'].join('\n'));
+  assert.deepEqual((await recentFolders(file)).map((f) => f.path), ['/p/codex', '/p/b', '/p', '/p/a']);
+  assert.deepEqual(await recentFolders(join(dir, 'missing.jsonl')), []);
+});

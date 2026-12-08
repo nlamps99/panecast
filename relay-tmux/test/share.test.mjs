@@ -548,10 +548,9 @@ test('the owner gets a download link for a file of a terminal\'s folder, inside 
   relay.open('o', 'owner-phone');
   const other = { workspace_id: scoped('cmux', '$0'), surface_id: scoped('cmux', '%0') };
   assert.equal((await relay.call('o', 'project.file.link', { ...other, path: 'out/报告.pdf' })).url, 'https://files.example/y');
-  assert.deepEqual(linked, [[root, 'out/报告.pdf', { owner: true }]], 'the folder is the one project.list names');
-  for (const path of ['', '../x', 'a/../../x']) {
-    await assert.rejects(relay.call('o', 'project.file.link', { ...other, path }), { code: 'invalid_params' }, path);
-  }
+  assert.deepEqual(linked, [[root, 'out/报告.pdf', { owner: true, folders: [] }]], 'the folder is the one project.list names');
+  // `../` is resolved where the file is opened (share-files.mjs), from the agent's folders or the terminal's.
+  await assert.rejects(relay.call('o', 'project.file.link', { ...other, path: '' }), { code: 'invalid_params' });
   upstream.projectRoot = undefined;
   await assert.rejects(relay.call('o', 'project.file.link', { ...other, path: 'a.txt' }), { code: 'not_found' });
 });
