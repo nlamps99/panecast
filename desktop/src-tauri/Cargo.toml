@@ -1,6 +1,6 @@
 [package]
 name = "panecast-desktop"
-version = "0.2.32"
+version = "0.2.33"
 edition = "2021"
 rust-version = "1.90"
 
@@ -29,6 +29,7 @@ zeroize = "1"
 tauri-plugin-notification = "2"
 sha2 = "0.10"
 base64 = "0.22"
+flate2 = "1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

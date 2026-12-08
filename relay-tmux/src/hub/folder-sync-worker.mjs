@@ -11,8 +11,9 @@
 // share. One request at a time: the current folder is this process's state.
 import { constants } from 'node:fs';
 import { link, lstat, mkdir, open, readdir, rename, rmdir, unlink } from 'node:fs/promises';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { basename, extname, join } from 'node:path';
+import { deflateRawSync } from 'node:zlib';
 
 const TEMP = /^\.panecast-sync-/;
 const MAX_ENTRIES = 20_000;
@@ -125,8 +126,18 @@ async function read(request) {
       done += bytesRead;
     }
     if (done !== data.length) throw conflict('文件正在变化');
-    return { data_base64: data.toString('base64'), ...fileState(info), done: request.offset + done >= info.size };
+    const packed = Array.isArray(request.accept) && request.accept.includes('deflate-raw') && compressible(request.parts.at(-1), data) ? deflateRawSync(data, { level: 6 }) : null;
+    // Compressed only when it saves a tenth or more: pictures, videos and archives are packed already.
+    const send = packed && packed.length < data.length * 0.9 ? packed : null;
+    return { data_base64: (send ?? data).toString('base64'), ...(send ? { encoding: 'deflate-raw' } : {}), ...fileState(info), done: request.offset + done >= info.size };
   } finally { await handle.close().catch(() => {}); }
+}
+
+/** Kinds that are compressed already: sent as they are. */
+const PACKED = new Set(['jpg', 'jpeg', 'png', 'gif', 'webp', 'heic', 'heif', 'avif', 'mp4', 'mov', 'm4v', 'mkv', 'avi', 'webm', 'mp3', 'm4a', 'aac', 'flac', 'ogg', 'opus',
+  'zip', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar', 'zst', 'docx', 'xlsx', 'pptx', 'key', 'pages', 'numbers', 'pdf', 'woff', 'woff2', 'dmg', 'apk', 'ipa', 'jar']);
+export function compressible(name, data) {
+  return data.length >= 256 && !PACKED.has(extname(name).slice(1).toLowerCase());
 }
 
 async function hash(request) {
@@ -268,7 +279,38 @@ async function remove({ root, guest, parts, expect, dir, home, gatewayTrash }) {
   return { removed: true, trash: await trash(name, { home, gatewayTrash }) };
 }
 
-const OPERATIONS = { scan, read, hash, place, remove, mkdir: async ({ root, guest, parts }) => { await folders(root, parts, guest); return { ok: true }; } };
+/**
+ * A file renamed or moved on the other side: moved here too instead of copied
+ * again. Through the gateway's own folder (`staging`, same disk): out of the
+ * old folder, then into the new one, each step naming one entry of a folder
+ * this process stands in. If the second step fails it goes back.
+ */
+async function move({ root, guest, from, to, expect, staging }) {
+  const fromFolder = from.slice(0, -1), toFolder = to.slice(0, -1);
+  await folders(root, toFolder, guest);
+  enter(root, toFolder, guest);
+  if (await entry(to.at(-1))) throw conflict('新位置已经有文件');
+  enter(root, fromFolder, guest);
+  const info = await fileHere(from.at(-1), guest);
+  if (!info) throw new Refused('not_found', '文件不见了');
+  if (!expect || !same(info, expect)) throw conflict();
+  await mkdir(staging, { recursive: true, mode: 0o700 });
+  const held = join(staging, `move-${randomUUID()}`);
+  try { await rename(from.at(-1), held); }
+  catch (error) { throw error.code === 'EXDEV' ? new Refused('move_unsupported', '不在同一个磁盘，改为复制') : error; }
+  try {
+    enter(root, toFolder, guest);
+    if (await entry(to.at(-1))) throw conflict('新位置已经有文件');
+    await rename(held, to.at(-1));
+    return fileState(await lstat(to.at(-1)));
+  } catch (error) {
+    // Back where it was; if that name is taken meanwhile, kept in the gateway's folder rather than lost.
+    try { enter(root, fromFolder, guest); if (!(await entry(from.at(-1)))) await rename(held, from.at(-1)); } catch { /* Stays in staging. */ }
+    throw error;
+  }
+}
+
+const OPERATIONS = { scan, read, hash, place, remove, move, mkdir: async ({ root, guest, parts }) => { await folders(root, parts, guest); return { ok: true }; } };
 
 // One request at a time, in order: the current folder belongs to the request being served.
 let queue = Promise.resolve();

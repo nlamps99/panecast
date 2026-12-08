@@ -2,6 +2,7 @@ import { fork } from 'node:child_process';
 import { watch } from 'node:fs';
 import { mkdir, open, readdir, realpath, rm, stat, unlink } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
+import { inflateRawSync } from 'node:zlib';
 import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
@@ -177,9 +178,15 @@ export class SyncFolder {
     return this.worker.call('scan', this.request({ exclude: exclude ?? [] }));
   }
 
-  read(path, { offset = 0, length = SYNC_CHUNK_BYTES, expect } = {}) {
+  /** `accept`: encodings the app takes (`deflate-raw`); a chunk worth compressing comes compressed. */
+  read(path, { offset = 0, length = SYNC_CHUNK_BYTES, expect, accept } = {}) {
     if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) || length <= 0 || length > MAX_CHUNK_BYTES) throw new RpcError('invalid_params', '读取范围无效');
-    return this.worker.call('read', this.request({ parts: syncPath(path, this.guest), offset, length, expect: expectation(expect) }));
+    return this.worker.call('read', this.request({ parts: syncPath(path, this.guest), offset, length, expect: expectation(expect), accept: Array.isArray(accept) ? accept.filter((e) => e === 'deflate-raw') : [] }));
+  }
+
+  /** Moves a file to a new place in the folder (renamed or moved on the other side) if it is still `expect`. */
+  move(from, to, expect) {
+    return this.worker.call('move', this.request({ from: syncPath(from, this.guest), to: syncPath(to, this.guest), expect: expectation(expect), staging: this.parts }));
   }
 
   hash(path, expect) { return this.worker.call('hash', this.request({ parts: syncPath(path, this.guest), expect: expectation(expect) })); }
@@ -197,7 +204,11 @@ export class SyncFolder {
     const part = join(this.parts, `${p.upload_id}.part`);
     try {
       if (typeof p.data_base64 !== 'string' || p.data_base64.length > Math.ceil(MAX_CHUNK_BYTES / 3) * 4 || !BASE64.test(p.data_base64)) throw new RpcError('invalid_params', '文件数据无效');
-      const data = Buffer.from(p.data_base64, 'base64');
+      let data = Buffer.from(p.data_base64, 'base64');
+      if (p.encoding === 'deflate-raw') {
+        // Never more than one chunk once inflated.
+        try { data = inflateRawSync(data, { maxOutputLength: MAX_CHUNK_BYTES }); } catch { throw new RpcError('invalid_params', '文件数据无效'); }
+      } else if (p.encoding !== undefined && p.encoding !== null) throw new RpcError('invalid_params', '不支持这种编码');
       if (p.offset + data.length > this.maxFileBytes) throw new RpcError('too_large', '文件太大，不同步');
       await mkdir(this.parts, { recursive: true, mode: 0o700 });
       if (p.offset === 0) await sweepParts(this.parts);
@@ -252,6 +263,41 @@ async function pruneTrash(trash) {
   for (const day of await readdir(trash).catch(() => [])) if (/^\d{4}-\d\d-\d\d$/.test(day) && day < oldest) await rm(join(trash, day), { recursive: true, force: true }).catch(() => {});
 }
 
+/** What tells two listings of one entry apart. */
+const signature = (e) => e.dir ? 'd' : e.link ? 'l' : `${e.size}:${e.mtime_ms}:${e.exec ? 1 : 0}:${e.linked ? 1 : 0}`;
+
+/**
+ * The last few listings of each folder as sent, by id: an app that names
+ * the one it has gets only what changed since (`changed`, `removed`), or
+ * `same`. Forgotten on restart, and then the app gets the whole listing.
+ */
+export class SyncListings {
+  constructor({ perFolder = 4, folders = 64 } = {}) { Object.assign(this, { perFolder, max: folders, folders: new Map() }); }
+
+  answer(key, entries, base) {
+    let folder = this.folders.get(key);
+    if (folder) this.folders.delete(key); else folder = new Map();
+    this.folders.set(key, folder);
+    while (this.folders.size > this.max) this.folders.delete(this.folders.keys().next().value);
+    const now = new Map(entries.map((e) => [e.path, e]));
+    const previous = typeof base === 'string' ? folder.get(base) : undefined;
+    const keep = (id) => { folder.delete(id); folder.set(id, now); while (folder.size > this.perFolder) folder.delete(folder.keys().next().value); };
+    if (previous) {
+      const changed = entries.filter((e) => { const before = previous.get(e.path); return !before || signature(before) !== signature(e); });
+      const removed = [...previous.keys()].filter((path) => !now.has(path));
+      if (!changed.length && !removed.length) { keep(base); return { listing: base, same: true }; }
+      const id = randomUUID().slice(0, 12);
+      keep(id);
+      return { listing: id, base, changed, removed };
+    }
+    const id = randomUUID().slice(0, 12);
+    keep(id);
+    return { listing: id, entries };
+  }
+}
+
+export const syncListings = new SyncListings();
+
 /**
  * Tells whether a folder changed since the app last listed it, so an
  * unchanged one costs a token instead of a listing. One watcher per folder
@@ -302,15 +348,19 @@ export const syncWatchers = new SyncWatchers();
  * `sync.*` for one folder (`folder`, a SyncFolder). `since`: the token of
  * the app's last listing; an unchanged folder answers `{unchanged: true}`.
  */
-export async function syncDispatch(method, p, folder, { watchers = syncWatchers } = {}) {
+export async function syncDispatch(method, p, folder, { watchers = syncWatchers, listings = syncListings } = {}) {
   if (method === 'sync.scan') {
     // Taken before listing: a change while listing makes the next scan list again.
     const token = watchers.token(folder.root);
     if (token && typeof p.since === 'string' && p.since === token) return { root: folder.root, token, unchanged: true };
     const { entries, truncated } = await folder.scan({ exclude: p.exclude });
-    return { root: folder.root, ...(token ? { token } : {}), entries, ...(truncated ? { truncated: true } : {}) };
+    if (truncated) return { root: folder.root, ...(token ? { token } : {}), entries, truncated: true };
+    // Only what changed since the listing the app has (`base`), when this gateway still has it too.
+    const key = `${folder.guest ? 'guest' : 'owner'}\n${folder.root}\n${JSON.stringify(p.exclude ?? [])}`;
+    return { root: folder.root, ...(token ? { token } : {}), ...listings.answer(key, entries, p.base) };
   }
-  if (method === 'sync.read') return folder.read(p.path, { offset: p.offset, length: p.length, expect: p.expect });
+  if (method === 'sync.read') return folder.read(p.path, { offset: p.offset, length: p.length, expect: p.expect, accept: p.accept });
+  if (method === 'sync.move') return folder.move(p.from, p.to, p.expect);
   if (method === 'sync.hash') return folder.hash(p.path, p.expect);
   if (method === 'sync.write') return folder.write(p);
   if (method === 'sync.remove') return folder.remove(p.path, { expect: p.expect, dir: p.dir === true });
@@ -318,7 +368,9 @@ export async function syncDispatch(method, p, folder, { watchers = syncWatchers 
   throw new RpcError('method_not_found', '不支持这个同步操作');
 }
 
-export const syncInfo = (folder, extra = {}) => ({ protocol: SYNC_PROTOCOL, chunk_bytes: SYNC_CHUNK_BYTES, max_file_bytes: folder?.maxFileBytes ?? MAX_SYNC_FILE_BYTES.owner, ...extra });
+/** `encodings`: what sync.write takes besides plain chunks; `features`: listings since a base, moves. */
+export const syncInfo = (folder, extra = {}) => ({ protocol: SYNC_PROTOCOL, chunk_bytes: SYNC_CHUNK_BYTES, max_file_bytes: folder?.maxFileBytes ?? MAX_SYNC_FILE_BYTES.owner,
+  encodings: ['deflate-raw'], features: ['listing', 'move'], ...extra });
 
 /** The gateway's own folders for a pair's chunks and for files the Trash would not take. */
 export function syncDirectories(stateDirectory, owner) {

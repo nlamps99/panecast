@@ -47,7 +47,23 @@ class MemorySide implements SyncSide {
   viaServer() { return this.server; }
   limitBytes: number | null = null;
   limitFails = 0;
-  async limit() { if (this.limitFails > 0) { this.limitFails--; throw new SyncError('closed', 'offline'); } return this.limitBytes; }
+  moves = true;
+  moveFails = false;
+  async info() {
+    if (this.limitFails > 0) { this.limitFails--; throw new SyncError('closed', 'offline'); }
+    return { maxBytes: this.limitBytes, encodings: [], moves: this.moves };
+  }
+  async move(from: string, to: string, expect: FileState) {
+    this.online('move');
+    if (this.moveFails) throw new SyncError('move_unsupported', 'other disk');
+    this.check(from, expect);
+    if (this.files.has(to)) throw new SyncError('sync_conflict', 'taken');
+    const parts = to.split('/');
+    for (let i = 1; i < parts.length; i++) this.dirs.add(parts.slice(0, i).join('/'));
+    this.files.set(to, this.files.get(from)!);
+    this.files.delete(from);
+    return this.state(to)!;
+  }
   async write(c: WriteChunk) {
     this.online('write');
     this.writes.push(c);
@@ -405,5 +421,66 @@ describe('folder sync engine', () => {
     await round();
     expect(asked).toEqual([]);
     expect(remote.files.get('c.bin')!.data.length).toBe(700 * 1024);
+  });
+
+  it('moves a renamed file on the other side instead of sending it again', async () => {
+    const { local, remote, round, clock } = setup({}, { confirmDeletionsMs: 2000 });
+    local.put('drafts/report.md', 'x'.repeat(5000));
+    await round();
+    remote.calls = [];
+    // Renamed and moved on this Mac: same size and time, new place.
+    local.files.set('final/报告.md', local.files.get('drafts/report.md')!);
+    local.dirs.add('final');
+    local.files.delete('drafts/report.md');
+    await round();
+    // Waits as a deletion does, and sends nothing meanwhile.
+    expect(remote.files.has('drafts/report.md')).toBe(true);
+    expect(remote.calls).not.toContain('write');
+    clock.now += 2500;
+    await round();
+    expect(remote.files.has('drafts/report.md')).toBe(false);
+    expect(remote.text('final/报告.md')).toBe('x'.repeat(5000));
+    expect(remote.calls).toContain('move');
+    expect(remote.calls).not.toContain('write');
+  });
+
+  it('copies and deletes instead when the other side cannot move the file', async () => {
+    const { local, remote, round } = setup();
+    local.put('a.md', 'aaaa');
+    await round();
+    remote.moveFails = true;
+    local.files.set('b.md', local.files.get('a.md')!);
+    local.files.delete('a.md');
+    await round();
+    await round();
+    expect(remote.text('b.md')).toBe('aaaa');
+    expect(remote.files.has('a.md')).toBe(false);
+  });
+
+  it('asks the other computer less often once both sides have been quiet a while', async () => {
+    const { local, remote, round, clock } = setup();
+    local.put('a.md', 'a');
+    await round();
+    // The next look sees the copy there; from then on nothing changes.
+    clock.now += 4000;
+    await round();
+    clock.now += 3 * 60_000;
+    await round();
+    remote.calls = [];
+    // Quiet: rounds 4 s apart do not ask the other side.
+    for (let i = 0; i < 5; i++) { clock.now += 4000; await round(); }
+    expect(remote.calls.filter((c) => c === 'scan')).toHaveLength(0);
+    clock.now += 30_000;
+    await round();
+    expect(remote.calls.filter((c) => c === 'scan')).toHaveLength(1);
+    // A change here is taken up at once, and the pace is back to every round.
+    local.put('b.md', 'b');
+    clock.now += 4000;
+    await round();
+    expect(remote.text('b.md')).toBe('b');
+    remote.calls = [];
+    clock.now += 4000;
+    await round();
+    expect(remote.calls.filter((c) => c === 'scan')).toHaveLength(1);
   });
 });

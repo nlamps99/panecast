@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto';
 import { link, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { nameMatcher, ownerSyncRoot, SyncFolder, syncDispatch, SyncWatchers, syncPath } from '../src/hub/folder-sync.mjs';
+import { nameMatcher, ownerSyncRoot, SyncFolder, syncDispatch, SyncListings, SyncWatchers, syncPath } from '../src/hub/folder-sync.mjs';
+import { deflateRawSync, inflateRawSync } from 'node:zlib';
 
 const darwin = process.platform === 'darwin';
 
@@ -176,6 +177,9 @@ test('a scan answers "unchanged" while the folder has not changed', async (t) =>
   const watchers = new SyncWatchers();
   t.after(() => watchers.dispose());
   await writeFile(join(root, 'a.txt'), 'a');
+  // The watcher may still report the write just before it started: settle first.
+  await syncDispatch('sync.scan', {}, folder, { watchers });
+  await new Promise((resolve) => setTimeout(resolve, 300));
   const first = await syncDispatch('sync.scan', {}, folder, { watchers });
   assert.ok(first.token && first.entries.length === 1);
   const again = await syncDispatch('sync.scan', { since: first.token }, folder, { watchers });
@@ -216,4 +220,82 @@ test('a worker call that hangs ends the worker, and the next call gets a new one
   await assert.rejects(worker.call('scan', { root, guest: false, exclude: [] }), { code: 'sync_failed' });
   const listed = await worker.call('scan', { root, guest: false, exclude: [] });
   assert.deepEqual(listed, { entries: [], truncated: false });
+});
+
+test('a scan names the listing the app has and gets only what changed since', async (t) => {
+  const { root, folder } = await setup(t);
+  const listings = new SyncListings();
+  const watchers = new SyncWatchers();
+  t.after(() => watchers.dispose());
+  await writeFile(join(root, 'a.txt'), 'a'); await writeFile(join(root, 'b.txt'), 'b');
+  const first = await syncDispatch('sync.scan', {}, folder, { watchers, listings });
+  assert.deepEqual(first.entries.map((e) => e.path).sort(), ['a.txt', 'b.txt']);
+  const same = await syncDispatch('sync.scan', { base: first.listing }, folder, { watchers, listings });
+  assert.deepEqual([same.listing, same.same, same.entries], [first.listing, true, undefined]);
+  await writeFile(join(root, 'c.txt'), 'c'); await rm(join(root, 'b.txt'));
+  const delta = await syncDispatch('sync.scan', { base: first.listing }, folder, { watchers, listings });
+  assert.equal(delta.base, first.listing);
+  assert.deepEqual(delta.changed.map((e) => e.path), ['c.txt']);
+  assert.deepEqual(delta.removed, ['b.txt']);
+  // A listing this gateway no longer has (restarted, other rules): the whole listing.
+  const unknown = await syncDispatch('sync.scan', { base: 'gone-1234' }, folder, { watchers, listings });
+  assert.deepEqual(unknown.entries.map((e) => e.path).sort(), ['a.txt', 'c.txt']);
+  const otherRules = await syncDispatch('sync.scan', { base: delta.listing, exclude: ['*.md'] }, folder, { watchers, listings });
+  assert.ok(Array.isArray(otherRules.entries));
+});
+
+test('text comes compressed when asked, and compressed chunks are taken', async (t) => {
+  const { root, folder } = await setup(t);
+  const text = 'hello sync '.repeat(2000);
+  await writeFile(join(root, 'notes.md'), text);
+  await writeFile(join(root, 'photo.jpg'), text);
+  const info = await stat(join(root, 'notes.md'));
+  const expect = { size: info.size, mtime_ms: Math.floor(info.mtimeMs) };
+  const packed = await folder.read('notes.md', { offset: 0, length: 1 << 20, expect, accept: ['deflate-raw'] });
+  assert.equal(packed.encoding, 'deflate-raw');
+  assert.ok(Buffer.from(packed.data_base64, 'base64').length < text.length / 10);
+  assert.equal(inflateRawSync(Buffer.from(packed.data_base64, 'base64')).toString(), text);
+  const plain = await folder.read('notes.md', { offset: 0, length: 1 << 20, expect });
+  assert.equal(plain.encoding, undefined);
+  const jpg = await stat(join(root, 'photo.jpg'));
+  assert.equal((await folder.read('photo.jpg', { offset: 0, length: 1 << 20, expect: { size: jpg.size, mtime_ms: Math.floor(jpg.mtimeMs) }, accept: ['deflate-raw'] })).encoding, undefined);
+  // Written compressed: stored as the plain text.
+  const placed = await folder.write({ path: 'copy.md', upload_id: 'deflate-up-1', offset: 0, data_base64: deflateRawSync(Buffer.from(text)).toString('base64'), encoding: 'deflate-raw',
+    done: true, size: text.length, mtime_ms: 1_700_000_000_000, expect: null });
+  assert.equal(placed.size, text.length);
+  assert.equal(await readFile(join(root, 'copy.md'), 'utf8'), text);
+  // A compressed chunk that inflates past one chunk is refused.
+  await assert.rejects(folder.write({ path: 'bomb.md', upload_id: 'deflate-up-2', offset: 0, data_base64: deflateRawSync(Buffer.alloc(5 * 1024 * 1024)).toString('base64'),
+    encoding: 'deflate-raw', done: true, size: 5 * 1024 * 1024, mtime_ms: 1, expect: null }), { code: 'invalid_params' });
+});
+
+test('a renamed or moved file is moved, not copied again, and only if unchanged', async (t) => {
+  const { root, folder } = await setup(t);
+  await mkdir(join(root, 'old'));
+  await writeFile(join(root, 'old', 'report.md'), 'report');
+  const info = await stat(join(root, 'old', 'report.md'));
+  const expect = { size: info.size, mtime_ms: Math.floor(info.mtimeMs) };
+  await assert.rejects(folder.move('old/report.md', 'new/report.md', { size: 6, mtime_ms: 1 }), { code: 'sync_conflict' });
+  const moved = await folder.move('old/report.md', 'new/报告.md', expect);
+  assert.deepEqual(moved, expect);
+  assert.equal(await readFile(join(root, 'new', '报告.md'), 'utf8'), 'report');
+  assert.deepEqual(await readdir(join(root, 'old')), []);
+  // Never over a file already there.
+  await writeFile(join(root, 'x.md'), 'x');
+  const x = await stat(join(root, 'x.md'));
+  await assert.rejects(folder.move('x.md', 'new/报告.md', { size: 1, mtime_ms: Math.floor(x.mtimeMs) }), { code: 'sync_conflict' });
+  assert.equal(await readFile(join(root, 'x.md'), 'utf8'), 'x');
+});
+
+test('a guest move never leaves the shared folder', { skip: !darwin }, async (t) => {
+  const { root, outside, folder } = await setup(t, { guest: true });
+  await symlink(outside, join(root, 'escape'));
+  await writeFile(join(root, 'a.md'), 'a');
+  const a = await stat(join(root, 'a.md'));
+  const expect = { size: 1, mtime_ms: Math.floor(a.mtimeMs) };
+  await assert.rejects(folder.move('a.md', 'escape/a.md', expect), { code: 'forbidden' });
+  const secret = await stat(join(outside, 'id_rsa'));
+  await assert.rejects(folder.move('escape/id_rsa', 'stolen', { size: secret.size, mtime_ms: Math.floor(secret.mtimeMs) }), { code: 'forbidden' });
+  assert.deepEqual((await readdir(outside)).sort(), ['id_rsa']);
+  assert.equal(await readFile(join(root, 'a.md'), 'utf8'), 'a');
 });

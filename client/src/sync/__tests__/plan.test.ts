@@ -3,7 +3,7 @@ import { conflictName, heldDeletions, nameMatcher, planSync, type BaseEntry, typ
 const f = (path: string, size: number, mtimeMs: number, extra: Partial<Entry> = {}): Entry => ({ path, size, mtimeMs, ...extra });
 const d = (path: string): Entry => ({ path, dir: true });
 const synced = (size: number, mtimeMs: number, remote = { size, mtimeMs: mtimeMs + 7 }): BaseEntry => ({ local: { size, mtimeMs }, remote });
-const plan = (local: Entry[], remote: Entry[], base: [string, BaseEntry][] = [], options: { exclude?: string[]; maxBytes?: number } = {}) =>
+const plan = (local: Entry[], remote: Entry[], base: [string, BaseEntry][] = [], options: { exclude?: string[]; maxBytes?: number; moves?: boolean } = {}) =>
   planSync({ local, remote, base: new Map(base), ...options });
 
 describe('folder sync plan', () => {
@@ -112,5 +112,23 @@ describe('folder sync plan', () => {
     const result = plan([d(nfd), f(`${nfd}/b.md`, 1, 1)], [d(nfc), f(`${nfc}/b.md`, 1, 8)], [[nfc, { dir: true }], [`${nfc}/b.md`, synced(1, 1)]]);
     expect(result.actions).toEqual([]);
     expect(result.skipped.map((s) => s.reason)).toEqual(['case', 'case']);
+  });
+
+  it('pairs a file that left one path with a new one of the same size and time as a move', () => {
+    const base: [string, BaseEntry][] = [['a/x.md', synced(10, 100)], ['a/y.md', synced(20, 200)]];
+    // x.md renamed here; y.md deleted here; a new file of another size appeared.
+    const result = plan([f('b/x2.md', 10, 100), f('new.md', 5, 5)], [f('a/x.md', 10, 107), f('a/y.md', 20, 207)], base, { moves: true });
+    expect(result.actions).toContainEqual({ kind: 'move', side: 'remote', path: 'a/x.md', to: 'b/x2.md', expect: { size: 10, mtimeMs: 107 }, state: { size: 10, mtimeMs: 100 }, exec: false });
+    expect(result.actions).toContainEqual({ kind: 'delete', side: 'remote', path: 'a/y.md', expect: { size: 20, mtimeMs: 207 } });
+    expect(result.actions.filter((a) => a.kind === 'copy').map((a) => a.path)).toEqual(['new.md']);
+    expect(result.deletions).toEqual({ local: 0, remote: 1 });
+  });
+
+  it('copies instead when the pairing is ambiguous or the move failed before', () => {
+    const base: [string, BaseEntry][] = [['a.md', synced(10, 100)], ['b.md', synced(10, 100)]];
+    const ambiguous = plan([f('c.md', 10, 100), f('d.md', 10, 100)], [f('a.md', 10, 107), f('b.md', 10, 107)], base, { moves: true });
+    expect(ambiguous.actions.some((a) => a.kind === 'move')).toBe(false);
+    const failed = planSync({ local: [f('c.md', 10, 100)], remote: [f('a.md', 10, 107)], base: new Map([['a.md', synced(10, 100)]]), moves: true, noMove: () => true });
+    expect(failed.actions.map((a) => a.kind).sort()).toEqual(['copy', 'delete']);
   });
 });

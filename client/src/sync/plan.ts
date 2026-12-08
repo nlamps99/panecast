@@ -24,6 +24,8 @@ export type Action =
   /** Copies `from`'s file to the other side; `expect`: what the other side holds now (null: nothing). */
   | { kind: 'copy'; from: Side; path: string; state: FileState; exec: boolean; expect: FileState | null }
   | { kind: 'delete'; side: Side; path: string; expect: FileState }
+  /** Renamed or moved on the other side (same size and time, old path gone): moved on `side` from `path` to `to`; `state`: the other side's. */
+  | { kind: 'move'; side: Side; path: string; to: string; expect: FileState; state: FileState; exec: boolean }
   | { kind: 'rmdir'; side: Side; path: string }
   /** Both sides hold a file of the same size: equal contents are recorded, different ones are a conflict. */
   | { kind: 'compare'; path: string; local: FileState; remote: FileState; localExec: boolean; remoteExec: boolean }
@@ -50,9 +52,14 @@ export function nameMatcher(patterns: readonly string[]): (name: string) => bool
   return (name) => expressions.some((expression) => expression.test(name));
 }
 
+/**
+ * `moves`: pair a deleted file with a new one of the same size and time on
+ * the same side, and move it on the other side instead of copying it again;
+ * `noMove` names pairs whose move failed (copied and deleted instead).
+ */
 export function planSync(input: {
   local: readonly Entry[]; remote: readonly Entry[]; base: ReadonlyMap<string, BaseEntry>;
-  exclude?: readonly string[]; maxBytes?: number;
+  exclude?: readonly string[]; maxBytes?: number; moves?: boolean; noMove?: (from: string, to: string) => boolean;
 }): Plan {
   const excluded = nameMatcher(input.exclude ?? DEFAULT_EXCLUDE);
   const maxBytes = input.maxBytes ?? DEFAULT_MAX_BYTES;
@@ -84,11 +91,38 @@ export function planSync(input: {
     }
     file(path, l, r, b && !('dir' in b) ? b : undefined, actions);
   }
+  if (input.moves) pairMoves(actions, input.base, input.noMove);
   const order = (a: Action) => a.kind === 'mkdir' ? 0 : a.kind === 'delete' ? 2 : a.kind === 'rmdir' ? 3 : a.kind === 'record' || a.kind === 'forget' ? 4 : 1;
   actions.sort((a, b) => order(a) - order(b) || (a.kind === 'rmdir' && b.kind === 'rmdir' ? depth(b.path) - depth(a.path) : 0));
   const deletions = { local: 0, remote: 0 };
   for (const action of actions) if (action.kind === 'delete') deletions[action.side]++;
   return { actions, skipped, deletions };
+}
+
+/** A file that left one path and a new file at another, on the same side, with the same size and time: a rename or a move. Only unambiguous pairs. */
+function pairMoves(actions: Action[], base: ReadonlyMap<string, BaseEntry>, noMove?: (from: string, to: string) => boolean) {
+  const key = (side: Side, state: FileState) => `${side}|${state.size}|${state.mtimeMs}`;
+  const gone = new Map<string, Extract<Action, { kind: 'delete' }>[]>(), fresh = new Map<string, Extract<Action, { kind: 'copy' }>[]>();
+  for (const a of actions) {
+    if (a.kind === 'delete') {
+      const b = base.get(a.path);
+      if (!b || 'dir' in b) continue;
+      const moved = other(a.side);
+      const k = key(moved, b[moved]);
+      gone.set(k, [...(gone.get(k) ?? []), a]);
+    } else if (a.kind === 'copy' && a.expect === null) {
+      const k = key(a.from, a.state);
+      fresh.set(k, [...(fresh.get(k) ?? []), a]);
+    }
+  }
+  for (const [k, deletes] of gone) {
+    const copies = fresh.get(k);
+    if (deletes.length !== 1 || copies?.length !== 1) continue;
+    const [d] = deletes, [c] = copies;
+    if (noMove?.(d.path, c.path)) continue;
+    actions.splice(actions.indexOf(c), 1);
+    actions[actions.indexOf(d)] = { kind: 'move', side: d.side, path: d.path, to: c.path, expect: d.expect, state: c.state, exec: c.exec };
+  }
 }
 
 function folder(path: string, l: Entry | undefined, r: Entry | undefined, b: BaseEntry | undefined, actions: Action[]) {

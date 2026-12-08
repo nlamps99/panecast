@@ -151,7 +151,8 @@ function PairCard({ pair, status }: { pair: SyncPair; status: PairStatus | undef
     {open === 'recent' ? <View style={s.list}>
       {status?.errors.map((e) => <Text key={`e:${e.path}`} style={[s.listItem, { color: colors.yellow }]} numberOfLines={2}>{`! ${e.path}：${e.message}`}</Text>)}
       {status?.recent.length ? status.recent.map((r, i) => <Text key={`${r.at}:${i}`} style={s.listItem} numberOfLines={1}>
-        {`${clock(r.at)}  ${{ up: '↑ 上传', down: '↓ 下载', 'deleted-here': '删除（这台 Mac）', 'deleted-there': '删除（对方电脑）', conflict: '⚠ 冲突，两份都留下' }[r.kind]}  ${r.copy ?? r.path}`}
+        {`${clock(r.at)}  ${{ up: '↑ 上传', down: '↓ 下载', 'deleted-here': '删除（这台 Mac）', 'deleted-there': '删除（对方电脑）', conflict: '⚠ 冲突，两份都留下',
+          'moved-here': '→ 移动（这台 Mac）', 'moved-there': '→ 移动（对方电脑）' }[r.kind]}  ${r.from ? `${r.from} → ${r.path}` : r.copy ?? r.path}`}
       </Text>) : <Text style={s.listItem}>还没有同步过文件</Text>}
     </View> : null}
     {open === 'skipped' ? <View style={s.list}>

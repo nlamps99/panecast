@@ -353,7 +353,8 @@ impl FolderSync {
         Ok((file, state))
     }
 
-    pub fn read(&self, id: &str, path: &str, offset: u64, length: usize, expect: &Value) -> Result<Value> {
+    /// `compress`: the other side takes `deflate-raw`; a chunk worth compressing goes compressed.
+    pub fn read(&self, id: &str, path: &str, offset: u64, length: usize, expect: &Value, compress: bool) -> Result<Value> {
         if length == 0 || length > MAX_CHUNK_BYTES {
             return Err(invalid("读取范围无效"));
         }
@@ -366,11 +367,16 @@ impl FolderSync {
         let mut data = vec![0u8; wanted];
         file.seek(SeekFrom::Start(offset)).map_err(SyncError::io)?;
         file.read_exact(&mut data).map_err(|_| SyncError::new("sync_conflict", "文件正在变化"))?;
-        Ok(json!({
-            "data_base64": base64::engine::general_purpose::STANDARD.encode(&data),
+        let packed = if compress && compressible(path, &data) { deflate(&data).filter(|p| p.len() * 10 < data.len() * 9) } else { None };
+        let mut reply = json!({
+            "data_base64": base64::engine::general_purpose::STANDARD.encode(packed.as_deref().unwrap_or(&data)),
             "size": state.size, "mtime_ms": state.mtime_ms,
             "done": offset + wanted as u64 >= state.size,
-        }))
+        });
+        if packed.is_some() {
+            reply["encoding"] = json!("deflate-raw");
+        }
+        Ok(reply)
     }
 
     pub fn hash(&self, id: &str, path: &str, expect: &Value) -> Result<Value> {
@@ -418,7 +424,7 @@ impl FolderSync {
     /// what is there is still `expect` (null: nothing). Returns its new state.
     /// `quarantine`: the file comes from a window someone shared; macOS checks it before anything runs it.
     #[allow(clippy::too_many_arguments)]
-    pub fn write(&self, id: &str, path: &str, upload_id: &str, offset: u64, data_base64: &str, done: bool, size: u64, mtime_ms: u64, exec: bool, quarantine: bool, expect: &Value) -> Result<Value> {
+    pub fn write(&self, id: &str, path: &str, upload_id: &str, offset: u64, data_base64: &str, encoding: Option<&str>, done: bool, size: u64, mtime_ms: u64, exec: bool, quarantine: bool, expect: &Value) -> Result<Value> {
         let names = parts(path)?;
         if upload_id.len() < 8 || upload_id.len() > 64 || !upload_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
             return Err(invalid("上传参数无效"));
@@ -428,6 +434,11 @@ impl FolderSync {
         let result = (|| {
             let root = self.root(id)?;
             let data = base64::engine::general_purpose::STANDARD.decode(data_base64).map_err(|_| invalid("文件数据无效"))?;
+            let data = match encoding {
+                None => data,
+                Some("deflate-raw") => inflate(&data)?,
+                Some(_) => return Err(invalid("不支持这种编码")),
+            };
             if data.len() > MAX_CHUNK_BYTES || offset + data.len() as u64 > MAX_FILE_BYTES {
                 return Err(SyncError::new("too_large", "文件太大，不同步"));
             }
@@ -616,6 +627,31 @@ impl FolderSync {
     }
 }
 
+/// Kinds that are compressed already: sent as they are.
+const PACKED: &[&str] = &["jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "avif", "mp4", "mov", "m4v", "mkv", "avi", "webm", "mp3", "m4a", "aac", "flac", "ogg", "opus",
+    "zip", "gz", "tgz", "bz2", "xz", "7z", "rar", "zst", "docx", "xlsx", "pptx", "key", "pages", "numbers", "pdf", "woff", "woff2", "dmg", "apk", "ipa", "jar"];
+
+fn compressible(path: &str, data: &[u8]) -> bool {
+    let extension = Path::new(path).extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+    data.len() >= 256 && !PACKED.contains(&extension.as_str())
+}
+
+fn deflate(data: &[u8]) -> Option<Vec<u8>> {
+    let mut encoder = flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::new(6));
+    encoder.write_all(data).ok()?;
+    encoder.finish().ok()
+}
+
+/// Never more than one chunk once inflated.
+fn inflate(data: &[u8]) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    flate2::read::DeflateDecoder::new(data).take(MAX_CHUNK_BYTES as u64 + 1).read_to_end(&mut out).map_err(|_| invalid("文件数据无效"))?;
+    if out.len() > MAX_CHUNK_BYTES {
+        return Err(invalid("文件数据无效"));
+    }
+    Ok(out)
+}
+
 fn sweep(parts: &Path) {
     let Ok(entries) = fs::read_dir(parts) else { return };
     let now = SystemTime::now();
@@ -677,7 +713,14 @@ pub fn dispatch(sync: &FolderSync, op: &str, args: &Value) -> Result<Value> {
             }
             sync.scan(text(args, "id")?, &exclude)
         }
-        "read" => sync.read(text(args, "id")?, text(args, "path")?, number(args, "offset")?, number(args, "length")? as usize, expect),
+        "read" => sync.read(
+            text(args, "id")?,
+            text(args, "path")?,
+            number(args, "offset")?,
+            number(args, "length")? as usize,
+            expect,
+            args.get("accept").and_then(Value::as_array).is_some_and(|a| a.iter().any(|e| e == "deflate-raw")),
+        ),
         "hash" => sync.hash(text(args, "id")?, text(args, "path")?, expect),
         "write" => sync.write(
             text(args, "id")?,
@@ -685,6 +728,7 @@ pub fn dispatch(sync: &FolderSync, op: &str, args: &Value) -> Result<Value> {
             text(args, "upload_id")?,
             number(args, "offset")?,
             text(args, "data_base64")?,
+            args.get("encoding").and_then(Value::as_str),
             args.get("done").and_then(Value::as_bool).unwrap_or(false),
             args.get("size").and_then(Value::as_u64).unwrap_or(0),
             args.get("mtime_ms").and_then(Value::as_u64).unwrap_or(0),
@@ -719,7 +763,7 @@ mod tests {
 
     fn put(sync: &FolderSync, id: &str, path: &str, text: &str, expect: Value) -> Result<Value> {
         let data = base64::engine::general_purpose::STANDARD.encode(text);
-        sync.write(id, path, "upload-0001", 0, &data, true, text.len() as u64, 1_700_000_000_000, false, false, &expect)
+        sync.write(id, path, "upload-0001", 0, &data, None, true, text.len() as u64, 1_700_000_000_000, false, false, &expect)
     }
 
     #[test]
@@ -796,7 +840,7 @@ mod tests {
         fs::write(outside.join("key"), "secret").unwrap();
         std::os::unix::fs::symlink(&outside, root.join("escape")).unwrap();
         assert_eq!(put(&sync, &id, "escape/new", "x", Value::Null).unwrap_err().code, "forbidden");
-        assert_eq!(sync.read(&id, "escape/key", 0, 10, &Value::Null).unwrap_err().code, "forbidden");
+        assert_eq!(sync.read(&id, "escape/key", 0, 10, &Value::Null, false).unwrap_err().code, "forbidden");
         assert!(!outside.join("new").exists());
     }
 
@@ -806,11 +850,11 @@ mod tests {
         fs::write(root.join("data.txt"), "abcdefghij").unwrap();
         let state = state_of(&fs::metadata(root.join("data.txt")).unwrap());
         let expect = json!({ "size": state.size, "mtime_ms": state.mtime_ms });
-        let first = sync.read(&id, "data.txt", 0, 4, &expect).unwrap();
+        let first = sync.read(&id, "data.txt", 0, 4, &expect, false).unwrap();
         assert_eq!(first["data_base64"], json!(base64::engine::general_purpose::STANDARD.encode("abcd")));
         assert_eq!(first["done"], json!(false));
-        assert_eq!(sync.read(&id, "data.txt", 8, 4, &expect).unwrap()["done"], json!(true));
-        assert_eq!(sync.read(&id, "data.txt", 0, 4, &json!({ "size": 10, "mtime_ms": 3 })).unwrap_err().code, "sync_conflict");
+        assert_eq!(sync.read(&id, "data.txt", 8, 4, &expect, false).unwrap()["done"], json!(true));
+        assert_eq!(sync.read(&id, "data.txt", 0, 4, &json!({ "size": 10, "mtime_ms": 3 }), false).unwrap_err().code, "sync_conflict");
         assert_eq!(sync.hash(&id, "data.txt", &expect).unwrap()["sha256"], json!("72399361da6a7754fec986dca5b7cbaf1c810a28ded4abaf56b2106d06cb78b0"));
     }
 
@@ -836,6 +880,30 @@ mod tests {
         assert_eq!(sync.remove(&id, "empty", &Value::Null, true).unwrap(), json!({ "removed": true }));
         assert_eq!(sync.remove(&id, "full", &Value::Null, true).unwrap(), json!({ "kept": true }));
         assert_eq!(sync.remove(&id, "missing.txt", &json!({ "size": 1, "mtime_ms": 1 }), false).unwrap(), json!({ "gone": true }));
+    }
+
+    #[test]
+    fn text_goes_compressed_when_the_other_side_takes_it() {
+        let (_temp, sync, id, root) = setup();
+        let text = "hello sync ".repeat(2000);
+        fs::write(root.join("notes.md"), &text).unwrap();
+        fs::write(root.join("photo.jpg"), &text).unwrap();
+        let state = state_of(&fs::metadata(root.join("notes.md")).unwrap());
+        let expect = json!({ "size": state.size, "mtime_ms": state.mtime_ms });
+        let packed = sync.read(&id, "notes.md", 0, 1 << 20, &expect, true).unwrap();
+        assert_eq!(packed["encoding"], json!("deflate-raw"));
+        let bytes = base64::engine::general_purpose::STANDARD.decode(packed["data_base64"].as_str().unwrap()).unwrap();
+        assert!(bytes.len() * 10 < text.len());
+        assert_eq!(inflate(&bytes).unwrap(), text.as_bytes());
+        assert!(sync.read(&id, "notes.md", 0, 1 << 20, &expect, false).unwrap().get("encoding").is_none());
+        let jpg = state_of(&fs::metadata(root.join("photo.jpg")).unwrap());
+        assert!(sync.read(&id, "photo.jpg", 0, 1 << 20, &json!({ "size": jpg.size, "mtime_ms": jpg.mtime_ms }), true).unwrap().get("encoding").is_none());
+        // Taken compressed; a chunk inflating past one chunk is refused.
+        let data = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        sync.write(&id, "copy.md", "deflate-0001", 0, &data, Some("deflate-raw"), true, text.len() as u64, 1_700_000_000_000, false, false, &Value::Null).unwrap();
+        assert_eq!(fs::read_to_string(root.join("copy.md")).unwrap(), text);
+        let bomb = base64::engine::general_purpose::STANDARD.encode(deflate(&vec![0u8; 5 * 1024 * 1024]).unwrap());
+        assert_eq!(sync.write(&id, "bomb", "deflate-0002", 0, &bomb, Some("deflate-raw"), true, 5 * 1024 * 1024, 1, false, false, &Value::Null).unwrap_err().code, "invalid_params");
     }
 
     /// The arguments exactly as the page sends them (client/src/sync/sides.ts, LocalSide).

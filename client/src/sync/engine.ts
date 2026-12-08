@@ -1,5 +1,5 @@
 import { conflictName, heldDeletions, planSync, type Action, type BaseEntry, type FileState, type Side, type Skipped, DEFAULT_EXCLUDE, DEFAULT_MAX_BYTES } from './plan';
-import { OFFLINE_CODES, SyncError, type Scan, type SyncSide } from './sides';
+import { OFFLINE_CODES, SyncError, type Scan, type SideInfo, type SyncSide } from './sides';
 
 /**
  * One folder pair kept in sync: a round lists both folders, plans
@@ -30,7 +30,8 @@ export type SyncPair = {
   createdAt: number;
 };
 
-export type SyncActivity = { at: number; kind: 'up' | 'down' | 'deleted-here' | 'deleted-there' | 'conflict'; path: string; copy?: string };
+/** `copy`: a conflicted copy's name; `from`: where a moved file was. */
+export type SyncActivity = { at: number; kind: 'up' | 'down' | 'deleted-here' | 'deleted-there' | 'conflict' | 'moved-here' | 'moved-there'; path: string; copy?: string; from?: string };
 export type PairStatus = {
   phase: 'starting' | 'syncing' | 'idle' | 'paused' | 'offline' | 'error' | 'confirm';
   message: string | null;
@@ -69,16 +70,23 @@ export type EngineHooks = {
 };
 
 export const CHUNK_BYTES = 1024 * 1024;
+const NO_INFO: SideInfo = { maxBytes: null, encodings: [], moves: false };
 const IDLE_MS = 4000;
 const RECENT = 50;
 const SAVE_EVERY_MS = 10_000;
 const FULL_LISTING_MS = 60_000;
+/** Nothing changed on either side for this long: the other computer is asked less often (this Mac's folder is still looked at every round, which costs no network). */
+const QUIET_AFTER_MS = 2 * 60_000;
+const QUIET_REMOTE_MS = 30_000;
 const CONFIRM_DELETIONS_MS = 2000;
 
 export const initialStatus = (): PairStatus => ({ phase: 'starting', message: null, current: null, progress: null, remaining: 0, lastSyncedAt: null, files: 0,
   skipped: [], held: null, errors: [], recent: [] });
 
 /** Bytes in a base64 string. */
+/** What a listing holds, to tell at a glance whether anything changed. */
+const signatureOf = (entries: readonly { path: string; dir?: boolean; size?: number; mtimeMs?: number; link?: boolean }[]) =>
+  entries.map((e) => `${e.path}\u0000${e.dir ? 'd' : e.link ? 'l' : `${e.size}:${e.mtimeMs}`}`).sort().join('\u0001');
 const decodedLength = (data: string) => data.length / 4 * 3 - (data.endsWith('==') ? 2 : data.endsWith('=') ? 1 : 0);
 const randomId = () => `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 
@@ -108,10 +116,21 @@ export class SyncEngine {
   private gone = new Map<string, number>();
   private soon = false;
   private roots: SavedBase['roots'] = {};
-  private remoteLimit: number | null = null;
+  /** What the other side said about itself (sync.info); asked until it answers. */
+  private remoteInfo: SideInfo | null = null;
+  private localInfo: SideInfo | null = null;
+  /** Moves that failed: those files are copied and deleted instead. */
+  private noMove = new Set<string>();
+  private movesOff = false;
   private dirty = false;
   private savedAt = 0;
   private running: Promise<void> | null = null;
+  /** File bytes sent across so far, compressed as they went (for tests and the record). */
+  sent = 0;
+  private localSignature = '';
+  private remoteSignature = '';
+  private activeAt = 0;
+  private remoteAskedAt = 0;
 
   constructor(private readonly local: SyncSide, private readonly remote: SyncSide, private readonly hooks: EngineHooks) {}
 
@@ -192,19 +211,31 @@ export class SyncEngine {
     const pair = this.hooks.pair();
     // A shared window's gateway never lists or writes hidden names: leave them out on this side too.
     const exclude = [...(pair.exclude ?? DEFAULT_EXCLUDE), ...(pair.guest ? ['.*'] : [])];
-    // Asked until it answers (right after launch the connection may not be up yet); 0: no limit given.
-    if (this.remoteLimit === null && this.remote.limit) {
-      try { this.remoteLimit = (await this.remote.limit()) ?? 0; }
-      catch (error) { if ((error as { code?: unknown }).code === 'method_not_found') this.remoteLimit = 0; /* Otherwise asked again next round. */ }
+    // Asked until it answers (right after launch the connection may not be up yet); an old gateway that does not know sync.info: plain chunks, no moves.
+    if (!this.remoteInfo) {
+      try { this.remoteInfo = this.remote.info ? await this.remote.info() : NO_INFO; }
+      catch (error) { if ((error as { code?: unknown }).code === 'method_not_found') this.remoteInfo = NO_INFO; }
     }
+    this.localInfo ??= this.local.info ? await this.local.info().catch(() => NO_INFO) : NO_INFO;
     // The token saves listing an unchanged folder; it is not trusted right after this engine wrote there
     // (the folder's watcher reports a moment later), nor for longer than a minute.
     const trustToken = this.lastRemote && !this.remoteTouched && this.now() - this.listedAt < FULL_LISTING_MS;
-    const [localScan, remoteFirst] = await Promise.all([this.local.scan(exclude), this.remote.scan(exclude, trustToken ? this.remoteToken : undefined)]);
+    const localScan = await this.local.scan(exclude);
+    // Quiet for a while: if this Mac's folder is as it was, the other computer is asked only every 30 s.
+    const localSignature = signatureOf(localScan.entries), started = this.now();
+    if (this.activeAt === 0) this.activeAt = started;
+    const quiet = started - this.activeAt >= QUIET_AFTER_MS;
+    if (quiet && this.lastRemote && !this.approval && localSignature === this.localSignature && started - this.remoteAskedAt < QUIET_REMOTE_MS) return false;
+    this.remoteAskedAt = started;
+    const remoteFirst = await this.remote.scan(exclude, trustToken ? this.remoteToken : undefined);
     const remoteScan = remoteFirst.unchanged && !this.lastRemote ? await this.remote.scan(exclude) : remoteFirst;
     if (!remoteScan.unchanged) { this.remoteTouched = false; this.listedAt = this.now(); }
     if (localScan.truncated || remoteScan.truncated) throw new SyncError('too_many', '文件夹里的文件太多（超过 2 万个），请排除一些子文件夹');
     const remoteEntries = remoteScan.unchanged ? this.lastRemote! : remoteScan.entries;
+    const remoteSignature = remoteScan.unchanged ? this.remoteSignature : signatureOf(remoteEntries);
+    if (localSignature !== this.localSignature || remoteSignature !== this.remoteSignature) this.activeAt = started;
+    this.localSignature = localSignature;
+    this.remoteSignature = remoteSignature;
     // The base belongs to these two folders: if either side's folder is now another one (a link pointed elsewhere), stop.
     for (const [side, scan] of [['local', localScan], ['remote', remoteScan]] as const) {
       if (!scan.root) continue;
@@ -214,15 +245,18 @@ export class SyncEngine {
       if (this.roots[side] !== scan.root) { this.roots[side] = scan.root; this.dirty = true; }
     }
     const baseFiles = [...this.base.values()].filter((b) => !('dir' in b)).length;
-    const maxBytes = Math.min(pair.maxBytes ?? DEFAULT_MAX_BYTES, this.remoteLimit || Infinity);
-    const plan = planSync({ local: localScan.entries, remote: remoteEntries, base: this.base, exclude, maxBytes });
+    const maxBytes = Math.min(pair.maxBytes ?? DEFAULT_MAX_BYTES, this.remoteInfo?.maxBytes || Infinity);
+    const moves = !this.movesOff && Boolean(this.remoteInfo?.moves && this.localInfo?.moves && this.remote.move && this.local.move);
+    const plan = planSync({ local: localScan.entries, remote: remoteEntries, base: this.base, exclude, maxBytes, moves,
+      noMove: (from, to) => this.noMove.has(`${from}\n${to}`) });
     let actions = plan.actions;
     // A deletion is carried out only when the file is still gone a moment later.
     const now = this.now(), confirmMs = this.hooks.confirmDeletionsMs ?? CONFIRM_DELETIONS_MS;
     const removals = new Set<string>();
     this.soon = false;
     actions = actions.filter((a) => {
-      if (a.kind !== 'delete' && a.kind !== 'rmdir') return true;
+      // A move waits as a deletion does: the old path must still be gone a moment later.
+      if (a.kind !== 'delete' && a.kind !== 'rmdir' && a.kind !== 'move') return true;
       const key = `${a.side}\n${a.path}`;
       removals.add(key);
       const since = this.gone.get(key);
@@ -277,11 +311,17 @@ export class SyncEngine {
       } catch (error) {
         const e = error instanceof SyncError ? error : new SyncError('sync_failed', String(error));
         if (OFFLINE_CODES.has(e.code)) throw e;
-        // Changed meanwhile: the next round decides again. Anything else waits longer each time.
-        const attempts = (this.trouble.get(action.path)?.attempts ?? 0) + 1;
-        if (e.code !== 'sync_conflict' || attempts > 3) {
-          this.trouble.set(action.path, { until: this.now() + Math.min(10 * 60_000, 10_000 * 2 ** (attempts - 1)), attempts, message: e.message });
-        } else this.trouble.set(action.path, { until: 0, attempts, message: e.message });
+        // A move that did not work: next round copies and deletes instead.
+        if (action.kind === 'move') {
+          if (e.code === 'method_not_found') this.movesOff = true;
+          this.noMove.add(`${action.path}\n${action.to}`);
+        } else {
+          // Changed meanwhile: the next round decides again. Anything else waits longer each time.
+          const attempts = (this.trouble.get(action.path)?.attempts ?? 0) + 1;
+          if (e.code !== 'sync_conflict' || attempts > 3) {
+            this.trouble.set(action.path, { until: this.now() + Math.min(10 * 60_000, 10_000 * 2 ** (attempts - 1)), attempts, message: e.message });
+          } else this.trouble.set(action.path, { until: 0, attempts, message: e.message });
+        }
       }
       if (action.kind !== 'record' && action.kind !== 'forget') {
         const p = this.status.progress;
@@ -289,6 +329,7 @@ export class SyncEngine {
       }
       if (this.dirty && this.now() - this.savedAt > SAVE_EVERY_MS) await this.save();
     }
+    if (changed || waiting.length) this.activeAt = this.now();
     const errors = [...this.trouble].filter(([, t]) => t.until > 0).map(([path, t]) => ({ path, message: t.message }));
     const files = [...this.base.values()].filter((b) => !('dir' in b)).length;
     this.set({ phase: heldNow ? 'confirm' : 'idle', current: null, progress: null, remaining: 0, files, errors, lastSyncedAt: errors.length ? this.status.lastSyncedAt : this.now() });
@@ -316,6 +357,13 @@ export class SyncEngine {
         await side(action.side).remove(action.path, action.expect, false);
         forget(action.path);
         this.note({ kind: action.side === 'local' ? 'deleted-here' : 'deleted-there', path: action.path });
+        return true;
+      }
+      case 'move': {
+        const moved = await side(action.side).move!(action.path, action.to, action.expect);
+        forget(action.path);
+        record(action.to, action.side === 'remote' ? { local: action.state, remote: moved } : { local: moved, remote: action.state });
+        this.note({ kind: action.side === 'remote' ? 'moved-there' : 'moved-here', path: action.to, from: action.path });
         return true;
       }
       case 'copy': {
@@ -372,17 +420,20 @@ export class SyncEngine {
     // going back, the shared copy keeps the permissions it has.
     const guest = this.hooks.pair().guest, fromShare = from === 'remote' && guest;
     const execTo = fromShare ? false : guest ? null : exec;
-    // Over the server, every chunk waits its turn under the speed limit; a direct LAN connection does not.
+    // Over the server, every chunk waits its turn under the speed limit (counted as sent, compressed); a direct LAN connection does not.
     const throttled = this.remote.viaServer?.() ?? true;
+    // Compressed where the receiving side takes it: the gateway's encodings come from sync.info, this app's own side takes them all.
+    const accept = ((from === 'local' ? this.remoteInfo : this.localInfo) ?? NO_INFO).encodings;
     let offset = 0;
     this.set({ current: { path: fromPath, direction, done: 0, total: state.size } });
     for (;;) {
       const length = Math.min(this.hooks.chunkBytes?.() ?? CHUNK_BYTES, state.size - offset);
-      if (throttled && length > 0) await this.hooks.throttle?.(length);
-      const chunk = await source.read(fromPath, offset, Math.max(1, length), state);
-      if (decodedLength(chunk.data) !== length) throw new SyncError('sync_conflict', '文件正在变化');
+      const chunk = await source.read(fromPath, offset, Math.max(1, length), state, accept);
+      if (chunk.encoding ? !accept.includes(chunk.encoding) : decodedLength(chunk.data) !== length) throw new SyncError('sync_conflict', '文件正在变化');
+      if (throttled && length > 0) await this.hooks.throttle?.(decodedLength(chunk.data));
+      this.sent += decodedLength(chunk.data);
       const done = offset + length >= state.size;
-      const result = await target.write({ path: toPath, uploadId, offset, data: chunk.data, done, size: state.size, mtimeMs: state.mtimeMs,
+      const result = await target.write({ path: toPath, uploadId, offset, data: chunk.data, ...(chunk.encoding ? { encoding: chunk.encoding } : {}), done, size: state.size, mtimeMs: state.mtimeMs,
         exec: execTo, expect, ...(fromShare ? { quarantine: true } : {}) });
       offset += length;
       const p = this.status.progress;

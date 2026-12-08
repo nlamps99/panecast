@@ -10,11 +10,14 @@ import type { Entry, FileState } from './plan';
  */
 export type Scan = { entries: Entry[]; truncated: boolean; token?: string; unchanged?: boolean; root?: string };
 /** `quarantine`: the file comes from a window someone shared (this Mac marks it as downloaded). */
-/** `exec` null: keep the permissions the file there has. */
-export type WriteChunk = { path: string; uploadId: string; offset: number; data: string; done: boolean; size: number; mtimeMs: number; exec: boolean | null; expect: FileState | null; quarantine?: boolean };
+/** `exec` null: keep the permissions the file there has. `encoding`: `deflate-raw` when `data` is compressed. */
+export type WriteChunk = { path: string; uploadId: string; offset: number; data: string; encoding?: string; done: boolean; size: number; mtimeMs: number; exec: boolean | null; expect: FileState | null; quarantine?: boolean };
+/** What a side says about itself: its largest file, the encodings its writes take, whether it moves files. */
+export type SideInfo = { maxBytes: number | null; encodings: string[]; moves: boolean };
 export interface SyncSide {
   scan(exclude: readonly string[], since?: string): Promise<Scan>;
-  read(path: string, offset: number, length: number, expect: FileState): Promise<{ data: string; state: FileState; done: boolean }>;
+  /** `accept`: encodings the receiving side takes; the chunk may come compressed (`encoding`). */
+  read(path: string, offset: number, length: number, expect: FileState, accept?: readonly string[]): Promise<{ data: string; encoding?: string; state: FileState; done: boolean }>;
   /** Null until the last chunk; then the file's new state. */
   write(chunk: WriteChunk): Promise<FileState | null>;
   remove(path: string, expect: FileState | null, dir: boolean): Promise<'removed' | 'gone' | 'kept'>;
@@ -22,8 +25,9 @@ export interface SyncSide {
   hash(path: string, expect: FileState): Promise<string>;
   /** This Mac only: a conflicted copy takes a new name beside the file. */
   rename?(from: string, to: string, expect: FileState): Promise<void>;
-  /** The largest file this side takes, when it says. */
-  limit?(): Promise<number | null>;
+  /** A file renamed or moved on the other side: moved here too, if it is still `expect`. Returns its state there. */
+  move?(from: string, to: string, expect: FileState): Promise<FileState>;
+  info?(): Promise<SideInfo>;
   /** The other computer only: whether its files cross the server now (not a direct LAN connection), where the speed limit applies. */
   viaServer?(): boolean;
 }
@@ -61,6 +65,9 @@ const CHUNK_TIMEOUT_MS = 90_000;
 
 /** The other computer's folder. `root`: its absolute path for the owner; null for a guest (the shared folder). */
 export class RemoteSide implements SyncSide {
+  /** The last listing the gateway sent, by its id: the next scan asks only for what changed since. */
+  private listing: { id: string; key: string; entries: Map<string, Entry> } | null = null;
+
   constructor(private readonly channel: () => RpcChannel | null, private readonly root: string | null) {}
 
   private async call<T>(method: string, params: Record<string, unknown>, timeoutMs = CHUNK_TIMEOUT_MS): Promise<T> {
@@ -71,23 +78,41 @@ export class RemoteSide implements SyncSide {
   }
 
   async scan(exclude: readonly string[], since?: string): Promise<Scan> {
-    const r = await this.call<Record<string, unknown>>('sync.scan', { exclude: [...exclude], ...(since ? { since } : {}) }, SCAN_TIMEOUT_MS);
+    const key = JSON.stringify(exclude);
+    const base = this.listing?.key === key ? this.listing.id : undefined;
+    let r: Record<string, unknown>;
+    try { r = await this.call<Record<string, unknown>>('sync.scan', { exclude: [...exclude], ...(since ? { since } : {}), ...(base ? { base } : {}) }, SCAN_TIMEOUT_MS); }
+    catch (error) { this.listing = null; throw error; }
     const token = typeof r.token === 'string' ? r.token : undefined;
     const root = typeof r.root === 'string' ? r.root : undefined;
     if (r.unchanged === true) return { entries: [], truncated: false, unchanged: true, token, root };
-    return { entries: parseEntries(r.entries), truncated: r.truncated === true, token, root };
+    let entries: Entry[];
+    if (r.same === true && this.listing && r.listing === this.listing.id) entries = [...this.listing.entries.values()];
+    else if (Array.isArray(r.changed) && this.listing && r.base === this.listing.id) {
+      const next = new Map(this.listing.entries);
+      for (const path of Array.isArray(r.removed) ? r.removed : []) if (typeof path === 'string') next.delete(path);
+      for (const entry of parseEntries(r.changed)) next.set(entry.path, entry);
+      entries = [...next.values()];
+    } else if (Array.isArray(r.entries)) entries = parseEntries(r.entries);
+    else { this.listing = null; throw new SyncError('sync_failed', '文件列表格式不正确'); }
+    this.listing = typeof r.listing === 'string' && r.truncated !== true ? { id: r.listing, key, entries: new Map(entries.map((e) => [e.path, e])) } : null;
+    return { entries, truncated: r.truncated === true, token, root };
   }
 
-  async read(path: string, offset: number, length: number, expect: FileState) {
-    const r = await this.call<Record<string, unknown>>('sync.read', { path, offset, length, expect: wire(expect) });
+  async read(path: string, offset: number, length: number, expect: FileState, accept?: readonly string[]) {
+    const r = await this.call<Record<string, unknown>>('sync.read', { path, offset, length, expect: wire(expect), ...(accept?.length ? { accept: [...accept] } : {}) });
     if (typeof r.data_base64 !== 'string') throw new SyncError('sync_failed', '读取结果格式不正确');
-    return { data: r.data_base64, state: stateOf(r), done: r.done === true };
+    return { data: r.data_base64, ...(typeof r.encoding === 'string' ? { encoding: r.encoding } : {}), state: stateOf(r), done: r.done === true };
   }
 
   async write(c: WriteChunk) {
     const r = await this.call<Record<string, unknown>>('sync.write', { path: c.path, upload_id: c.uploadId, offset: c.offset, data_base64: c.data, done: c.done,
-      size: c.size, mtime_ms: c.mtimeMs, exec: c.exec, expect: wire(c.expect) });
+      size: c.size, mtime_ms: c.mtimeMs, exec: c.exec, expect: wire(c.expect), ...(c.encoding ? { encoding: c.encoding } : {}) });
     return c.done ? stateOf(r) : null;
+  }
+
+  async move(from: string, to: string, expect: FileState) {
+    return stateOf(await this.call<Record<string, unknown>>('sync.move', { from, to, expect: wire(expect) }));
   }
 
   async remove(path: string, expect: FileState | null, dir: boolean) {
@@ -107,9 +132,10 @@ export class RemoteSide implements SyncSide {
     return channel?.transport !== 'lan';
   }
 
-  async limit() {
+  async info(): Promise<SideInfo> {
     const r = await this.call<Record<string, unknown>>('sync.info', {}, SCAN_TIMEOUT_MS);
-    return typeof r.max_file_bytes === 'number' && r.max_file_bytes > 0 ? r.max_file_bytes : null;
+    const list = (value: unknown) => Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string') : [];
+    return { maxBytes: typeof r.max_file_bytes === 'number' && r.max_file_bytes > 0 ? r.max_file_bytes : null, encodings: list(r.encodings), moves: list(r.features).includes('move') };
   }
 }
 
@@ -134,14 +160,14 @@ export class LocalSide implements SyncSide {
     return { entries: parseEntries(r.entries), truncated: r.truncated === true, root: typeof r.root === 'string' ? r.root : undefined };
   }
 
-  async read(path: string, offset: number, length: number, expect: FileState) {
-    const r = await this.op<Record<string, unknown>>('read', { path, offset, length, expect: wire(expect) });
-    return { data: String(r.data_base64), state: stateOf(r), done: r.done === true };
+  async read(path: string, offset: number, length: number, expect: FileState, accept?: readonly string[]) {
+    const r = await this.op<Record<string, unknown>>('read', { path, offset, length, expect: wire(expect), ...(accept?.length ? { accept: [...accept] } : {}) });
+    return { data: String(r.data_base64), ...(typeof r.encoding === 'string' ? { encoding: r.encoding } : {}), state: stateOf(r), done: r.done === true };
   }
 
   async write(c: WriteChunk) {
     const r = await this.op<Record<string, unknown>>('write', { path: c.path, upload_id: c.uploadId, offset: c.offset, data_base64: c.data, done: c.done,
-      size: c.size, mtime_ms: c.mtimeMs, exec: c.exec === true, quarantine: c.quarantine === true, expect: wire(c.expect) });
+      size: c.size, mtime_ms: c.mtimeMs, exec: c.exec === true, quarantine: c.quarantine === true, expect: wire(c.expect), ...(c.encoding ? { encoding: c.encoding } : {}) });
     return c.done ? stateOf(r) : null;
   }
 
@@ -157,4 +183,9 @@ export class LocalSide implements SyncSide {
   }
 
   async rename(from: string, to: string, expect: FileState) { await this.op('rename', { from, to, expect: wire(expect) }); }
+
+  async move(from: string, to: string, expect: FileState) { return stateOf(await this.op<Record<string, unknown>>('rename', { from, to, expect: wire(expect) })); }
+
+  /** This app's own side: compressed chunks and moves, no size limit beyond its own. */
+  async info(): Promise<SideInfo> { return { maxBytes: null, encodings: ['deflate-raw'], moves: true }; }
 }
