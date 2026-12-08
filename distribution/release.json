@@ -260,38 +260,38 @@
     }
   ],
   "desktop": {
-    "version": "0.2.32",
+    "version": "0.2.33",
     "platform": "macOS",
     "architecture": "arm64",
     "framework": "Tauri 2",
-    "file": "panecast-desktop-0.2.32-mac-arm64.dmg",
-    "size": 4861236,
-    "sha256": "b52051eb2fe9baa023b488c556b6c45d01bee47987c5e21b2cd9227a6763e87f",
+    "file": "panecast-desktop-0.2.33-mac-arm64.dmg",
+    "size": 4830349,
+    "sha256": "f022dc31cad900c6c74491ff0b928330a42514ba015718515a4834466e4ac754",
     "archive": {
-      "file": "panecast-desktop-0.2.32-mac-arm64.zip",
-      "size": 4585216,
-      "sha256": "9b70ec6efc5af0d33239c7682fa307f610e589934de168786f7841609a7f2fb4"
+      "file": "panecast-desktop-0.2.33-mac-arm64.zip",
+      "size": 4554122,
+      "sha256": "78a2e67507a817187407b7051776075d68e3660d250c35e0f8549db421c1f68e"
     },
     "installer": {
-      "file": "install-desktop-0.2.32-mac-arm64.sh",
+      "file": "install-desktop-0.2.33-mac-arm64.sh",
       "size": 5632,
-      "sha256": "1e91bd185de66c35fdf4e584b1974ad2f3c4c1ff51eac4298a91111a30eb2c59"
+      "sha256": "9ed369ee066da114e864899fce02040f4b77c7c3957e7356935e7aa0914e3ba7"
     },
     "update": {
-      "file": "panecast-desktop-0.2.32-mac-arm64.app.tar.gz",
-      "size": 4577864,
-      "sha256": "c4f72b056543890db1ce77f2b31204aa216b1325b2ea176b3a2b96fdbfb0867a",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaXBkTnBZNVRxQ1dtTE85YjZ3Q0M1eUlPbGNiTmNJeUFES0IxeVlpSmxxYzdCTU9iZkpmbnY2blk3TmRWZnQzWGZnbkNXVmxZai9LUVBRbWNXdlJ2TkZBZEVlK2ExVmdBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzMyOTMyCWZpbGU6cGFuZWNhc3QtZGVza3RvcC0wLjIuMzItbWFjLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjIuMzIKb2JmSENVNVE4WU9oNWJaVmM3d2FhSFA5RmVhYXBXcS9HM0hYKy8yTUt3bHJtTk9KbHd6dFlIdVU0eDdGUUtqOVlhV1JBdk5zWWg3WEF5T1B6UFhlRGc9PQo="
+      "file": "panecast-desktop-0.2.33-mac-arm64.app.tar.gz",
+      "size": 4547745,
+      "sha256": "e839222c58ba99fe9131f2393d347c205cc3a4642c67a62e9ddab4948efb3c75",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaXBkTnBZNVRxQ1pka1hZNFpsRWpXNTdaNnNLRDZ3MWRZclo1TEhMbStQbG5hTnVTOVQwRWpNKzZtSDBYWHZSemh3N29YRittNXNiN2dVVHRtRitmQkN3VWRyZ1J6UUFNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2NzMzNzk1CWZpbGU6cGFuZWNhc3QtZGVza3RvcC0wLjIuMzMtbWFjLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjIuMzMKd2xRanpxcVprVndvQXowMG1wbXlMbmllZ1dvbFNGRVY2UUVneUJzR1VwU0hOekdKYklNekZia2JIYVlXYVoxbUQ2MEJJNFdCMVl0WHozakpucUduQkE9PQo="
     },
     "minimumMacOS": "13.0",
     "date": "2026-12-08",
     "notarized": false,
-    "sourceCommit": "dcb20f158b6058d0d40969817b23d966bbdac066",
+    "sourceCommit": "8c8efefdbdfbb7899232479d1ee8ca3694df9042",
     "notes": [
+      "文件夹同步更省流量：文件列表只传有变化的部分，文本类文件压缩后再传，改名和移动不再重新上传，长时间没有变化时检查得更少",
       "文件夹同步经服务器中转时固定限速 1 MB/s（所有同步加起来），不占满服务器带宽；局域网直连时不限速",
       "文件夹同步显示进度：进度条、已完成多少项和多少 MB、大约还要多久、正在传的文件",
-      "新增文件夹同步（右上角的同步按钮）：这台 Mac 上的一个文件夹和终端所在电脑上的文件夹自动保持一样，大文件不同步；删掉的文件移到废纸篓，两边都改了就两份都留；分享窗口也能同步分享目录",
-      "纯净模式底部显示终端的状态：Claude 干活时显示它自己的进度（用时、tokens），空闲时显示「❯ 等待输入」和当前模式，Claude 退出后显示 shell 提示符"
+      "新增文件夹同步（右上角的同步按钮）：这台 Mac 上的一个文件夹和终端所在电脑上的文件夹自动保持一样，大文件不同步；删掉的文件移到废纸篓，两边都改了就两份都留；分享窗口也能同步分享目录"
     ]
   },
   "windows": {
