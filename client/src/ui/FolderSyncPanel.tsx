@@ -27,7 +27,6 @@ export function folderSyncAvailable(): boolean {
 }
 
 const SIZE_CHOICES = [5, 20, 50, 100];
-const SPEED_CHOICES: [number, string][] = [[256 * 1024, '256 KB/s'], [512 * 1024, '512 KB/s'], [1024 * 1024, '1 MB/s'], [2 * 1024 * 1024, '2 MB/s'], [0, '不限']];
 const tilde = (path: string) => path.replace(/^\/Users\/[^/]+(?=\/|$)/, '~');
 const lastPart = (path: string) => path.replace(/\/+$/, '').split('/').pop() || path;
 const megabytes = (bytes: number) => bytes >= 1024 * 1024 ? `${(bytes / 1024 / 1024).toFixed(bytes >= 10 * 1024 * 1024 ? 0 : 1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -101,7 +100,6 @@ export function FolderSyncPanel({ computer, channel, target, onClose }: PanelPro
           : `让「${computer.name}」上的文件夹和这台 Mac 上的一个文件夹保持一样：哪边改了、加了、删了，另一边跟着变。`}
         删掉的文件移到废纸篓；两边同时改了同一个文件，两份都留下。App 开着就同步，关掉窗口也照常。{guest ? '隐藏文件（.env、.git 等）不同步。' : ''}
       </Text>
-      {ready && supported ? <SpeedChoice /> : null}
       {!ready ? <ActivityIndicator color={colors.muted} style={s.spinner} /> : !supported
         ? <Text style={s.error}>这个版本的桌面应用不支持文件夹同步，请更新。</Text>
         : <>
@@ -169,17 +167,6 @@ function PairCard({ pair, status }: { pair: SyncPair; status: PairStatus | undef
 function pace(p: Progress): string {
   const elapsed = seconds(p);
   return elapsed >= 3 && p.bytesDone >= 64 * 1024 ? ` · ${megabytes(p.bytesDone / elapsed)}/s` : '';
-}
-
-/** One limit for every pair: what crosses the server, so the terminals and phones keep their share of its bandwidth. */
-function SpeedChoice() {
-  const { speedLimit } = useFolderSync();
-  return <View testID="folder-sync-speed">
-    <Text style={s.label}>经服务器同步时的速度上限（所有同步共用，局域网直连时不限）</Text>
-    <View style={s.row}>
-      {SPEED_CHOICES.map(([bytes, label]) => <Button key={label} label={label} selected={speedLimit === bytes} onPress={() => void folderSync.setSpeedLimit(bytes)} />)}
-    </View>
-  </View>;
 }
 
 function Settings({ pair }: { pair: SyncPair }) {

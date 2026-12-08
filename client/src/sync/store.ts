@@ -17,10 +17,13 @@ type Native = {
   revealSyncFolder(id: string): Promise<void>;
 };
 export type LocalFolder = { id: string; path: string };
-/** `speedLimit`: bytes per second all pairs together may send through the server; 0: no limit. */
-export type FolderSyncSnapshot = { ready: boolean; supported: boolean; pairs: SyncPair[]; status: Record<string, PairStatus>; speedLimit: number };
-/** A cautious default: a small cloud server's uplink stays free for the terminals. */
-export const DEFAULT_SPEED_LIMIT = 512 * 1024;
+export type FolderSyncSnapshot = { ready: boolean; supported: boolean; pairs: SyncPair[]; status: Record<string, PairStatus> };
+/**
+ * What all pairs together may send through the server, bytes per second: set
+ * here, not by the person, so the relay's small uplink stays free for
+ * terminals and phones. A direct LAN connection is not limited.
+ */
+export const SPEED_LIMIT = 1024 * 1024;
 const MIN_CHUNK_BYTES = 64 * 1024;
 
 /**
@@ -54,13 +57,6 @@ const native = (): Native | null => {
 };
 
 const isString = (v: unknown): v is string => typeof v === 'string';
-function parseSpeedLimit(text: unknown): number {
-  try {
-    const value = isString(text) ? (JSON.parse(text) as { speedLimit?: unknown })?.speedLimit : undefined;
-    return typeof value === 'number' && value >= 0 ? value : DEFAULT_SPEED_LIMIT;
-  } catch { return DEFAULT_SPEED_LIMIT; }
-}
-
 function parsePairs(text: unknown): SyncPair[] {
   if (!isString(text)) return [];
   let value: unknown;
@@ -109,8 +105,8 @@ const overlaps = (a: string, b: string) => {
 const PENDING = { stop: async () => {}, poke: () => {}, resolveHeld: () => {} } as unknown as SyncEngine;
 
 export class FolderSyncStore {
-  private snapshot: FolderSyncSnapshot = { ready: false, supported: false, pairs: [], status: {}, speedLimit: DEFAULT_SPEED_LIMIT };
-  private limiter = new SpeedLimiter(() => this.snapshot.speedLimit);
+  private snapshot: FolderSyncSnapshot = { ready: false, supported: false, pairs: [], status: {} };
+  private limiter = new SpeedLimiter(() => SPEED_LIMIT);
   private listeners = new Set<() => void>();
   private engines = new Map<string, SyncEngine>();
   /** Engines still finishing (their last save): a pair's new engine starts after its old one is done. */
@@ -144,10 +140,9 @@ export class FolderSyncStore {
     this.loading ??= (async () => {
       const bridge = native();
       if (!bridge) { this.set({ ready: true, supported: false }); return; }
-      const saved = await bridge.folderSync('load', { key: 'pairs' }).catch(() => null);
-      const pairs = parsePairs(saved);
+      const pairs = parsePairs(await bridge.folderSync('load', { key: 'pairs' }).catch(() => null));
       try { this.host = String((await bridge.folderSync('host') as { name?: unknown })?.name || this.host); } catch { /* Keep the default. */ }
-      this.set({ ready: true, supported: true, pairs, speedLimit: parseSpeedLimit(saved), status: Object.fromEntries(pairs.map((p) => [p.id, initialStatus()])) });
+      this.set({ ready: true, supported: true, pairs, status: Object.fromEntries(pairs.map((p) => [p.id, initialStatus()])) });
       this.refresh();
     })();
     return this.loading;
@@ -196,16 +191,11 @@ export class FolderSyncStore {
     return done;
   }
 
-  private async savePairs(pairs: SyncPair[], speedLimit = this.snapshot.speedLimit) {
+  private async savePairs(pairs: SyncPair[]) {
     const bridge = native();
     if (!bridge) throw new SyncError('unsupported', '这个版本的桌面应用不支持同步');
-    await bridge.folderSync('save', { key: 'pairs', text: JSON.stringify({ version: 1, pairs, speedLimit }) });
-    this.set({ pairs, speedLimit });
-  }
-
-  /** The speed limit through the server for all pairs together (bytes per second, 0: none); takes effect with the next chunk. */
-  async setSpeedLimit(bytesPerSecond: number): Promise<void> {
-    await this.savePairs(this.snapshot.pairs, Math.max(0, Math.floor(bytesPerSecond)));
+    await bridge.folderSync('save', { key: 'pairs', text: JSON.stringify({ version: 1, pairs }) });
+    this.set({ pairs });
   }
 
   /** The folder panel: a folder of this Mac the person picks; null when cancelled. */

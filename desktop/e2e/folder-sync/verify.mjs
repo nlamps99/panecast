@@ -51,9 +51,8 @@ try {
   await page.screenshot({ path: `${artifact}panel-new.png` });
   assert.equal(await remoteField.inputValue(), '/fixture/app');
 
-  // The speed limit through the server, one for all pairs.
-  await panel.getByTestId('folder-sync-speed').getByRole('button', { name: '512 KB/s', exact: true }).waitFor();
-  await panel.getByTestId('folder-sync-speed').getByRole('button', { name: '1 MB/s', exact: true }).click();
+  // The speed limit is ours to set (1 MB/s), not offered to the person.
+  assert.equal(await panel.getByText(/KB\/s|速度上限/).count(), 0);
   // Slow transfers: the first sync shows a bar, the count and the file on its way.
   await page.evaluate(() => { window.__syncFixture.delayMs = 700; });
   await page.getByTestId('folder-sync-start').click();
@@ -102,7 +101,7 @@ try {
   assert.equal(saved.pairs.length, 1);
   assert.equal(saved.pairs[0].remoteRoot, '/fixture/app');
   assert.equal(saved.pairs[0].paused, true);
-  assert.equal(saved.speedLimit, 1024 * 1024);
+  assert.equal(saved.speedLimit, undefined);
   await page.getByRole('button', { name: '关闭' }).last().click();
   await page.screenshot({ path: `${artifact}header.png`, clip: { x: 900, y: 0, width: 380, height: 60 } });
   assert.deepEqual(errors, []);
