@@ -260,38 +260,38 @@
     }
   ],
   "desktop": {
-    "version": "0.2.36",
+    "version": "0.2.37",
     "platform": "macOS",
     "architecture": "arm64",
     "framework": "Tauri 2",
-    "file": "panecast-desktop-0.2.36-mac-arm64.dmg",
-    "size": 4850488,
-    "sha256": "e3ad10e31e9e01f0005ff601747972950db07d84e2eda52ec84a68b4c10b8f23",
+    "file": "panecast-desktop-0.2.37-mac-arm64.dmg",
+    "size": 4862543,
+    "sha256": "77e5f6ccecfb55cb31d66aa768a226f5d665d467794d43bf3b68ec57ed62c9d8",
     "archive": {
-      "file": "panecast-desktop-0.2.36-mac-arm64.zip",
-      "size": 4575381,
-      "sha256": "4f6b0d4d010b52e08c6558bec9091c11527a85852d77f026e76a1f11c758b409"
+      "file": "panecast-desktop-0.2.37-mac-arm64.zip",
+      "size": 4587999,
+      "sha256": "7ff3d9e2478825e9a5ca7bab8bea02ca04fe01a18891b879c35c45c9730769b4"
     },
     "installer": {
-      "file": "install-desktop-0.2.36-mac-arm64.sh",
+      "file": "install-desktop-0.2.37-mac-arm64.sh",
       "size": 5632,
-      "sha256": "9ba56979e59169267e575ff9e485efb0f590c4d6447aa0024a9a280473a9ba91"
+      "sha256": "1ddd3231cd6eff365f70e8e757c084f5b2aa49ca470278a1decf1581cdc80296"
     },
     "update": {
-      "file": "panecast-desktop-0.2.36-mac-arm64.app.tar.gz",
-      "size": 4569552,
-      "sha256": "4563007b6adb3572f2ec62d08e9ab58d4e447e245f69cec700f016762bd62774",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaXBkTnBZNVRxQ1lpS0dxMWFSYUNrVFpSTzRtTTkzS2lsb01HR3E5c0ZoREY5WVZ1bUlsS1lMRHhBMzg1dXE2amdCbWwrakhMTHJ6WkpWamR3VWQ2TlllTEMvTDYwRmdNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODE1Mzc4CWZpbGU6cGFuZWNhc3QtZGVza3RvcC0wLjIuMzYtbWFjLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjIuMzYKNEFJZ0ZjOXk1V2o4VEswUmtESExVSDgzTmlUdG5aNjJqWlgwZXNuM0VDc1I2UXhvZHdqQ0tWOHg5dCs5emdmeTBmenIwTExTeUxoTDBod2xRcEQxQ0E9PQo="
+      "file": "panecast-desktop-0.2.37-mac-arm64.app.tar.gz",
+      "size": 4579714,
+      "sha256": "5575eaddf75a883b5d3c74bd7eb01f52fd5259cc8a5567b4c274f2a7f6f12792",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaXBkTnBZNVRxQ2ZFWUFIMjNsRTNJUm9pWkM2VGRaZ29GQVkwYU1QNFE3azlINFVFd1hsaW1lcjk5S0NUZWppZFBMNXpOaUtGNTZjbXpLRG9CMERxV2ZDb3c2YkJNUHdBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk2ODMwMjY1CWZpbGU6cGFuZWNhc3QtZGVza3RvcC0wLjIuMzctbWFjLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjIuMzcKSkZzNFUrZUlZZlF6b1AxVHNDZ2pPNTRKby9NWVFVZm5zRFhkeWYvR21TS3haYS9jckVaZXNFTXdINUJGTFR2U0RWRGNQeGhMVXFPYXEyaXhjUTlSRFE9PQo="
     },
     "minimumMacOS": "13.0",
     "date": "2026-12-09",
     "notarized": false,
-    "sourceCommit": "64d5169b7bc3293c9b5cb4f4978a677bbf86a0fe",
+    "sourceCommit": "e6dcd1677f664bb38d2b6e75dc70c95c71c2538a",
     "notes": [
+      "配了多台电脑时，侧栏同时列出每台电脑的工作区和终端，不用再来回切换：点另一台电脑的终端直接打开，连接已经在线，不用重新连；每台电脑可以单独收起，筛选框同时搜所有电脑，正在运行的终端在各自电脑下转圈",
       "Claude 终端往上翻时不再出现重复的内容：屏幕上已经显示的回复和消息不会在上方再画一遍；历史里不再出现 task-notification 这类内部消息，斜杠命令按输入的样子显示",
       "终端里用鼠标跨行选中文字正常了：拖到哪选到哪，⌘C 按原来的行复制，双击选词、三击选整行；⌘+点击路径更可靠：折成两行的长路径、中文引号里的路径、纯净和对话模式里的路径都能打开",
-      "⌘+点击终端里的相对路径（比如 ./第一篇.html）时，如果程序是在子文件夹里打印的，也能找到并预览、下载",
-      "文件夹同步更省流量：文件列表只传有变化的部分，文本类文件压缩后再传，改名和移动不再重新上传，长时间没有变化时检查得更少"
+      "⌘+点击终端里的相对路径（比如 ./第一篇.html）时，如果程序是在子文件夹里打印的，也能找到并预览、下载"
     ]
   },
   "windows": {
