@@ -815,7 +815,8 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
   // typing or Esc ends it. Double click: a word; triple click: the row.
   const mouseSelect = Platform.OS === 'web' && !nativeSelect;
   const mouse = useRef({ lines, allRows, session, choose, endSelection, flash: flashCopyNotice, lineHeight });
-  mouse.current = { lines, allRows, session, choose, endSelection, flash: flashCopyNotice, lineHeight };
+  // The handlers below read the newest of these, set after each render.
+  useLayoutEffect(() => { mouse.current = { lines, allRows, session, choose, endSelection, flash: flashCopyNotice, lineHeight }; });
   useEffect(() => {
     if (!mouseSelect || typeof document === 'undefined') return;
     const node = () => list.current?.getScrollableNode() as Element | undefined;
