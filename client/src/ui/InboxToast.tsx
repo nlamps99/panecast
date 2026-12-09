@@ -9,7 +9,7 @@ import type { InboxItem, InboxState } from '../session/inboxStore';
 import { appStore, type InboxWatch, type Machine } from '../state/appStore';
 import { useAppState, useStore, useWatchedInboxes } from '../state/hooks';
 import { openOnComputer, openSurface } from '../state/navigation';
-import { runOrAlert } from './computerActions';
+import { Alert } from '../platform/alert';
 import { colors } from './theme';
 import { notifications } from '../notifications/instance';
 import { notificationGroup } from '../notifications/preferences';
@@ -179,16 +179,14 @@ function MachineToast({ machine }: { machine: Machine }) {
 function openWatched(watch: InboxWatch, target: InboxItem) {
   watch.inbox.markRead(target.id);
   const computerId = watch.computer.id;
-  if (target.workspaceId && target.surfaceId) {
-    const { workspaceId, surfaceId } = target;
-    runOrAlert(() => openOnComputer(computerId, { workspaceId, surfaceId, title: '终端', workspaceTitle: '工作区', windowId: null, at: Date.now() }));
-    return;
-  }
-  runOrAlert(async () => {
-    await appStore.select(computerId, { stay: true });
-    if (target.sourceId && target.threadId) router.navigate({ pathname: '/sources', params: { sourceId: target.sourceId, threadId: target.threadId } });
-    else router.navigate('/inbox');
-  });
+  const { workspaceId, surfaceId } = target;
+  const open = workspaceId && surfaceId
+    ? openOnComputer(computerId, { workspaceId, surfaceId, title: '终端', workspaceTitle: '工作区', windowId: null, at: Date.now() })
+    : appStore.select(computerId, { stay: true }).then(() => {
+      if (target.sourceId && target.threadId) router.navigate({ pathname: '/sources', params: { sourceId: target.sourceId, threadId: target.threadId } });
+      else router.navigate('/inbox');
+    });
+  open.catch((error: unknown) => Alert.alert(`打不开 ${watch.computer.name} 上的这条通知`, error instanceof Error ? error.message : String(error)));
 }
 
 const styles = StyleSheet.create({
