@@ -29,7 +29,7 @@ class MockChannel {
   replayStatus() {
     this.replayed++;
   }
-  readonly status: ConnectionStatus = { state: 'idle' };
+  status: ConnectionStatus = { state: 'idle' };
   readonly transport = 'broker' as const;
   started = false;
   stopped = false;
@@ -470,8 +470,8 @@ describe('AppStore on the desktop', () => {
     const store = await storeWith([stored('a'), stored('b'), stored('c')], 'a');
     expect(store.getState().machine?.computer?.id).toBe('a');
     expect(watched(store)).toEqual(['b', 'c']);
-    // The sidebar lists every computer: each watch also keeps its workspace list.
-    expect(store.watchedInboxes().every((watch) => watch.workspaces)).toBe(true);
+    // The sidebar lists every computer: each watch also keeps its workspace list, read in batches.
+    expect(store.watchedInboxes().every((watch) => watch.workspaces && watch.repository)).toBe(true);
     const a = current(store);
     const b = channelFor('b');
     expect(b.started).toBe(true);
@@ -485,10 +485,31 @@ describe('AppStore on the desktop', () => {
     expect(store.getState().machine?.channel).toBe(b);
     expect(b.stopped).toBe(false);
     expect(b.replayed).toBe(1);
+    // A stale socket is probed, as a fresh connection would have been tried.
+    expect(b.woken).toBe(1);
     expect(store.watchedInboxes().find((watch) => watch.computer.id === 'a')?.channel).toBe(a);
     expect(a.stopped).toBe(false);
     expect(a.replayed).toBe(1);
     expect(watched(store).sort()).toEqual(['a', 'c']);
+  });
+
+  it('tries a handed-over connection at once when it was waiting or refused', async () => {
+    const store = await storeWith([stored('a'), stored('b'), stored('c')], 'a');
+    const b = channelFor('b'), c = channelFor('c');
+    b.status = { state: 'waiting', attempt: 3, retryAt: Date.now() + 30_000, reason: 'network' };
+    await store.select('b');
+    expect(b.woken).toBe(1);
+    expect(b.replayed).toBe(0);
+    c.status = { state: 'auth_failed' };
+    await store.select('c');
+    expect(c.reconnected).toBe(1);
+  });
+
+  it('opens the terminal asked for on the computer it switches to, not its last one first', async () => {
+    sessionMemory.visit('b', { workspaceId: 'w1', surfaceId: 's-last', title: 't', workspaceTitle: 'w', windowId: null });
+    const store = await storeWith([stored('a'), stored('b')], 'a');
+    await store.select('b', { stay: true, target: { workspaceId: 'w2', surfaceId: 's-clicked' } });
+    expect(store.getState().machine?.session.getState().target).toEqual({ workspaceId: 'w2', surfaceId: 's-clicked' });
   });
 
   it('closes the connection of a computer left by a switch when it is no longer wanted as a watch', async () => {

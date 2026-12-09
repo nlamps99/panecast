@@ -79,7 +79,7 @@ export async function openOnComputer(computerId: string, entry: RecentTerminal):
     // The new connection starts on the terminal's cmux window; its lists are not loaded yet to switch to it.
     if (entry.windowId) sessionMemory.rememberWindow(computerId, entry.windowId);
     // This opens the terminal itself: no restoring the last one on the way.
-    await appStore.select(computerId, { stay: true });
+    await appStore.select(computerId, { stay: true, target: { workspaceId: entry.workspaceId, surfaceId: entry.surfaceId } });
   }
   const machine = appStore.getState().machine;
   if (!machine || machine.computer?.id !== computerId) throw new Error('没能切换到那台电脑');

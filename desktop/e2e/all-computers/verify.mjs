@@ -45,6 +45,9 @@ try {
   assert.match(names[0], /^工作室 Mac（当前）/);
   assert.match(names[1], /^笔记本/);
   assert.deepEqual(await sockets(), ['laptop', 'studio'], 'one connection per computer');
+  // A terminal running on the other computer shows its spinner there, though it was never opened.
+  await page.getByRole('button', { name: '终端 laptop-1，笔记本', exact: true }).getByTestId('terminal-running-indicator').waitFor({ timeout: 30_000 });
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-testid="computer-section-laptop"]')].some((e) => e.getAttribute('aria-label').includes('1 个运行中')), null, { timeout: 30_000 });
   await page.screenshot({ path: `${artifact}both.png` });
 
   // A terminal of the other computer: one click, over the connection it already had.
@@ -55,6 +58,8 @@ try {
   assert.match(after[1], /^笔记本（当前）/);
   await page.getByRole('button', { name: '终端 studio-2，工作室 Mac', exact: true }).waitFor({ timeout: 30_000 });
   assert.deepEqual(await sockets(), ['laptop', 'studio'], 'switching opened no connection');
+  const subscribed = await page.evaluate(() => window.panecastFixture.calls.filter((call) => call.machine === 'laptop' && call.method === 'surface.subscribe').map((call) => call.params.surface_id));
+  assert.deepEqual([...new Set(subscribed)], ['laptop-2'], 'only the terminal clicked is read');
   assert.equal(await closed(), 0, 'and closed none');
   await page.screenshot({ path: `${artifact}other-opened.png` });
 

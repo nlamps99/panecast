@@ -35,6 +35,8 @@ export class SourceStore {
   private listeners = new Set<() => void>();
   private disposers: (() => void)[] = [];
   private generation = 0;
+  /** Threads this store asked the gateway to stream (agent.subscribe), by [source, thread]. */
+  private streamed = new Map<string, { source_id: string; thread_id: string }>();
   private refreshGeneration = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private disposed = false;
@@ -73,7 +75,12 @@ export class SourceStore {
   }
   getState = (): SourceState => this.state;
   subscribe = (listener: () => void) => { this.listeners.add(listener); return () => this.listeners.delete(listener); };
-  dispose() { this.disposed = true; this.generation++; this.refreshGeneration++; for (const dispose of this.disposers) dispose(); if (this.timer) clearTimeout(this.timer); this.listeners.clear(); void this.options.cache?.flush(); }
+  dispose() {
+    this.disposed = true; this.generation++; this.refreshGeneration++; for (const dispose of this.disposers) dispose(); if (this.timer) clearTimeout(this.timer); this.listeners.clear(); void this.options.cache?.flush();
+    // The desktop keeps the connection after a switch (as the computer's watch): stop the streams opened here.
+    if (this.channel.isOpen) for (const params of this.streamed.values()) this.channel.call('agent.unsubscribe', params, 10_000).catch(() => {});
+    this.streamed.clear();
+  }
   hasCachedSource(id: string) { return Boolean(this.options.cache?.threads(id).length); }
   private cancelReads() { this.headRead = null; this.headAgain = false; this.olderRead = null; this.preparing = null; }
   private persistHistory(cachedPage = false) {
@@ -190,7 +197,13 @@ export class SourceStore {
     const token = this.generation;
     const verify = async () => {
       try {
-        if (source?.capabilities.control) await this.channel.call('agent.subscribe', { source_id: sourceId, thread_id: threadId }, 25_000);
+        if (source?.capabilities.control) {
+          const params = { source_id: sourceId, thread_id: threadId };
+          await this.channel.call('agent.subscribe', params, 25_000);
+          // Answered after the store went away: nothing would ever stop it.
+          if (this.disposed) { this.channel.call('agent.unsubscribe', params, 10_000).catch(() => {}); return; }
+          this.streamed.set(JSON.stringify([sourceId, threadId]), params);
+        }
         if (token !== this.generation) return;
         await this.readThread(false, token);
       } catch (error) { if (token === this.generation) this.update({ error: describeError(error) }); }

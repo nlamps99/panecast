@@ -28,7 +28,12 @@ import { colors } from './theme';
 export function useFoldedComputer(computerId: string): [boolean, () => void] {
   const { desktopFoldedComputers } = usePrefs();
   const folded = desktopFoldedComputers.includes(computerId);
-  const toggle = () => setPrefs({ desktopFoldedComputers: folded ? desktopFoldedComputers.filter((id) => id !== computerId) : [...desktopFoldedComputers, computerId] });
+  // Computers removed since are dropped here, so the saved list never fills up.
+  const toggle = () => {
+    const known = new Set(appStore.getState().computers.computers.map((computer) => computer.id));
+    const kept = desktopFoldedComputers.filter((id) => id !== computerId && known.has(id));
+    setPrefs({ desktopFoldedComputers: folded ? kept : [...kept, computerId] });
+  };
   return [folded, toggle];
 }
 

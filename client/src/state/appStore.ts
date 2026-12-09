@@ -6,7 +6,7 @@ import { parsePairingUrl } from '../protocol/pairing';
 import { isShareKey } from '../protocol/shareKey';
 import { forgetInbox, inboxStorageKey } from '../session/inboxPersistence';
 import { InboxStore } from '../session/inboxStore';
-import { TerminalSession, type RpcChannel, type StatusSource } from '../session/terminalSession';
+import { TerminalSession, type RpcChannel, type StatusSource, type SurfaceTarget } from '../session/terminalSession';
 import { WorkspaceStore, forgetWorkspaceCache } from '../session/workspaceStore';
 import {
   EMPTY_COMPUTER_LIST,
@@ -57,7 +57,7 @@ export type Machine = {
  * notifications and terminal status (see `AppStore.watchedInboxes`).
  */
 /** `workspaces`: the desktop's sidebar lists every computer's workspaces (desktop watches only). */
-export type InboxWatch = { computer: StoredComputer; preference: TransportPreference; channel: ComputerChannel; inbox: InboxStore; activity: TerminalActivityStore; workspaces?: WorkspaceStore };
+export type InboxWatch = { computer: StoredComputer; preference: TransportPreference; channel: ComputerChannel; inbox: InboxStore; activity: TerminalActivityStore; workspaces?: WorkspaceStore; repository?: TerminalRepository };
 
 export type AppStoreState = {
   /** `loading` until SecureStore has been read. */
@@ -297,13 +297,14 @@ export class AppStore {
    * `stay` keeps the person on the page they switched from (the computer bar
    * on the workspace list).
    */
-  async select(computerId: string, { stay = false }: { stay?: boolean } = {}): Promise<void> {
+  /** `target`: the terminal to open there (openOnComputer), instead of the last one, so that one is not read first. */
+  async select(computerId: string, { stay = false, target }: { stay?: boolean; target?: SurfaceTarget } = {}): Promise<void> {
     if (this.state.machine?.computer?.id === computerId) return;
     if (!this.state.computers.computers.some((c) => c.id === computerId)) return;
     if (this.selecting?.computerId === computerId) return this.selecting.done;
     const computers: ComputerList = { ...this.state.computers, selectedId: computerId };
     const done = this.persistComputers(computers).then(() => {
-      this.connect(computers);
+      this.connect(computers, target);
       if (stay) this.restoreNavigation = null;
     });
     this.selecting = { computerId, done };
@@ -541,7 +542,7 @@ export class AppStore {
     return write;
   }
 
-  private connect(computers: ComputerList): void {
+  private connect(computers: ComputerList, target?: SurfaceTarget): void {
     const computer = selectedComputer(computers);
     if (!computer) {
       this.activate(computers, null);
@@ -552,13 +553,18 @@ export class AppStore {
     const taken = this.takeWatchChannel(computer, preference);
     if (!taken) this.releaseWatch(computer.id);
     const channel = taken ?? createComputerChannel(computer, preference, log);
-    this.activate(computers, channel ? { mode: 'relay', computer, channel, ...this.stores(channel, computer) } : null);
-    // Already open: the new stores hear it now, as if it had just connected.
-    if (taken?.isOpen) taken.replayStatus?.();
+    this.activate(computers, channel ? { mode: 'relay', computer, channel, ...this.stores(channel, computer, target) } : null);
+    if (taken) {
+      // Already open: the new stores hear it now, as if it had just connected (and a stale
+      // socket is probed). Waiting out a backoff, or refused: try at once, as a new connection would.
+      if (taken.isOpen) taken.replayStatus?.();
+      if (taken.status.state === 'auth_failed') taken.reconnect();
+      else taken.wake();
+    }
   }
 
   /** The demo's inbox is not saved; a computer's inbox is, per computer. */
-  private stores(channel: RpcChannel, computer: StoredComputer | null = null) {
+  private stores(channel: RpcChannel, computer: StoredComputer | null = null, target?: SurfaceTarget) {
     const memory = computer ? sessionMemory.computer(computer.id) : null;
     // Phones keep a smaller cache: it is for showing the last screen at once
     // after the OS dropped the connection, not for a long history.
@@ -570,7 +576,8 @@ export class AppStore {
       ...(computer ? { readingForTarget: (target) => sessionMemory.computer(computer.id).reading[surfaceMemoryKey(target)] ?? null,
         saveReading: (target, position) => sessionMemory.rememberReading(computer.id, target, position) } : {}),
     });
-    if (memory?.lastTarget) session.setTarget(memory.lastTarget);
+    const first = target ?? memory?.lastTarget;
+    if (first) session.setTarget(first);
     const workspaces = new WorkspaceStore(channel, memory?.windowId ?? null, terminalRepository && computer ? {
       computerId: computer.id, background: (method, params) => terminalRepository.background(method, params),
     } : {});
@@ -605,6 +612,7 @@ export class AppStore {
     watch.activity.dispose();
     watch.inbox.dispose();
     watch.workspaces?.dispose();
+    watch.repository?.dispose();
     watch.channel.stop();
   }
 
@@ -621,6 +629,7 @@ export class AppStore {
     watch.activity.dispose();
     watch.inbox.dispose();
     watch.workspaces?.dispose();
+    watch.repository?.dispose();
     return watch.channel;
   }
 
@@ -660,9 +669,16 @@ export class AppStore {
       const channel = spare ?? createComputerChannel(computer, preference, (message) => log(`[inbox ${computer.name}] ${message}`));
       if (!channel) continue;
       const inbox = new InboxStore(channel, { storageKey: inboxStorageKey(id) });
-      raiseOnResult(inbox, (workspaceId) => sessionMemory.raise(id, workspaceId));
+      // Desktop: the sidebar lists this computer's workspaces too (from its cache first), and
+      // every terminal's status comes from one batched summary read per pass.
+      const repository = desktop ? new TerminalRepository(channel, terminalCaches(id).heads) : undefined;
+      const workspaces = repository ? new WorkspaceStore(channel, sessionMemory.computer(id).windowId ?? null, {
+        computerId: id, background: (method, params) => repository.background(method, params),
+      }) : undefined;
+      raiseOnResult(inbox, (workspaceId) => sessionMemory.raise(id, workspaceId, workspaces?.getState().workspaces));
       const activity = new TerminalActivityStore(channel, {
-        targets: () => [...sessionMemory.computer(id).recent],
+        ...(repository ? { repository } : {}),
+        targets: () => [...sessionMemory.computer(id).recent, ...(workspaces?.activityTargets() ?? [])],
         onActivity: (target, at) => sessionMemory.activity(id, target, at),
         onComplete: completionAlert(inbox, (workspaceId) => sessionMemory.raise(id, workspaceId)),
         onProgress: (target, at) => inbox.resolveAnswered(target.workspaceId, target.surfaceId, at),
@@ -670,9 +686,7 @@ export class AppStore {
       });
       // Nobody is looking at this computer: pace it like a hidden window.
       activity.setHidden(true);
-      // The desktop's sidebar lists this computer's workspaces too (from its cache first).
-      const workspaces = desktop ? new WorkspaceStore(channel, sessionMemory.computer(id).windowId ?? null, { computerId: id }) : undefined;
-      this.watches.set(id, { computer, preference, channel, inbox, activity, ...(workspaces ? { workspaces } : {}) });
+      this.watches.set(id, { computer, preference, channel, inbox, activity, ...(workspaces ? { workspaces } : {}), ...(repository ? { repository } : {}) });
       channel.start();
       // Kept from the computer just left: already open, so its new stores hear that now.
       if (spare?.isOpen) spare.replayStatus?.();

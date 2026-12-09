@@ -132,3 +132,13 @@ test('temporary source failure keeps the conversation mounted to preserve the in
   expect(store.getState().error).toContain('草稿已保留');
   store.dispose();
 });
+
+test('stops the thread streams it opened when it goes away, the connection staying', async () => {
+  const channel = new Channel(), store = new SourceStore(channel);
+  await store.refresh();
+  await store.selectSource('codex');
+  await store.openThread('thread');
+  expect(channel.requests.filter((r) => r.method === 'agent.subscribe')).toHaveLength(1);
+  store.dispose();
+  expect(channel.requests.filter((r) => r.method === 'agent.unsubscribe').map((r) => r.params)).toEqual([{ source_id: 'codex', thread_id: 'thread' }]);
+});

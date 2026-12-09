@@ -16,6 +16,11 @@
   const listeners = new Set(), calls = [], sockets = new Map(), opened = [];
   const emit = (event) => { for (const listener of listeners) listener(event); };
   const frame = (id, data) => emit({ id, type: 'message', data: JSON.stringify(data) });
+  function conversation({ surface_id: id }) {
+    if (id !== 'laptop-1') return { available: false };
+    return { available: true, provider: 'codex', conversation_id: 'chat-laptop-1', generation: 'fixture', revision: '1:true', active: true,
+      items: [{ id: 'user-1', type: 'userMessage', sequence: 10, content: [{ type: 'text', text: '请运行测试' }] }], head_sequence: 11 };
+  }
   async function rpc(machine, socket, method, params) {
     calls.push({ machine, method, params });
     const m = machines[machine];
@@ -24,7 +29,9 @@
     if (method === 'workspace.list') return { window_id: 'window', workspaces: Object.keys(m.workspaces).map((id, index) => ({ id, title: `${m.title}项目 ${index + 1}`, index })) };
     if (method === 'surface.list') return { surfaces: (m.workspaces[params.workspace_id] ?? []).map((s, index) => ({ id: s, title: `终端 ${s}`, index, type: 'terminal', focused: index === 0 })) };
     if (method === 'surface.subscribe') { setTimeout(() => frame(socket, { type: 'screen.full', surface_id: params.surface_id, rev: 1, rows: [`${m.title}$ 这是 ${params.surface_id}`], cols: 80, rowsCount: 1, cursor: { x: 2, y: 0 } }), 20); return {}; }
-    if (method === 'terminal.conversation.batch') return { results: params.requests.map(() => ({ ok: true, result: { available: false } })) };
+    // laptop-1 runs an agent turn; the others have no conversation.
+    if (method === 'terminal.conversation.batch') return { results: params.requests.map((request) => ({ ok: true, result: conversation(request) })) };
+    if (method === 'terminal.conversation') return conversation(params);
     if (method === 'inbox.sync') return { events: [], cursor: '0', head: '0', more: false };
     if (method === 'source.list') return { sources: [] };
     return {};
