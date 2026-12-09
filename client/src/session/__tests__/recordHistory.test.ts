@@ -1,4 +1,4 @@
-import { itemRows, itemsOnScreen, recordLayout, recordRows, RECORD_WRITING_NOTICE, seamOverlap, wrapCells } from '../recordHistory';
+import { anchorOverlap, itemRows, itemsOnScreen, letterOverlap, recordLayout, recordRows, RECORD_WRITING_NOTICE, seamOverlap, wrapCells } from '../recordHistory';
 import type { AgentItem } from '../sourceStore';
 import { TerminalSession, type RpcChannel } from '../terminalSession';
 import type { PushFrame } from '../../protocol/frames';
@@ -219,4 +219,49 @@ it('ends browsing when the record turns out to be missing, and reports read fail
   await second.session.loadOlder({ retry: true });
   expect(second.session.getState().browse).toMatchObject({ error: null, exhausted: true });
   session.dispose(); second.session.dispose();
+});
+
+describe('where the record meets the screen, as Claude Code draws it', () => {
+  const agent = (id: string, text: string) => ({ id, type: 'agentMessage', text } as never);
+  const user = (id: string, text: string) => ({ id, type: 'userMessage', content: [{ type: 'text', text }] } as never);
+  const bash = (id: string, command: string) => ({ id, type: 'commandExecution', command, status: 'completed' } as never);
+
+  it('passes over folded tool calls, but stops at a message the screen does not show', () => {
+    const items = [agent('a0', '很早以前的一段说明，不在屏幕上'), user('u1', '帮我看看这个测试为什么失败'), bash('c1', 'npm test -- --watch'), bash('c2', 'git status'), agent('a1', '找到了：断言写反了，已经改好')];
+    // Claude folds the two commands into one line.
+    const screen = ['❯ 帮我看看这个测试为什么失败', '', '⏺ Ran 2 shell commands', '', '⏺ 找到了：断言写反了，已经改好', '', '❯ '];
+    expect(itemsOnScreen(items, screen)).toBe(4);
+  });
+
+  it('passes over the newest messages not drawn yet before anything is found', () => {
+    const items = [user('u1', '先列一下目录'), agent('a1', '目录里有三个文件夹'), user('u2', '<task-notification><task-id>x</task-id></task-notification>'), user('u3', '排队中的下一条消息')];
+    expect(itemsOnScreen(items, ['❯ 先列一下目录', '⏺ 目录里有三个文件夹'])).toBe(4);
+  });
+
+  it('meets a long reply cut at the screen\'s top, links drawn as their words', () => {
+    const reply = Array.from({ length: 30 }, (_, i) => `第 ${i + 1} 条：参考 [资料${i + 1}](https://example.org/doc/${i + 1}) 的做法`).join('\n');
+    const rows = recordLayout([agent('a1', reply)], 80).rows;
+    // The screen shows the reply from its 20th line, links as their words only, with other bullets.
+    const screen = Array.from({ length: 11 }, (_, i) => `  • 第 ${i + 20} 条：参考 资料${i + 20} 的做法`);
+    const cut = letterOverlap(rows, screen);
+    expect(cut).toBeGreaterThan(0);
+    expect(rows.slice(0, rows.length - cut).some((row) => row.includes('第 19 条'))).toBe(true);
+    expect(rows.slice(0, rows.length - cut).some((row) => row.includes('第 21 条'))).toBe(false);
+  });
+
+  it('finds the screen\'s top lines past the program\'s own lines, and never cuts what the screen lacks', () => {
+    const layout = recordLayout([agent('a1', '第一段很长很长的说明文字在这里写着\n第二段同样很长的说明文字也写在这里\n第三段依旧很长的说明文字继续写下去'),
+      bash('c1', 'ls -la'), agent('a2', '最后一段回复的文字足够长可以认出来了')], 80);
+    const screen = ['第二段同样很长的说明文字也写在这里', '第三段依旧很长的说明文字继续写下去', '✻ Churned for 8m 51s', '⏺ Ran 1 shell command', '⏺ 最后一段回复的文字足够长可以认出来了'];
+    const cut = anchorOverlap(layout.rows, screen, layout.messages);
+    expect(layout.rows.slice(0, layout.rows.length - cut).join('\n')).toContain('第一段');
+    expect(layout.rows.slice(0, layout.rows.length - cut).join('\n')).not.toContain('第二段');
+    // The same top lines, but the screen does not have the last reply: nothing is cut.
+    expect(anchorOverlap(layout.rows, screen.slice(0, 3), layout.messages)).toBe(0);
+  });
+
+  it('draws a slash command as typed and leaves the agent\'s own notes out', () => {
+    expect(itemRows(user('u1', '<command-name>/model</command-name>\n<command-args>opus</command-args>'), 80).join('\n')).toContain('/model opus');
+    expect(itemRows(user('u2', '<task-notification><task-id>b9</task-id></task-notification>'), 80)).toEqual([]);
+  });
 });

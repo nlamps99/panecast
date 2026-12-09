@@ -5,7 +5,7 @@ import { applyDiff, applyFull, EMPTY_SCREEN, screenHash, type ScreenState } from
 import { ReadingPositionSearch, type ReadingPosition } from './readingPosition';
 import { alignHistory, sameVisibleRows } from './historyAlignment';
 import { agentItem } from './agentData';
-import { itemsOnScreen, recordLayout, RECORD_WRITING_NOTICE, seamOverlap } from './recordHistory';
+import { anchorOverlap, itemsOnScreen, letterOverlap, recordLayout, RECORD_WRITING_NOTICE, seamOverlap } from './recordHistory';
 import type { AgentItem } from './sourceStore';
 import { mergeTerminalItems } from './terminalMerge';
 import type { SnapshotCache } from './snapshotCache';
@@ -687,8 +687,10 @@ export class TerminalSession {
     if (!browse || browse.kind !== 'application' || !record) return;
     const columns = this.state.terminalColumns ?? this.state.applicationScroll?.columns ?? 100;
     const layout = recordLayout(record.items.filter((item) => !record.hidden.has(item.id)), columns, record.expanded);
-    // Where the screen's top edge cuts an item, both draw its last lines: show them once.
-    const rows = layout.rows.slice(0, layout.rows.length - seamOverlap(layout.rows, browse.frozenRows));
+    // Where the screen's top edge cuts an item, both draw its last lines: show them once
+    // (exactly the same rows, or the same text drawn another way).
+    const rows = layout.rows.slice(0, layout.rows.length - Math.max(seamOverlap(layout.rows, browse.frozenRows), letterOverlap(layout.rows, browse.frozenRows),
+      anchorOverlap(layout.rows, browse.frozenRows, layout.messages)));
     const expandable = new Map([...layout.expandable].filter(([index]) => index < rows.length));
     // The reply being written fills the screen; its start reaches the record when it is done.
     const writing = record.active && record.hidden.size === 0 ? [...(rows.length ? [''] : []), RECORD_WRITING_NOTICE] : [];
