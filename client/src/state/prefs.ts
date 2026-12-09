@@ -24,6 +24,8 @@ export type Prefs = {
   desktopFilesPanel: boolean;
   /** Desktop: the file tree's width, dragged at its left edge. */
   desktopFilesWidth: number;
+  /** Desktop: computers whose section of the sidebar is folded, by id. */
+  desktopFoldedComputers: string[];
 };
 
 export const FILES_WIDTH_MIN = 180;
@@ -53,6 +55,7 @@ export const DEFAULT_PREFS: Prefs = {
   tabletSidebar: true,
   desktopFilesPanel: false,
   desktopFilesWidth: 260,
+  desktopFoldedComputers: [],
 };
 const KEY = 'panecast.prefs.v1';
 
@@ -91,6 +94,7 @@ export function sanitizePrefs(value: unknown): Prefs {
     tabletSidebar: typeof v.tabletSidebar === 'boolean' ? v.tabletSidebar : DEFAULT_PREFS.tabletSidebar,
     desktopFilesPanel: v.desktopFilesPanel === true,
     desktopFilesWidth: typeof v.desktopFilesWidth === 'number' ? clampFilesWidth(v.desktopFilesWidth) : DEFAULT_PREFS.desktopFilesWidth,
+    desktopFoldedComputers: Array.isArray(v.desktopFoldedComputers) ? v.desktopFoldedComputers.filter((id: unknown): id is string => typeof id === 'string').slice(0, 50) : [],
   };
 }
 
@@ -107,9 +111,13 @@ export async function loadPrefs(): Promise<void> {
   }
 }
 
+/** Lists (desktopFoldedComputers) compare by their items: sanitizing makes a new array each time. */
+const samePref = (a: unknown, b: unknown): boolean =>
+  a === b || (Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((item, index) => item === b[index]));
+
 export function setPrefs(patch: Partial<Prefs>): void {
   const next = sanitizePrefs({ ...prefs, ...patch });
-  if ((Object.keys(next) as (keyof Prefs)[]).every((key) => next[key] === prefs[key])) return;
+  if ((Object.keys(next) as (keyof Prefs)[]).every((key) => samePref(next[key], prefs[key]))) return;
   prefs = next;
   emit();
   AsyncStorage.setItem(KEY, JSON.stringify(prefs)).catch(() => {});

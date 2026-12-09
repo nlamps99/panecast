@@ -29,11 +29,14 @@ jest.mock('../../platform/desktop', () => ({ desktopBridge: () => ({ version: 1,
 jest.mock('../../state/hooks', () => {
   const React = jest.requireActual('react') as typeof import('react');
   return { useMachine: () => mockMachine, useConnectionStatus: () => mockStatus,
-    useStore: (store: { subscribe: (fn: () => void) => () => void; getState: () => unknown }) => React.useSyncExternalStore(store.subscribe, store.getState, store.getState) };
+    useStore: (store: { subscribe: (fn: () => void) => () => void; getState: () => unknown }) => React.useSyncExternalStore(store.subscribe, store.getState, store.getState),
+    // One computer: no per-computer sections (ComputerSection).
+    useAppState: () => ({ computers: { computers: [] } }), useWatchedInboxes: () => [] };
 });
 jest.mock('../../state/navigation', () => ({ openSurface: (...args: unknown[]) => mockOpen(...args) }));
 jest.mock('../../state/sessionMemory', () => ({ useSessionMemory: () => ({ pinned: mockPinned, order: [] }), sessionMemory: { pin: jest.fn(), adopt: jest.fn(), arrange: jest.fn(), setPinned: (...args: unknown[]) => mockSetPinned(...args) } }));
 jest.mock('../ComputerBar', () => ({ ComputerBar: () => null }));
+jest.mock('../ComputerSection', () => ({ ComputerHeading: () => null, OtherComputerSection: () => null, useFoldedComputer: () => [false, () => {}] }));
 jest.mock('../ConnectionNotice', () => ({ ConnectionNotice: () => null }));
 jest.mock('../WindowChips', () => ({ WindowChips: () => null }));
 jest.mock('../Icon', () => ({ Icon: () => '+' }));

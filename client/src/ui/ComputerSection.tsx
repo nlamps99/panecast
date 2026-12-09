@@ -1,0 +1,130 @@
+import { useState, useSyncExternalStore } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+
+import { attentionEntries, attentionMarks, terminalKey } from '../session/attention';
+import { activityKey, type ActivityState } from '../session/terminalActivity';
+import type { WorkspaceState } from '../session/workspaceStore';
+import { appStore, type InboxWatch } from '../state/appStore';
+import type { StoredComputer } from '../state/computers';
+import { useConnectionStatus } from '../state/hooks';
+import { openOnComputer } from '../state/navigation';
+import { setPrefs, usePrefs } from '../state/prefs';
+import { useSessionMemory } from '../state/sessionMemory';
+import { hoverTitle } from './ContextMenu';
+import { sidebarWorkspaces } from './sidebarModel';
+import { statusColor } from './status';
+import { attentionText, TerminalActivityBadge } from './TerminalActivityBadge';
+import { colors } from './theme';
+
+/**
+ * The desktop sidebar with several computers: one section per computer, in
+ * the order they were paired, so nothing moves when another one is opened.
+ * The selected computer's section is the sidebar's own list; the others come
+ * from their watch connections (state/appStore), shown from the cache first.
+ * A terminal of another computer opens with one click: that computer
+ * becomes the selected one in the background, over the connection it
+ * already has.
+ */
+export function useFoldedComputer(computerId: string): [boolean, () => void] {
+  const { desktopFoldedComputers } = usePrefs();
+  const folded = desktopFoldedComputers.includes(computerId);
+  const toggle = () => setPrefs({ desktopFoldedComputers: folded ? desktopFoldedComputers.filter((id) => id !== computerId) : [...desktopFoldedComputers, computerId] });
+  return [folded, toggle];
+}
+
+/** A computer's heading: fold arrow, status dot and name, then what waits there. */
+export function ComputerHeading({ computer, color, note, folded, current, onToggle }: {
+  computer: StoredComputer; color: string; note?: string; folded: boolean; current: boolean; onToggle(): void;
+}) {
+  return <Pressable ref={hoverTitle(folded ? '展开' : '收起')} onPress={onToggle} style={({ hovered }: { pressed: boolean; hovered?: boolean }) => [styles.heading, hovered && styles.hovered]}
+    accessibilityRole="button" accessibilityState={{ expanded: !folded }} accessibilityLabel={`${computer.name}${current ? '（当前）' : ''}${note ? `，${note}` : ''}`} testID={`computer-section-${computer.id}`}>
+    <Text style={styles.fold}>{folded ? '▸' : '▾'}</Text>
+    <View style={[styles.dot, { backgroundColor: color }]} />
+    <Text style={[styles.name, current && styles.current]} numberOfLines={1}>{computer.name}</Text>
+    {note ? <Text style={styles.note} numberOfLines={1}>{note}</Text> : null}
+  </Pressable>;
+}
+
+const NO_ACTIVITY: ActivityState = {};
+const subscribeNone = () => () => {};
+
+/** Another computer's section, from its watch; a shared window (no watch) opens on a click. */
+export function OtherComputerSection({ computer, watch, query, onError }: { computer: StoredComputer; watch: InboxWatch | undefined; query: string; onError(message: string): void }) {
+  const [folded, toggle] = useFoldedComputer(computer.id);
+  const status = useConnectionStatus(watch?.channel ?? null);
+  const listing = useSyncExternalStore(watch?.workspaces?.subscribe ?? subscribeNone, watch?.workspaces?.getState ?? emptyListing, emptyListing);
+  const activity = useSyncExternalStore(watch?.activity.subscribe ?? subscribeNone, watch?.activity.getState ?? (() => NO_ACTIVITY), () => NO_ACTIVITY);
+  const inbox = useSyncExternalStore(watch?.inbox.subscribe ?? subscribeNone, watch?.inbox.getState ?? emptyInbox, emptyInbox);
+  const memory = useSessionMemory(computer.id);
+  const [opening, setOpening] = useState<string | null>(null);
+  const marks = attentionMarks(attentionEntries({ computerId: computer.id, items: inbox.items, activity, terminals: [] }));
+  const shown = sidebarWorkspaces(listing.workspaces, listing.surfaces, memory.pinned, memory.order, query);
+  const running = Object.values(activity).filter((entry) => entry?.status === 'running').length;
+  const waiting = marks.terminals.size;
+  const busy = [running ? `${running} 个运行中` : '', waiting ? `${waiting} 个待看` : ''].filter(Boolean).join(' · ');
+  const note = !watch ? (computer.share ? '分享窗口' : '') : status.state !== 'open' && !listing.loaded ? '连接中…'
+    : busy || (listing.loaded ? `${listing.workspaces.length} 个工作区` : '');
+  // openOnComputer reads the ids and the cmux window; `at` is not used for opening.
+  const open = (workspace: { id: string; title: string }, surface: { id: string; title: string }) => {
+    setOpening(surface.id);
+    void openOnComputer(computer.id, { workspaceId: workspace.id, surfaceId: surface.id, windowId: listing.selectedWindowId, title: surface.title, workspaceTitle: workspace.title, at: 0 })
+      .catch((error: unknown) => onError(error instanceof Error ? error.message : String(error)))
+      .finally(() => setOpening(null));
+  };
+  if (!watch) {
+    // A shared window keeps one connection, the selected one's: a click switches to it.
+    return <View style={styles.section}>
+      <ComputerHeading computer={computer} color={colors.muted} note={note} folded current={false} onToggle={() => void appStore.select(computer.id)} />
+    </View>;
+  }
+  return <View style={styles.section}>
+    <ComputerHeading computer={computer} color={statusColor(status)} note={note} folded={folded} current={false} onToggle={toggle} />
+    {folded ? null : <View style={styles.list}>
+      {shown.map((workspace) => <View key={workspace.id} style={styles.group}>
+        <View style={styles.row}>
+          <Text numberOfLines={1} style={styles.workspace} ref={hoverTitle(workspace.title)}>{workspace.title}</Text>
+          {marks.workspaces.has(workspace.id) ? <TerminalActivityBadge attention={marks.workspaces.get(workspace.id)} /> : null}
+          {memory.pinned.includes(workspace.id) ? <Text style={styles.pinned}>★</Text> : null}
+        </View>
+        {(listing.surfaces[workspace.id] ?? []).map((surface) => {
+          const entry = activity[activityKey({ workspaceId: workspace.id, surfaceId: surface.id })];
+          const mark = marks.terminals.get(terminalKey(workspace.id, surface.id));
+          const value = attentionText(mark, entry?.status === 'running');
+          return <Pressable key={surface.id} ref={hoverTitle(`${surface.title}（${computer.name}）`)} onPress={() => open(workspace, surface)} disabled={opening !== null}
+            style={({ hovered }: { pressed: boolean; hovered?: boolean }) => [styles.surface, hovered && styles.hovered, opening === surface.id && styles.opening]}
+            accessibilityRole="button" accessibilityLabel={`${surface.title}，${computer.name}`} accessibilityValue={value ? { text: value } : undefined}>
+            <TerminalActivityBadge activity={entry} attention={mark} />
+            <Text numberOfLines={2} style={styles.surfaceText}>{surface.title}</Text>
+          </Pressable>;
+        })}
+      </View>)}
+      {!shown.length ? <Text style={styles.hint}>{!listing.loaded ? (status.state === 'open' ? '正在读取…' : '还没连上这台电脑') : query ? '没有匹配的工作区' : '没有工作区'}</Text> : null}
+    </View>}
+  </View>;
+}
+
+const EMPTY_LISTING = { workspaces: [], surfaces: {}, windows: [], selectedWindowId: null, known: { workspaces: {}, surfaces: {} }, loading: false, loaded: false, error: null } as unknown as WorkspaceState;
+const emptyListing = () => EMPTY_LISTING;
+const EMPTY_INBOX = { items: [] } as never;
+const emptyInbox = () => EMPTY_INBOX;
+
+const styles = StyleSheet.create({
+  section: { gap: 14 },
+  heading: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingTop: 8, paddingBottom: 4, paddingHorizontal: 2, borderRadius: 6 },
+  hovered: { backgroundColor: colors.surfaceRaised },
+  fold: { width: 12, color: colors.inkDim, fontSize: 14 },
+  dot: { width: 7, height: 7, borderRadius: 4 },
+  name: { flexShrink: 1, color: colors.inkDim, fontSize: 12, fontWeight: '700', letterSpacing: 0.3 },
+  current: { color: colors.ink },
+  note: { flex: 1, color: colors.muted, fontSize: 11, textAlign: 'right' },
+  list: { gap: 14 },
+  group: { gap: 4 },
+  // As tall as the selected computer's rows, which carry the pin and close buttons.
+  row: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 38 },
+  workspace: { flex: 1, color: colors.ink, fontSize: 14, fontWeight: '600' },
+  pinned: { color: colors.yellow, fontSize: 13, paddingHorizontal: 8 },
+  surface: { flexDirection: 'row', alignItems: 'center', gap: 6, padding: 10, borderRadius: 8 },
+  opening: { opacity: 0.6 },
+  surfaceText: { flex: 1, color: colors.inkDim, fontSize: 13 },
+  hint: { color: colors.muted, fontSize: 13 },
+});

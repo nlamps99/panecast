@@ -47,6 +47,7 @@ describe('sanitizePrefs', () => {
       tabletSidebar: true,
       desktopFilesPanel: false,
       desktopFilesWidth: 260,
+      desktopFoldedComputers: [],
     });
   });
 

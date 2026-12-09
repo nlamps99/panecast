@@ -240,6 +240,19 @@ describe('AutoChannel under auto: choosing a path', () => {
     expect(h.events).not.toContain('waiting@lan');
   });
 
+  it('tells a listener added after it opened that it is open, on request', async () => {
+    const h = setup();
+    h.channel.start();
+    await flush();
+    h.latest('lan').open();
+    expect(h.channel.status.state).toBe('open');
+    const heard: string[] = [];
+    h.channel.onStatus((status) => heard.push(status.state));
+    expect(heard).toEqual([]);
+    h.channel.replayStatus();
+    expect(heard).toEqual(['open']);
+  });
+
   it('rejects calls while no path is open', async () => {
     const h = setup();
     h.channel.start();

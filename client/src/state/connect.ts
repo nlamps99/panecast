@@ -35,6 +35,12 @@ export type ComputerChannel = RpcChannel &
     /** The direct path is this computer's own gateway (desktop app on the paired Mac). */
     readonly directIsLocal: boolean;
     onTransport(listener: (transport: ActiveTransport) => void): () => void;
+    /**
+     * Tells the status listeners the current status again: stores made on a
+     * channel that is already open (a desktop watch's connection handed to
+     * the selected computer) start as on a fresh connection.
+     */
+    replayStatus?(): void;
   };
 
 /**

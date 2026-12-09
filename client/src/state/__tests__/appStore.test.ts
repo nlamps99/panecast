@@ -24,7 +24,11 @@ jest.mock('react-native', () => ({ Platform: { OS: 'ios' } }));
 
 /** A stand-in for `ComputerChannel`: records its lifecycle, never connects. */
 class MockChannel {
-  readonly isOpen = false;
+  isOpen = false;
+  replayed = 0;
+  replayStatus() {
+    this.replayed++;
+  }
   readonly status: ConnectionStatus = { state: 'idle' };
   readonly transport = 'broker' as const;
   started = false;
@@ -272,6 +276,18 @@ describe('AppStore with several computers', () => {
     }
   });
 
+  it('on a phone, a switch opens a fresh connection and closes the one left, as before', async () => {
+    const store = await storeWith([stored('a'), stored('b')], 'a');
+    const a = current(store);
+    const watchB = mockChannels.find((channel) => channel.computer.id === 'b')!;
+    expect(store.watchedInboxes()[0].workspaces).toBeUndefined();
+    await store.select('b');
+    expect(current(store)).not.toBe(watchB);
+    expect(watchB.stopped).toBe(true);
+    expect(a.stopped).toBe(true);
+    expect(store.watchedInboxes()[0].channel).not.toBe(a);
+  });
+
   it('connects once when the same computer is chosen twice in a row', async () => {
     const store = await storeWith([stored('a'), stored('b')], 'a');
     const before = mockChannels.length;
@@ -454,13 +470,39 @@ describe('AppStore on the desktop', () => {
     const store = await storeWith([stored('a'), stored('b'), stored('c')], 'a');
     expect(store.getState().machine?.computer?.id).toBe('a');
     expect(watched(store)).toEqual(['b', 'c']);
+    // The sidebar lists every computer: each watch also keeps its workspace list.
+    expect(store.watchedInboxes().every((watch) => watch.workspaces)).toBe(true);
+    const a = current(store);
     const b = channelFor('b');
     expect(b.started).toBe(true);
+    b.isOpen = true;
+    a.isOpen = true;
+    const opened = mockChannels.length;
     await store.select('b');
-    // The selected computer's own channel replaces its watch: one live inbox per computer.
-    expect(b.stopped).toBe(true);
-    expect(store.getState().machine?.channel).not.toBe(b);
+    // Switching connects nothing new: the watch's connection becomes the selected one's, and the
+    // computer left keeps its own as its watch. Both tell their new stores they are open.
+    expect(mockChannels).toHaveLength(opened);
+    expect(store.getState().machine?.channel).toBe(b);
+    expect(b.stopped).toBe(false);
+    expect(b.replayed).toBe(1);
+    expect(store.watchedInboxes().find((watch) => watch.computer.id === 'a')?.channel).toBe(a);
+    expect(a.stopped).toBe(false);
+    expect(a.replayed).toBe(1);
     expect(watched(store).sort()).toEqual(['a', 'c']);
+  });
+
+  it('closes the connection of a computer left by a switch when it is no longer wanted as a watch', async () => {
+    const store = await storeWith([stored('a'), stored('b')], 'a');
+    const a = current(store);
+    await store.setTransport('a', 'broker');
+    const reopened = current(store);
+    expect(a.stopped).toBe(true);
+    await store.select('b');
+    // Its transport was set while selected: the watch matches it and keeps the connection.
+    expect(reopened.stopped).toBe(false);
+    await store.remove('a');
+    expect(reopened.stopped).toBe(true);
+    expect(watched(store)).toEqual([]);
   });
 
   it('a finished turn moves its whole workspace to the top of the sidebar, on every computer', async () => {

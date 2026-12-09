@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { useConnectionStatus, useMachine, useStore } from '../state/hooks';
+import { useAppState, useConnectionStatus, useMachine, useStore, useWatchedInboxes } from '../state/hooks';
 import { confirmClose } from '../platform/confirm';
 import { desktopBridge } from '../platform/desktop';
 import { requestTerminalClose, requestWorkspaceClose } from '../session/closeRequests';
@@ -12,6 +12,8 @@ import { describeError } from '../session/terminalSession';
 import { openSurface } from '../state/navigation';
 import { sessionMemory, useSessionMemory } from '../state/sessionMemory';
 import { ComputerBar } from './ComputerBar';
+import { ComputerHeading, OtherComputerSection, useFoldedComputer } from './ComputerSection';
+import { statusColor } from './status';
 import { ConnectionNotice } from './ConnectionNotice';
 import { contextMenuProps, hoverTitle, useContextMenu } from './ContextMenu';
 import { onDesktopCommand, setSidebarQuery, shortcutLabel, useSidebarState } from './desktopShell';
@@ -63,6 +65,11 @@ export function WorkspaceSidebar() {
   // Questions and new results by terminal (session/attention.ts); opening a terminal clears its mark.
   const marks = attentionMarks(attentionEntries({ computerId: id, items, activity, terminals: [] }));
   const { query } = useSidebarState();
+  // Several computers on the desktop: every one listed, each under its name (ComputerSection).
+  const { computers } = useAppState();
+  const watches = useWatchedInboxes();
+  const allComputers = desktop && computers.computers.length > 1 && machine.computer ? computers.computers : null;
+  const [currentFolded, toggleCurrent] = useFoldedComputer(id);
   const shown = sidebarWorkspaces(workspaces, surfaces, memory.pinned, memory.order, query);
   const empty = sidebarEmptyText({ status, loaded, total: workspaces.length, shown: shown.length });
   const menu = useContextMenu();
@@ -118,7 +125,12 @@ export function WorkspaceSidebar() {
     {closeError || terminalActionState.error || workspaceActionState.error ? <Text style={styles.error}>{closeError ?? terminalActionState.error ?? (workspaceActionState.error ? actionErrorText(workspaceActionState.error) : '')}</Text> : null}
     </View>
     <ScrollView style={styles.scroller} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.list}>
-      {shown.map((workspace) => {
+      {(allComputers ?? [null]).map((computer) => computer && computer.id !== id
+        ? <OtherComputerSection key={computer.id} computer={computer} watch={watches.find((watch) => watch.computer.id === computer.id)} query={query} onError={showError} />
+        : <View key={computer?.id ?? 'current'} style={styles.computer}>
+      {computer ? <ComputerHeading computer={computer} color={statusColor(status)} folded={currentFolded} current onToggle={toggleCurrent}
+        note={workspaces.length ? `${workspaces.length} 个工作区` : undefined} /> : null}
+      {computer && currentFolded ? null : shown.map((workspace) => {
         const pinned = memory.pinned.includes(workspace.id);
         const list = surfaces[workspace.id] ?? [];
         const common = { deps: machine, workspace, connected, busy: busy(workspace.id), onError: showError };
@@ -159,7 +171,8 @@ export function WorkspaceSidebar() {
           })}
         </View>;
       })}
-      {empty ? <Text style={styles.hint}>{empty}</Text> : null}
+      {empty && !(computer && currentFolded) ? <Text style={styles.hint}>{empty}</Text> : null}
+        </View>)}
     </ScrollView>
     {menu.element}
     {terminalRename.element}
@@ -185,5 +198,5 @@ const pointerDown = (handler: (event: PointerLike & { target?: unknown }) => voi
 const styles = StyleSheet.create({ sidebar: { flex: 1, minHeight: 0, width: 270, backgroundColor: colors.surfaceSunken, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: colors.border, padding: 12, gap: 12 }, controls: { flexShrink: 0, gap: 12 }, scroller: { flex: 1, minHeight: 0 }, header: { gap: 8 },
   titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, title: { color: colors.ink, fontSize: 21, fontWeight: '600' }, desktopTitle: { fontSize: 15 },
   add: { width: 28, height: 28, borderRadius: 6, alignItems: 'center', justifyContent: 'center' }, hovered: { backgroundColor: colors.surfaceRaised }, dimmed: { opacity: 0.4 },
-  search: { padding: 10, color: colors.ink, backgroundColor: colors.surface, borderRadius: 8 }, list: { gap: 14, paddingBottom: 20 }, group: { gap: 4 }, row: { flexDirection: 'row', alignItems: 'center', gap: 6 }, workspace: { flex: 1, color: colors.ink, fontSize: 14, fontWeight: '600' }, pin: { padding: 8 }, pinText: { color: colors.yellow, fontSize: 18 }, surfaceRow: { flexDirection: 'row', alignItems: 'center', borderRadius: 8 },
+  search: { padding: 10, color: colors.ink, backgroundColor: colors.surface, borderRadius: 8 }, list: { gap: 14, paddingBottom: 20 }, computer: { gap: 14 }, group: { gap: 4 }, row: { flexDirection: 'row', alignItems: 'center', gap: 6 }, workspace: { flex: 1, color: colors.ink, fontSize: 14, fontWeight: '600' }, pin: { padding: 8 }, pinText: { color: colors.yellow, fontSize: 18 }, surfaceRow: { flexDirection: 'row', alignItems: 'center', borderRadius: 8 },
   surface: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, padding: 10, borderRadius: 8 }, selected: { backgroundColor: colors.surfaceRaised, borderLeftWidth: 2, borderLeftColor: colors.green }, surfaceText: { flex: 1, color: colors.inkDim, fontSize: 13 }, hint: { color: colors.muted, fontSize: 13 }, attention: { color: colors.yellow, fontSize: 11 }, error: { color: colors.red, fontSize: 12 } });

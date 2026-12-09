@@ -598,6 +598,11 @@ export class AutoChannel {
     for (const listener of this.transportListeners) listener(transport);
   }
 
+  /** The current status, told again to every listener (see `ComputerChannel.replayStatus`). */
+  replayStatus(): void {
+    for (const listener of [...this.statusListeners]) listener(this.currentStatus);
+  }
+
   private setStatus(status: ConnectionStatus): void {
     // Kept as the stored object: `useSyncExternalStore` reads `status` on every render.
     const next = (status.state === 'waiting' || status.state === 'connecting') && this.opts.lanLocal() ? { ...status, local: true } : status;

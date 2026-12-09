@@ -56,7 +56,8 @@ export type Machine = {
  * Another paired computer the app stays connected to only for its
  * notifications and terminal status (see `AppStore.watchedInboxes`).
  */
-export type InboxWatch = { computer: StoredComputer; preference: TransportPreference; channel: ComputerChannel; inbox: InboxStore; activity: TerminalActivityStore };
+/** `workspaces`: the desktop's sidebar lists every computer's workspaces (desktop watches only). */
+export type InboxWatch = { computer: StoredComputer; preference: TransportPreference; channel: ComputerChannel; inbox: InboxStore; activity: TerminalActivityStore; workspaces?: WorkspaceStore };
 
 export type AppStoreState = {
   /** `loading` until SecureStore has been read. */
@@ -101,6 +102,8 @@ export class AppStore {
   private selecting: { computerId: string; done: Promise<void> } | null = null;
   /** Connections of their own for folder sync, to computers neither selected nor watched (shared windows). */
   private syncChannels = new Map<string, ComputerChannel>();
+  /** Desktop: the computer left by a switch, whose connection its watch takes back (syncWatches). */
+  private spare: { computer: StoredComputer; preference: TransportPreference; channel: ComputerChannel } | null = null;
   private stopLifecycle: (() => void) | null = null;
   private windowHidden = false;
   private keptAwake: boolean | null = null;
@@ -544,10 +547,14 @@ export class AppStore {
       this.activate(computers, null);
       return;
     }
-    // One live inbox per computer: the selected one takes over from its watch.
-    this.releaseWatch(computer.id);
-    const channel = createComputerChannel(computer, computers.transport?.[computer.id] ?? 'auto', log);
+    // One live inbox per computer: the selected one takes over from its watch, on the desktop with its connection.
+    const preference = computers.transport?.[computer.id] ?? 'auto';
+    const taken = this.takeWatchChannel(computer, preference);
+    if (!taken) this.releaseWatch(computer.id);
+    const channel = taken ?? createComputerChannel(computer, preference, log);
     this.activate(computers, channel ? { mode: 'relay', computer, channel, ...this.stores(channel, computer) } : null);
+    // Already open: the new stores hear it now, as if it had just connected.
+    if (taken?.isOpen) taken.replayStatus?.();
   }
 
   /** The demo's inbox is not saved; a computer's inbox is, per computer. */
@@ -597,7 +604,24 @@ export class AppStore {
     this.watchList = [...this.watches.values()];
     watch.activity.dispose();
     watch.inbox.dispose();
+    watch.workspaces?.dispose();
     watch.channel.stop();
+  }
+
+  /**
+   * Desktop: the watch's connection, taken over by the computer being
+   * selected, so switching does not connect again. Its own stores go; the
+   * channel keeps running (null when there is no such watch).
+   */
+  private takeWatchChannel(computer: StoredComputer, preference: TransportPreference): ComputerChannel | null {
+    const watch = this.watches.get(computer.id);
+    if (!watch || desktopBridge() === null || !sameCredentials(computer, watch.computer) || watch.preference !== preference) return null;
+    this.watches.delete(computer.id);
+    this.watchList = [...this.watches.values()];
+    watch.activity.dispose();
+    watch.inbox.dispose();
+    watch.workspaces?.dispose();
+    return watch.channel;
   }
 
   /**
@@ -631,7 +655,9 @@ export class AppStore {
     for (const [id, computer] of wanted) {
       if (this.watches.has(id)) continue;
       const preference = transport[id] ?? 'auto';
-      const channel = createComputerChannel(computer, preference, (message) => log(`[inbox ${computer.name}] ${message}`));
+      const spare = this.spare?.computer.id === id && this.spare.preference === preference && sameCredentials(computer, this.spare.computer) ? this.spare.channel : null;
+      if (spare) this.spare = null;
+      const channel = spare ?? createComputerChannel(computer, preference, (message) => log(`[inbox ${computer.name}] ${message}`));
       if (!channel) continue;
       const inbox = new InboxStore(channel, { storageKey: inboxStorageKey(id) });
       raiseOnResult(inbox, (workspaceId) => sessionMemory.raise(id, workspaceId));
@@ -644,9 +670,15 @@ export class AppStore {
       });
       // Nobody is looking at this computer: pace it like a hidden window.
       activity.setHidden(true);
-      this.watches.set(id, { computer, preference, channel, inbox, activity });
+      // The desktop's sidebar lists this computer's workspaces too (from its cache first).
+      const workspaces = desktop ? new WorkspaceStore(channel, sessionMemory.computer(id).windowId ?? null, { computerId: id }) : undefined;
+      this.watches.set(id, { computer, preference, channel, inbox, activity, ...(workspaces ? { workspaces } : {}) });
       channel.start();
+      // Kept from the computer just left: already open, so its new stores hear that now.
+      if (spare?.isOpen) spare.replayStatus?.();
     }
+    // Not wanted as a watch (forgotten, or its way to connect changed): closed.
+    if (this.spare) { this.spare.channel.stop(); this.spare = null; }
     if (this.watchList.length !== this.watches.size || this.watchList.some((watch) => this.watches.get(watch.computer.id) !== watch)) this.watchList = [...this.watches.values()];
     // While any computer is paired, the Mac must not nap the app: hidden, it
     // still keeps the connections and raises the notifications.
@@ -668,7 +700,13 @@ export class AppStore {
       previous.session.dispose();
       previous.workspaces.dispose();
       previous.inbox.dispose();
-      if (isComputerChannel(previous.channel)) previous.channel.stop();
+      // Desktop: its connection stays, for the watch it becomes (no surface is subscribed now).
+      if (isComputerChannel(previous.channel)) {
+        if (desktopBridge() !== null && previous.computer && !previous.computer.share) {
+          this.spare?.channel.stop();
+          this.spare = { computer: previous.computer, preference: this.state.computers.transport?.[previous.computer.id] ?? 'auto', channel: previous.channel };
+        } else previous.channel.stop();
+      }
     }
     this.setState({ ...this.state, phase: machine ? 'ready' : 'unpaired', computers, machine });
     this.restoreNavigation = machine?.computer && (machine.session.getState().target || sessionMemory.computer(machine.computer.id).source) ? machine.computer.id : null;

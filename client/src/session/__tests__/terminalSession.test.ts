@@ -208,6 +208,17 @@ describe('TerminalSession subscription', () => {
     expect(session.getState().subscription).toBe('live');
   });
 
+  it('does not subscribe again when an open connection says it is open again', async () => {
+    const channel = new FakeChannel();
+    const session = new TerminalSession(channel);
+    session.setTarget(target);
+    // A desktop watch's connection handed over: the status is told once more (replayStatus).
+    channel.status({ state: 'open' });
+    await flush();
+    expect(channel.methods().filter((m) => m === 'surface.subscribe')).toHaveLength(1);
+    expect(session.getState().subscription).toBe('live');
+  });
+
   it('unsubscribes the previous surface when the target changes', async () => {
     const channel = new FakeChannel();
     const session = new TerminalSession(channel);

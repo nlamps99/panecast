@@ -429,7 +429,9 @@ export class TerminalSession {
 
   private handleStatus(status: ConnectionStatus): void {
     if (status.state === 'open') {
-      if (this.state.target) void this.subscribeCurrent();
+      // After a real reconnect nothing is subscribed; a repeated 'open' (a desktop watch's
+      // connection handed over, replayStatus) finds the target already being subscribed.
+      if (this.state.target && this.state.subscription === 'none') void this.subscribeCurrent();
       return;
     }
     // The relay drops every subscription with the socket.
