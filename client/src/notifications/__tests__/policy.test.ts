@@ -96,6 +96,17 @@ describe('presentationFor', () => {
     expect(presentationFor(remote, { ...ctx, route: '/inbox' })).toBe('hide');
   });
 
+  it('leaves another watched computer\'s push to the app\'s own banner while its socket is open', () => {
+    const watched = { ...ctx, watched: [{ computerId: 'c2', relayId: 'mac-air' }] };
+    expect(presentationFor({ ...remote, relayId: 'mac-air' }, watched)).toBe('hide');
+    expect(presentationFor({ ...remote, computerId: 'c2' }, watched)).toBe('hide');
+    // A computer the app is not watching, or a push it cannot place, still shows.
+    expect(presentationFor({ ...remote, relayId: 'mac-mini' }, watched)).toBe('show');
+    expect(presentationFor({ ...remote, workspaceId: 'other' }, watched)).toBe('show');
+    // In the background nothing reaches the app's banner.
+    expect(presentationFor({ ...remote, relayId: 'mac-air' }, { ...watched, appActive: false })).toBe('show');
+  });
+
   it('shows in full when the inbox will not get it: another computer, or disconnected', () => {
     expect(presentationFor({ ...remote, workspaceId: 'other' }, ctx)).toBe('show');
     expect(presentationFor({ ...remote, relayId: 'other-mac' }, ctx)).toBe('show');

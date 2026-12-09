@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { desktopBridge } from '../platform/desktop';
 import { appStore } from '../state/appStore';
 import { computerAddress } from '../state/computers';
 import { useAppState, useConnectionStatus } from '../state/hooks';
@@ -60,7 +61,8 @@ export function ComputerSheet({ sheet }: { sheet: ReturnType<typeof useSheet> })
 
   const choose = (computerId: string) => {
     sheet.close();
-    if (computerId !== currentId) runOrAlert(() => appStore.select(computerId, { stay: true }));
+    // A phone stays on the list it switched from; the desktop shows a terminal anyway.
+    if (computerId !== currentId) runOrAlert(() => appStore.select(computerId, { stay: !desktopBridge() }));
   };
 
   const chooseDemo = () => {

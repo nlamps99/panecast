@@ -248,14 +248,37 @@ describe('AppStore with several computers', () => {
     const b = mockChannels.find((channel) => channel.computer.id === 'b')!;
     const listener = jest.fn();
     store.subscribe(listener);
-    store.sleep();
-    expect(watched()).toEqual([]);
-    expect(b.stopped).toBe(true);
-    expect(current(store).stopped).toBe(false);
-    expect(listener).toHaveBeenCalled();
-    store.wake();
-    expect(watched()).toEqual(['b', 'c']);
-    expect(mockChannels.filter((channel) => channel.computer.id === 'b').at(-1)).toMatchObject({ started: true, stopped: false });
+    jest.useFakeTimers();
+    try {
+      // A short trip to the background (a permission prompt, a picker) keeps them.
+      store.sleep();
+      jest.advanceTimersByTime(10_000);
+      store.wake();
+      jest.advanceTimersByTime(60_000);
+      expect(watched()).toEqual(['b', 'c']);
+      expect(b.stopped).toBe(false);
+      // A longer one drops them.
+      store.sleep();
+      jest.advanceTimersByTime(30_000);
+      expect(watched()).toEqual([]);
+      expect(b.stopped).toBe(true);
+      expect(current(store).stopped).toBe(false);
+      expect(listener).toHaveBeenCalled();
+      store.wake();
+      expect(watched()).toEqual(['b', 'c']);
+      expect(mockChannels.filter((channel) => channel.computer.id === 'b').at(-1)).toMatchObject({ started: true, stopped: false });
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('connects once when the same computer is chosen twice in a row', async () => {
+    const store = await storeWith([stored('a'), stored('b')], 'a');
+    const before = mockChannels.length;
+    await Promise.all([store.select('b'), store.select('b')]);
+    expect(store.getState().machine?.computer?.id).toBe('b');
+    // b's own channel and a new inbox-only one to a, once.
+    expect(mockChannels.length - before).toBe(2);
   });
 
   it('watches terminal status and keeps a local cache on a phone, slowing down in the background', async () => {

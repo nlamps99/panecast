@@ -46,6 +46,11 @@ export type PresentationContext = {
   target: { workspaceId: string; surfaceId: string } | null;
   /** The live socket is open, so the inbox gets this notification as an event too. */
   connected: boolean;
+  /**
+   * Other computers whose inbox-only socket is open (`AppStore.watchedInboxes`):
+   * their items reach the app too, which shows its own banner for them.
+   */
+  watched?: readonly { computerId: string; relayId: string }[];
 };
 
 /**
@@ -69,6 +74,8 @@ export function fromCurrentComputer(info: NotificationInfo, ctx: PresentationCon
  *   reaches the inbox over the socket. On that terminal or on the inbox tab
  *   the user sees it already: hide. Elsewhere: a banner, kept out of
  *   Notification Center so it does not pile up beside the inbox.
+ * - From another computer the app watches over an open socket, the app's
+ *   own banner names the computer and opens it: hide.
  * - From another computer, or while disconnected, the inbox will not get it:
  *   show it normally.
  */
@@ -76,12 +83,20 @@ export function presentationFor(info: NotificationInfo, ctx: PresentationContext
   if (info.reminder) return 'show';
   if (info.local) return ctx.appActive ? 'hide' : 'show';
   if (!ctx.appActive) return 'show';
-  if (!ctx.connected || !fromCurrentComputer(info, ctx)) return 'show';
+  if (!fromCurrentComputer(info, ctx)) return fromWatched(info, ctx) ? 'hide' : 'show';
+  if (!ctx.connected) return 'show';
   if (ctx.route === '/inbox') return 'hide';
   if (ctx.route === '/terminal' && ctx.target && info.workspaceId === ctx.target.workspaceId) {
     if (!info.surfaceId || info.surfaceId === ctx.target.surfaceId) return 'hide';
   }
   return 'nudge';
+}
+
+function fromWatched(info: NotificationInfo, ctx: PresentationContext): boolean {
+  const watched = ctx.watched ?? [];
+  if (info.computerId) return watched.some((watch) => watch.computerId === info.computerId);
+  if (info.relayId) return watched.some((watch) => watch.relayId === info.relayId);
+  return false;
 }
 
 export function behaviorFor(presentation: Presentation): NotificationBehavior {

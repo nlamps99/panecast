@@ -119,7 +119,8 @@ function MachineToast({ machine }: { machine: Machine }) {
   // Hide once the item is read (or deleted) elsewhere, or when the user switches computer.
   const watch = shown?.watch ?? null;
   const item = !shown || shown.machine !== machine ? undefined
-    : watch ? (watches.includes(watch) ? watchedItems.find((i) => i.id === shown.id) : undefined)
+    // By inbox: a rename or an account refresh replaces the watch record, not its connection.
+    : watch ? (watches.some((w) => w.inbox === watch.inbox) ? watchedItems.find((i) => i.id === shown.id) : undefined)
     : items.find((i) => i.id === shown.id);
   const visible = item !== undefined && !item.read && (watch !== null || pathname !== '/inbox');
 
@@ -184,7 +185,7 @@ function openWatched(watch: InboxWatch, target: InboxItem) {
     return;
   }
   runOrAlert(async () => {
-    await appStore.select(computerId);
+    await appStore.select(computerId, { stay: true });
     if (target.sourceId && target.threadId) router.navigate({ pathname: '/sources', params: { sourceId: target.sourceId, threadId: target.threadId } });
     else router.navigate('/inbox');
   });

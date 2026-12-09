@@ -36,6 +36,8 @@ import { folderSync } from '../sync/store';
 export { PairingError } from './connect';
 
 const PHONE_CACHE_LIMITS = { entries: 32, bytes: 12 * 1024 * 1024 };
+/** How long the phone keeps the other computers' connections after going to the background. */
+const WATCH_SLEEP_GRACE_MS = 30_000;
 
 /** Everything that exists while connected to one Mac (or the demo). */
 export type Machine = {
@@ -93,6 +95,10 @@ export class AppStore {
   private watchList: readonly InboxWatch[] = [];
   /** The phone app is in the background: no connections to the other computers. */
   private asleep = false;
+  /** Until it fires, a trip to the background (a system dialog, a picker) keeps them. */
+  private sleepTimer: ReturnType<typeof setTimeout> | null = null;
+  /** A switch under way, so a second tap on the same computer does not connect again. */
+  private selecting: { computerId: string; done: Promise<void> } | null = null;
   /** Connections of their own for folder sync, to computers neither selected nor watched (shared windows). */
   private syncChannels = new Map<string, ComputerChannel>();
   private stopLifecycle: (() => void) | null = null;
@@ -291,10 +297,18 @@ export class AppStore {
   async select(computerId: string, { stay = false }: { stay?: boolean } = {}): Promise<void> {
     if (this.state.machine?.computer?.id === computerId) return;
     if (!this.state.computers.computers.some((c) => c.id === computerId)) return;
+    if (this.selecting?.computerId === computerId) return this.selecting.done;
     const computers: ComputerList = { ...this.state.computers, selectedId: computerId };
-    await this.persistComputers(computers);
-    this.connect(computers);
-    if (stay) this.restoreNavigation = null;
+    const done = this.persistComputers(computers).then(() => {
+      this.connect(computers);
+      if (stay) this.restoreNavigation = null;
+    });
+    this.selecting = { computerId, done };
+    try {
+      await done;
+    } finally {
+      if (this.selecting?.done === done) this.selecting = null;
+    }
   }
 
   /** Sets how to reach a computer (auto / broker / LAN); reconnects if it is the current one. */
@@ -328,6 +342,10 @@ export class AppStore {
    * an open socket still answers. A mere focus does not refresh the account.
    */
   wake(reason?: WakeReason): void {
+    if (this.sleepTimer) {
+      clearTimeout(this.sleepTimer);
+      this.sleepTimer = null;
+    }
     if (this.asleep) {
       this.asleep = false;
       this.syncWatches();
@@ -383,11 +401,16 @@ export class AppStore {
     if (desktopBridge()) return;
     this.state.machine?.activity?.setBackground(true);
     this.state.machine?.workspaces.setBackground(true);
-    // The OS would drop them anyway; the computers' push notifications take over.
-    if (!this.asleep) {
-      this.asleep = true;
-      this.syncWatches();
-      this.notify();
+    // The OS would drop them anyway; the computers' push notifications take
+    // over. Not at once: Android reports a permission prompt or a picker as
+    // the background too, and reconnecting every computer after each costs.
+    if (!this.asleep && !this.sleepTimer) {
+      this.sleepTimer = setTimeout(() => {
+        this.sleepTimer = null;
+        this.asleep = true;
+        this.syncWatches();
+        this.notify();
+      }, WATCH_SLEEP_GRACE_MS);
     }
   }
 

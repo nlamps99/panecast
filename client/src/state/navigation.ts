@@ -8,13 +8,13 @@ import { sessionMemory, type RecentTerminal } from './sessionMemory';
  * Opens a terminal: subscribe to it, mark what it reported read (not its
  * neighbours': their new results stay marked), and switch to the terminal tab.
  */
-export function openSurface(machine: Machine, workspaceId: string, surfaceId: string): void {
+export function openSurface(machine: Machine, workspaceId: string, surfaceId: string, knownWindowId: string | null = null): void {
   machine.session.setTarget({ workspaceId, surfaceId });
   if (machine.computer) {
     const state = machine.workspaces.getState();
     const workspace = state.workspaces.find((w) => w.id === workspaceId) ?? state.known.workspaces[workspaceId];
     const surface = (state.surfaces[workspaceId] ?? state.known.surfaces[workspaceId] ?? []).find((s) => s.id === surfaceId);
-    sessionMemory.visit(machine.computer.id, { workspaceId, surfaceId, title: surface?.title ?? '终端', workspaceTitle: workspace?.title ?? '工作区', windowId: state.workspaces.some((w) => w.id === workspaceId) ? state.selectedWindowId : null });
+    sessionMemory.visit(machine.computer.id, { workspaceId, surfaceId, title: surface?.title ?? '终端', workspaceTitle: workspace?.title ?? '工作区', windowId: state.workspaces.some((w) => w.id === workspaceId) ? state.selectedWindowId : knownWindowId });
   }
   machine.inbox.markTerminalRead(workspaceId, surfaceId);
   router.navigate('/terminal');
@@ -73,11 +73,16 @@ export async function openRecentSurface(machine: Machine, entry: RecentTerminal)
  * terminal closed meanwhile is cleared when the connection checks it.
  */
 export async function openOnComputer(computerId: string, entry: RecentTerminal): Promise<void> {
-  if (appStore.getState().machine?.computer?.id !== computerId) await appStore.select(computerId);
+  if (appStore.getState().machine?.computer?.id !== computerId) {
+    // The new connection starts on the terminal's cmux window; its lists are not loaded yet to switch to it.
+    if (entry.windowId) sessionMemory.rememberWindow(computerId, entry.windowId);
+    // This opens the terminal itself: no restoring the last one on the way.
+    await appStore.select(computerId, { stay: true });
+  }
   const machine = appStore.getState().machine;
   if (!machine || machine.computer?.id !== computerId) throw new Error('没能切换到那台电脑');
   if (entry.windowId) void machine.workspaces.selectWindow(entry.windowId).catch(() => {});
-  openSurface(machine, entry.workspaceId, entry.surfaceId);
+  openSurface(machine, entry.workspaceId, entry.surfaceId, entry.windowId);
 }
 
 /** A terminal (or a workspace, `surfaceId` null) on a paired computer, as ⌘K, ⌘J and the menu bar point at it. */

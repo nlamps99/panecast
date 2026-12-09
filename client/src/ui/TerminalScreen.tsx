@@ -194,6 +194,9 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
   }, [actions, workspaceId]);
 
   // Opened from the tab bar before choosing a terminal: follow whatever cmux has focused.
+  // Also when the terminal opened is found closed once the connection is up
+  // (a launch restore, or 最近访问 on another computer): the check clears it.
+  const hasTarget = target !== null;
   useEffect(() => {
     if (!isOpen || session.getState().target) return;
     const intent = session.selectionVersion;
@@ -214,7 +217,7 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
     return () => {
       cancelled = true;
     };
-  }, [isOpen, channel, session, pickAttempt]);
+  }, [isOpen, channel, session, pickAttempt, hasTarget]);
 
   // The list may show another cmux window; the open terminal keeps its own titles.
   const workspace = workspaces.find((w) => w.id === target?.workspaceId) ?? (target ? known.workspaces[target.workspaceId] : undefined);

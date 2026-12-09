@@ -73,6 +73,8 @@ type Store = {
   getState(): AppStoreState;
   subscribe(listener: () => void): () => void;
   select(computerId: string): Promise<void>;
+  /** The other computers' inbox-only connections (the phone in the foreground; the desktop always). */
+  watchedInboxes?(): readonly { computer: { id: string; broker: { relayId: string } }; channel: { status: { state: string } } }[];
 };
 
 type AppStateLike = {
@@ -752,6 +754,8 @@ export class NotificationController {
       workspaceIds: machine ? machine.workspaces.getState().workspaces.map((w) => w.id) : [],
       target: machine?.session.getState().target ?? null,
       connected: machine?.channel.status.state === 'open',
+      watched: (this.deps.store.watchedInboxes?.() ?? []).filter((watch) => watch.channel.status.state === 'open')
+        .map((watch) => ({ computerId: watch.computer.id, relayId: watch.computer.broker.relayId })),
     });
   }
 
