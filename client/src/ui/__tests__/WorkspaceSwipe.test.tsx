@@ -41,10 +41,11 @@ jest.mock('../../platform/confirm', () => ({ confirmClose: (...args: unknown[]) 
 jest.mock('../../state/hooks', () => {
   const React = jest.requireActual('react') as typeof import('react');
   return { useMachine: () => mockMachine, useConnectionStatus: () => mockStatus,
+    useAppState: () => ({ computers: { computers: [] } }), useWatchedInboxes: () => [], useWatchedActivity: () => ({}),
     useStore: (store: { subscribe: (fn: () => void) => () => void; getState: () => unknown }) => React.useSyncExternalStore(store.subscribe, store.getState, store.getState) };
 });
-jest.mock('../../state/navigation', () => ({ openSurface: jest.fn(), openRecentSurface: jest.fn() }));
-jest.mock('../ComputerSwitcher', () => ({ ComputerSwitcher: () => null }));
+jest.mock('../../state/navigation', () => ({ openSurface: jest.fn(), openRecentSurface: jest.fn(), openOnComputer: jest.fn() }));
+jest.mock('../ComputerBar', () => ({ ComputerBar: () => null }));
 jest.mock('../WindowChips', () => ({ WindowChips: () => null }));
 jest.mock('../NameDialog', () => ({ NameDialog: () => null }));
 jest.mock('../WorkspaceMenu', () => ({ WorkspaceMenu: () => null }));

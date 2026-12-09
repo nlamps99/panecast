@@ -51,8 +51,8 @@ export type Machine = {
 };
 
 /**
- * Another paired computer the desktop app stays connected to only for its
- * notifications (see `AppStore.watchedInboxes`).
+ * Another paired computer the app stays connected to only for its
+ * notifications and terminal status (see `AppStore.watchedInboxes`).
  */
 export type InboxWatch = { computer: StoredComputer; preference: TransportPreference; channel: ComputerChannel; inbox: InboxStore; activity: TerminalActivityStore };
 
@@ -89,6 +89,10 @@ export class AppStore {
   private accountGeneration = 0;
   private computerWrites: Promise<void> = Promise.resolve();
   private watches = new Map<string, InboxWatch>();
+  /** `watches` as one array that changes only when they do, for `useSyncExternalStore`. */
+  private watchList: readonly InboxWatch[] = [];
+  /** The phone app is in the background: no connections to the other computers. */
+  private asleep = false;
   /** Connections of their own for folder sync, to computers neither selected nor watched (shared windows). */
   private syncChannels = new Map<string, ComputerChannel>();
   private stopLifecycle: (() => void) | null = null;
@@ -278,13 +282,19 @@ export class AppStore {
     });
   }
 
-  /** Switches to another paired computer (also from the demo). */
-  async select(computerId: string): Promise<void> {
+  /**
+   * Switches to another paired computer (also from the demo). By default the
+   * app then goes back to the terminal last open there, as on launch;
+   * `stay` keeps the person on the page they switched from (the computer bar
+   * on the workspace list).
+   */
+  async select(computerId: string, { stay = false }: { stay?: boolean } = {}): Promise<void> {
     if (this.state.machine?.computer?.id === computerId) return;
     if (!this.state.computers.computers.some((c) => c.id === computerId)) return;
     const computers: ComputerList = { ...this.state.computers, selectedId: computerId };
     await this.persistComputers(computers);
     this.connect(computers);
+    if (stay) this.restoreNavigation = null;
   }
 
   /** Sets how to reach a computer (auto / broker / LAN); reconnects if it is the current one. */
@@ -318,6 +328,11 @@ export class AppStore {
    * an open socket still answers. A mere focus does not refresh the account.
    */
   wake(reason?: WakeReason): void {
+    if (this.asleep) {
+      this.asleep = false;
+      this.syncWatches();
+      this.notify();
+    }
     const channel = this.state.machine?.channel;
     if (isComputerChannel(channel)) channel.wake();
     for (const watch of this.watches.values()) watch.channel.wake();
@@ -348,12 +363,14 @@ export class AppStore {
   }
 
   /**
-   * Desktop only: the other paired computers, each with one connection that
-   * carries nothing but its inbox, so their completions and questions raise
-   * notifications too. Changes notify `subscribe` listeners.
+   * The other paired computers, each with one connection that carries
+   * nothing but its inbox and the status of its recent terminals, so their
+   * completions and questions show up too. The desktop keeps them always; the
+   * phone while it is in the foreground. The same array until they change,
+   * which notifies `subscribe` listeners.
    */
   watchedInboxes(): readonly InboxWatch[] {
-    return [...this.watches.values()];
+    return this.watchList;
   }
 
   /**
@@ -366,6 +383,12 @@ export class AppStore {
     if (desktopBridge()) return;
     this.state.machine?.activity?.setBackground(true);
     this.state.machine?.workspaces.setBackground(true);
+    // The OS would drop them anyway; the computers' push notifications take over.
+    if (!this.asleep) {
+      this.asleep = true;
+      this.syncWatches();
+      this.notify();
+    }
   }
 
   async login(server: string, username: string, password: string, create: boolean): Promise<void> {
@@ -548,6 +571,7 @@ export class AppStore {
     const watch = this.watches.get(computerId);
     if (!watch) return;
     this.watches.delete(computerId);
+    this.watchList = [...this.watches.values()];
     watch.activity.dispose();
     watch.inbox.dispose();
     watch.channel.stop();
@@ -555,7 +579,9 @@ export class AppStore {
 
   /**
    * Keeps one inbox-only connection to every paired computer but the
-   * selected one (desktop). The gateway pushes notification events to every
+   * selected one (the desktop always, the phone in the foreground). The
+   * phone shows their state on its computer bar and their alerts as banners;
+   * switching to one is then a tap. The gateway pushes notification events to every
    * connected device and `inbox.sync` replays what was missed; no terminal is
    * subscribed. The terminals visited recently there are read now and then,
    * at the pace of a hidden window, so a turn that finishes without a hook
@@ -571,11 +597,13 @@ export class AppStore {
       if (!computer || id === selected || (desktop && !computer.share) || !folderSync.uses(id)) { channel.stop(); this.syncChannels.delete(id); }
     }
     const transport = this.state.computers.transport ?? {};
-    const wanted = new Map(desktop && this.state.phase !== 'loading'
+    const wanted = new Map((desktop || !this.asleep) && this.state.phase !== 'loading'
       ? this.state.computers.computers.filter((c) => c.id !== selected && !c.share).map((c) => [c.id, c] as const) : []);
     for (const [id, watch] of [...this.watches]) {
       const computer = wanted.get(id);
       if (!computer || !sameCredentials(computer, watch.computer) || (transport[id] ?? 'auto') !== watch.preference) this.releaseWatch(id);
+      // Renamed: same connection, new name.
+      else if (computer !== watch.computer) this.watches.set(id, { ...watch, computer });
     }
     for (const [id, computer] of wanted) {
       if (this.watches.has(id)) continue;
@@ -596,6 +624,7 @@ export class AppStore {
       this.watches.set(id, { computer, preference, channel, inbox, activity });
       channel.start();
     }
+    if (this.watchList.length !== this.watches.size || this.watchList.some((watch) => this.watches.get(watch.computer.id) !== watch)) this.watchList = [...this.watches.values()];
     // While any computer is paired, the Mac must not nap the app: hidden, it
     // still keeps the connections and raises the notifications.
     const awake = desktop && this.state.computers.computers.length > 0;
@@ -678,6 +707,10 @@ export class AppStore {
     const previous = this.state;
     this.state = state;
     if (state.computers !== previous.computers || state.machine !== previous.machine || state.phase !== previous.phase) { this.syncWatches(); folderSync.refresh(); }
+    this.notify();
+  }
+
+  private notify(): void {
     for (const listener of this.listeners) listener();
   }
 }

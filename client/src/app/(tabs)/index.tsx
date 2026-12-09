@@ -7,11 +7,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { canManage, windowLabel, type SurfaceInfo, type WorkspaceInfo } from '../../session/surfaces';
 import { actionErrorText, workspaceActionsFor } from '../../session/workspaceActions';
 import type { CloseReason, ConnectionStatus } from '../../protocol/connection';
-import { useConnectionStatus, useMachine, useStore } from '../../state/hooks';
-import { openRecentSurface, openSurface } from '../../state/navigation';
-import { sessionMemory, useSessionMemory } from '../../state/sessionMemory';
+import { useAppState, useConnectionStatus, useMachine, useStore, useWatchedActivity, useWatchedInboxes } from '../../state/hooks';
+import { openOnComputer, openRecentSurface, openSurface } from '../../state/navigation';
+import { sessionMemory, useSessionMemory, useSessionMemoryState, type RecentTerminal } from '../../state/sessionMemory';
 import { Icon } from '../../ui/Icon';
-import { ComputerSwitcher } from '../../ui/ComputerSwitcher';
+import { ComputerBar } from '../../ui/ComputerBar';
 import { NameDialog } from '../../ui/NameDialog';
 import { isGuest, offlineNotice, statusBanner } from '../../ui/status';
 import { appStore } from '../../state/appStore';
@@ -20,7 +20,7 @@ import { StatusBarScrim } from '../../ui/StatusBarScrim';
 import { colors, fonts } from '../../ui/theme';
 import { WindowChips } from '../../ui/WindowChips';
 import { WorkspaceMenu, type WorkspaceMenuStage } from '../../ui/WorkspaceMenu';
-import { activityKey, compareActivity, type ActivityState } from '../../session/terminalActivity';
+import { activityKey, compareActivity, type ActivityState, type TerminalActivity } from '../../session/terminalActivity';
 import { TerminalActivityBadge, useTerminalActivity } from '../../ui/TerminalActivityBadge';
 import { CloseButton } from '../../ui/CloseButton';
 import { confirmClose } from '../../platform/confirm';
@@ -40,6 +40,9 @@ function usePhoneSwipe(): boolean {
   return desktopBridge() === null && Math.min(width, height) < 600;
 }
 
+/** A terminal in 最近访问: on this computer (`computerId` null) or on another paired one. */
+type RecentRow = RecentTerminal & { computerId: string | null; computerName: string | null; activity: TerminalActivity | undefined };
+
 /** The workspace whose long-press menu is up. `key` remounts it per opening; `open` false while it fades out. */
 type MenuState = { key: number; workspace: WorkspaceInfo; stage: WorkspaceMenuStage; open: boolean };
 
@@ -50,6 +53,15 @@ export default function WorkspacesScreen() {
   const activity = useTerminalActivity(machine);
   const computerId = machine.computer?.id ?? 'demo';
   const memory = useSessionMemory(computerId);
+  // 最近访问 spans the computers: another computer's terminal is a tap away too.
+  const { computers } = useAppState();
+  const otherActivity = useWatchedActivity(useWatchedInboxes());
+  const allMemory = useSessionMemoryState();
+  const recent: RecentRow[] = [
+    ...memory.recent.map((entry) => ({ ...entry, computerId: null, computerName: null, activity: activity[activityKey(entry)] })),
+    ...computers.computers.filter((c) => c.id !== machine.computer?.id).flatMap((c) => (allMemory.computers[c.id]?.recent ?? [])
+      .map((entry) => ({ ...entry, computerId: c.id, computerName: c.name, activity: otherActivity[c.id]?.[activityKey(entry)] }))),
+  ].sort((a, b) => compareActivity(a.activity, b.activity, a.at, b.at)).slice(0, 8);
   const [recentError, setRecentError] = useState<string | null>(null);
   const [closeError, setCloseError] = useState<string | null>(null);
   const status = useConnectionStatus(machine.channel);
@@ -143,7 +155,7 @@ export default function WorkspacesScreen() {
             {creating ? <ActivityIndicator size="small" color={colors.green} /> : <Icon name="add" size={18} color={colors.green} />}
           </Pressable>
         </View>
-        <ComputerSwitcher />
+        <ComputerBar />
       </View>
 
       <SignedOutNotice />
@@ -156,14 +168,16 @@ export default function WorkspacesScreen() {
           </Pressable>
         </View>
       ) : null}
-      {memory.recent.length > 0 ? <View style={styles.recentBlock}>
+      {recent.length > 0 ? <View style={styles.recentBlock}>
         <Text style={styles.recentTitle}>最近访问</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.recentList}>
-          {[...memory.recent].sort((a, b) => compareActivity(activity[activityKey(a)], activity[activityKey(b)], a.at, b.at)).slice(0, 8).map((entry) => <Pressable key={`${entry.workspaceId}:${entry.surfaceId}`} disabled={status.state !== 'open'} style={styles.recentCard}
-            accessibilityRole="button" accessibilityLabel={`继续 ${entry.workspaceTitle} 的 ${entry.title}`} onPress={() => {
+          {recent.map(({ computerId: other, computerName, activity: state, ...entry }) => <Pressable key={`${other ?? ''}:${entry.workspaceId}:${entry.surfaceId}`}
+            // Another computer's terminal switches to it, whatever this connection is doing.
+            disabled={!other && status.state !== 'open'} style={styles.recentCard}
+            accessibilityRole="button" accessibilityLabel={other ? `继续 ${computerName} 上 ${entry.workspaceTitle} 的 ${entry.title}` : `继续 ${entry.workspaceTitle} 的 ${entry.title}`} onPress={() => {
               setRecentError(null);
-              void openRecentSurface(machine, entry).catch((failure: unknown) => setRecentError(failure instanceof Error ? failure.message : '无法打开这个终端'));
-            }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><TerminalActivityBadge activity={activity[activityKey(entry)]} /><Text style={[styles.recentName, { flex: 1 }]} numberOfLines={1}>{entry.title}</Text></View><Text style={styles.recentMeta} numberOfLines={1}>{entry.workspaceTitle}</Text></Pressable>)}
+              void (other ? openOnComputer(other, entry) : openRecentSurface(machine, entry)).catch((failure: unknown) => setRecentError(failure instanceof Error ? failure.message : '无法打开这个终端'));
+            }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><TerminalActivityBadge activity={state} /><Text style={[styles.recentName, { flex: 1 }]} numberOfLines={1}>{entry.title}</Text></View><Text style={styles.recentMeta} numberOfLines={1}>{other ? `${computerName} · ${entry.workspaceTitle}` : entry.workspaceTitle}</Text></Pressable>)}
         </ScrollView>
         {recentError ? <Text style={styles.error}>{recentError}</Text> : null}
       </View> : null}

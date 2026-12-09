@@ -11,7 +11,7 @@ import { actionErrorText, workspaceActionsFor } from '../session/workspaceAction
 import { describeError } from '../session/terminalSession';
 import { openSurface } from '../state/navigation';
 import { sessionMemory, useSessionMemory } from '../state/sessionMemory';
-import { ComputerSwitcher } from './ComputerSwitcher';
+import { ComputerBar } from './ComputerBar';
 import { ConnectionNotice } from './ConnectionNotice';
 import { contextMenuProps, hoverTitle, useContextMenu } from './ContextMenu';
 import { onDesktopCommand, setSidebarQuery, shortcutLabel, useSidebarState } from './desktopShell';
@@ -109,7 +109,7 @@ export function WorkspaceSidebar() {
           {workspaceActionState.creating ? <ActivityIndicator size="small" color={colors.green} /> : <Icon name="add" size={16} color={colors.green} />}
         </Pressable> : null}
       </View>
-      <ComputerSwitcher />
+      <ComputerBar />
       <ConnectionNotice />
     </View>
     <WindowChips windows={windows} selectedId={selectedWindowId} activity={activity} onSelect={(windowId) => void machine.workspaces.selectWindow(windowId)} />

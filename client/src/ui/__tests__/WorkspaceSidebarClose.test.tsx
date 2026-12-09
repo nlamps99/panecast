@@ -23,7 +23,7 @@ jest.mock('../../state/hooks', () => {
 });
 jest.mock('../../state/navigation', () => ({ openSurface: (...args: unknown[]) => mockOpen(...args) }));
 jest.mock('../../state/sessionMemory', () => ({ useSessionMemory: () => ({ pinned: [], order: [] }), sessionMemory: { pin: jest.fn(), adopt: jest.fn(), arrange: jest.fn() } }));
-jest.mock('../ComputerSwitcher', () => ({ ComputerSwitcher: () => null }));
+jest.mock('../ComputerBar', () => ({ ComputerBar: () => null }));
 jest.mock('../WindowChips', () => ({ WindowChips: () => null }));
 jest.mock('../ConnectionNotice', () => ({ ConnectionNotice: () => null }));
 jest.mock('../NameDialog', () => ({ NameDialog: () => null }));

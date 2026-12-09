@@ -153,6 +153,11 @@ function storage(): Storage {
   return require('@react-native-async-storage/async-storage').default as Storage;
 }
 export const sessionMemory = new SessionMemory({ getItem: (key) => storage().getItem(key), setItem: (key, value) => storage().setItem(key, value) });
+/** Every computer's memory, for lists that span computers. */
+export function useSessionMemoryState(): SessionMemoryState {
+  return useSyncExternalStore(sessionMemory.subscribe, sessionMemory.getState, sessionMemory.getState);
+}
+
 export function useSessionMemory(id: string): ComputerMemory {
   // Read from the snapshot. React Compiler memoizes this hook's result on its
   // inputs, so returning sessionMemory.computer(id) beside a discarded

@@ -113,7 +113,8 @@ async function storeWith(computers: StoredComputer[], selectedId: string | null 
   return store;
 }
 
-const lastChannel = () => mockChannels[mockChannels.length - 1];
+/** The selected computer's channel (the phone also keeps channels to the others while in the foreground). */
+const current = (store: AppStore) => store.getState().machine?.channel as unknown as MockChannel;
 
 beforeEach(() => {
   mockStore.clear();
@@ -127,18 +128,18 @@ describe('AppStore with several computers', () => {
     const { phase, machine } = store.getState();
     expect(phase).toBe('ready');
     expect(machine?.computer?.id).toBe('b');
-    expect(lastChannel()).toMatchObject({ started: true, computer: { id: 'b' } });
+    expect(current(store)).toMatchObject({ started: true, computer: { id: 'b' } });
   });
 
   it('pairing another computer adds it, switches to it and saves', async () => {
     const store = await storeWith([stored('a')]);
-    const first = lastChannel();
+    const first = current(store);
     await store.pair(pairingUrl('mac-2'));
     const { machine, computers } = store.getState();
     expect(computers.computers.map((c) => c.broker.relayId)).toEqual(['relay-a', 'mac-2']);
     expect(machine?.computer?.broker.relayId).toBe('mac-2');
     expect(first.stopped).toBe(true);
-    expect(lastChannel()).toMatchObject({ started: true, computer: { broker: { relayId: 'mac-2' } } });
+    expect(current(store)).toMatchObject({ started: true, computer: { broker: { relayId: 'mac-2' } } });
     expect((await loadComputers()).selectedId).toBe(machine?.computer?.id);
   });
 
@@ -149,7 +150,7 @@ describe('AppStore with several computers', () => {
     const { machine, computers } = store.getState();
     expect(computers.computers.map((c) => c.id)).toEqual(['a', 'b']);
     expect(machine?.computer).toMatchObject({ id: 'a', name: '书房 Mac', broker: { token: 'token-fresh' } });
-    expect(lastChannel().computer.broker.token).toBe('token-fresh');
+    expect(current(store).computer.broker.token).toBe('token-fresh');
   });
 
   it('rejects a QR code that is not a pairing URL without registering', async () => {
@@ -163,14 +164,14 @@ describe('AppStore with several computers', () => {
     const machine = store.getState().machine;
     await store.remove('b');
     expect(store.getState().machine).toBe(machine);
-    expect(lastChannel().stopped).toBe(false);
+    expect(current(store).stopped).toBe(false);
     expect(store.getState().computers.computers.map((c) => c.id)).toEqual(['a']);
     expect((await loadComputers()).computers.map((c) => c.id)).toEqual(['a']);
   });
 
   it('removing the current computer switches to the next one', async () => {
     const store = await storeWith([stored('a'), stored('b')], 'b');
-    const old = lastChannel();
+    const old = current(store);
     await store.remove('b');
     expect(old.stopped).toBe(true);
     expect(store.getState()).toMatchObject({ phase: 'ready', machine: { computer: { id: 'a' } } });
@@ -179,9 +180,10 @@ describe('AppStore with several computers', () => {
 
   it('removing the last computer goes back to the pairing screen', async () => {
     const store = await storeWith([stored('a')]);
+    const only = current(store);
     await store.remove('a');
     expect(store.getState()).toMatchObject({ phase: 'unpaired', machine: null });
-    expect(lastChannel().stopped).toBe(true);
+    expect(only.stopped).toBe(true);
     expect(await loadComputers()).toMatchObject({ selectedId: null, computers: [] });
   });
 
@@ -200,9 +202,15 @@ describe('AppStore with several computers', () => {
     expect(after?.computer?.name).toBe('办公室 Mac');
     expect(after?.session).toBe(before?.session);
     expect(after?.channel).toBe(before?.channel);
-    expect(mockChannels).toHaveLength(1);
+    // The selected computer's channel and the phone's inbox-only one to b.
+    expect(mockChannels).toHaveLength(2);
     expect((await loadComputers()).computers[0].name).toBe('办公室 Mac');
 
+    await store.rename('b', '书房');
+    expect(store.getState().computers.computers[1].name).toBe('书房');
+    // A rename keeps the watch's connection and gives it the new name.
+    expect(mockChannels).toHaveLength(2);
+    expect(store.watchedInboxes()[0].computer.name).toBe('书房');
     await store.rename('b', '');
     expect(store.getState().computers.computers[1].name).toBe('relay-b');
     expect(store.getState().machine?.computer?.name).toBe('办公室 Mac');
@@ -212,10 +220,42 @@ describe('AppStore with several computers', () => {
     const store = await storeWith([stored('a'), stored('b')], 'a');
     await store.select('a');
     await store.select('zzz');
-    expect(mockChannels).toHaveLength(1);
+    expect(mockChannels).toHaveLength(2);
     await store.select('b');
     expect(store.getState().machine?.computer?.id).toBe('b');
-    expect(mockChannels).toHaveLength(2);
+    // b's own channel, and a new inbox-only one to a.
+    expect(mockChannels).toHaveLength(4);
+  });
+
+  it('goes back to the last terminal on a computer it switches to, unless asked to stay on the page', async () => {
+    const store = await storeWith([stored('a'), stored('b'), stored('c')], 'a');
+    const terminal = { workspaceId: 'w', surfaceId: 's', title: 'claude', workspaceTitle: 'w', windowId: null };
+    sessionMemory.visit('b', terminal);
+    sessionMemory.visit('c', terminal);
+    await store.select('b');
+    expect(store.takeRestoredRoute('b')).toBe('/terminal');
+    await store.select('c', { stay: true });
+    expect(store.takeRestoredRoute('c')).toBeNull();
+    expect(store.getState().machine?.computer?.id).toBe('c');
+  });
+
+  it('on a phone, keeps inbox-only connections to the other computers only while in the foreground', async () => {
+    const store = await storeWith([stored('a'), stored('b'), stored('c')], 'a');
+    const watched = () => store.watchedInboxes().map((watch) => watch.computer.id);
+    expect(watched()).toEqual(['b', 'c']);
+    // The same array until the watches change, for useSyncExternalStore.
+    expect(store.watchedInboxes()).toBe(store.watchedInboxes());
+    const b = mockChannels.find((channel) => channel.computer.id === 'b')!;
+    const listener = jest.fn();
+    store.subscribe(listener);
+    store.sleep();
+    expect(watched()).toEqual([]);
+    expect(b.stopped).toBe(true);
+    expect(current(store).stopped).toBe(false);
+    expect(listener).toHaveBeenCalled();
+    store.wake();
+    expect(watched()).toEqual(['b', 'c']);
+    expect(mockChannels.filter((channel) => channel.computer.id === 'b').at(-1)).toMatchObject({ started: true, stopped: false });
   });
 
   it('watches terminal status and keeps a local cache on a phone, slowing down in the background', async () => {
@@ -296,7 +336,7 @@ describe('account computers', () => {
     const computer = store.getState().computers.computers.find((c) => c.accountId);
     expect(computer).toMatchObject({ accountId: 'account-1', name: 'Home Mac', online: true, broker: { token: 'account-token' } });
     await store.select(computer!.id);
-    const active = lastChannel();
+    const active = current(store);
     await store.logout();
     expect(active.stopped).toBe(true);
     expect(store.getState().account).toBeNull();
@@ -332,7 +372,7 @@ describe('account computers', () => {
   it('an expired account removes its credentials and stops the active connection', async () => {
     const store = await storeWith([]);
     await store.login(SERVER, 'alice', 'long password', false);
-    const active = lastChannel();
+    const active = current(store);
     request.mockRejectedValue(new accountApi.AccountError(401, 'account_unauthorized'));
     await expect(store.refreshAccount()).rejects.toThrow('登录已失效');
     expect(store.getState().account).toBeNull();

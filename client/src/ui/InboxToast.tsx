@@ -5,10 +5,11 @@ import Animated, { FadeInUp, FadeOutUp } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { inboxTarget, shouldAnnounce } from '../session/inboxRouting';
-import type { InboxItem } from '../session/inboxStore';
-import type { Machine } from '../state/appStore';
-import { useAppState, useStore } from '../state/hooks';
-import { openSurface } from '../state/navigation';
+import type { InboxItem, InboxState } from '../session/inboxStore';
+import { appStore, type InboxWatch, type Machine } from '../state/appStore';
+import { useAppState, useStore, useWatchedInboxes } from '../state/hooks';
+import { openOnComputer, openSurface } from '../state/navigation';
+import { runOrAlert } from './computerActions';
 import { colors } from './theme';
 import { notifications } from '../notifications/instance';
 import { notificationGroup } from '../notifications/preferences';
@@ -18,15 +19,22 @@ const SHOW_MS = 4_000;
 /** An upward drag past this many points dismisses the banner, as with system notifications. */
 const DISMISS_DRAG = 24;
 
-type Shown = { id: string; machine: Machine; seq: number };
+/** `watch`: the item came from another computer's inbox-only connection. */
+type Shown = { id: string; machine: Machine; seq: number; watch: InboxWatch | null };
+
+// One object, so useSyncExternalStore sees an unchanged snapshot.
+const NO_INBOX_STATE = { items: [] } as unknown as InboxState;
+const NO_INBOX = { getState: () => NO_INBOX_STATE, subscribe: () => () => {} };
 
 /** On the desktop the banner is a notification-sized card in the top-right corner, not a strip across the window. */
 const DESKTOP_WIDTH = 420;
 
 /**
  * A short banner at the top of the screen when an inbox item arrives and the
- * user is not on that item's terminal (nor on the inbox). Tapping it opens
- * the terminal; swiping it up dismisses it, so the header and its buttons
+ * user is not on that item's terminal (nor on the inbox), from this computer
+ * or another paired one the app watches (`AppStore.watchedInboxes`; it then
+ * names the computer). Tapping it opens the terminal, switching computers
+ * first if needed; swiping it up dismisses it, so the header and its buttons
  * underneath are usable right away. Mount it once inside the root layout, after the navigator: it
  * positions itself absolutely over the screens and lets touches through
  * around the banner. Renders nothing without a connected computer.
@@ -45,6 +53,8 @@ function MachineToast({ machine }: { machine: Machine }) {
   const [shown, setShown] = useState<Shown | null>(null);
   const { items } = useStore(machine.inbox);
   const { workspaces, surfaces } = useStore(machine.workspaces);
+  const watches = useWatchedInboxes();
+  const { items: watchedItems } = useStore(shown?.watch?.inbox ?? NO_INBOX);
 
   useEffect(() => {
     pathnameRef.current = pathname;
@@ -62,11 +72,29 @@ function MachineToast({ machine }: { machine: Machine }) {
         groups.current.set(key, now);
         if (!shouldAnnounce(item, pathnameRef.current, machine.session.getState().target)) return;
         seq.current += 1;
-        setShown({ id: item.id, machine, seq: seq.current });
+        setShown({ id: item.id, machine, seq: seq.current, watch: null });
         AccessibilityInfo.announceForAccessibility(`新通知：${item.title}`);
       }),
     [machine],
   );
+
+  // Another computer's news: it is never on screen, and 收件箱 shows only this computer's.
+  // The desktop posts system notifications for those already (notifications/desktop.ts).
+  useEffect(() => {
+    if (desktopBridge()) return;
+    const stops = watches.map((watch) => watch.inbox.onNew((item) => {
+      const computerId = watch.computer.id;
+      if (!notifications.allowsItem(item, computerId)) return;
+      const seconds = notifications.rules(computerId).getState().preferences.dedupe_seconds;
+      const key = `${computerId}\u0000${notificationGroup(item)}`, now = Date.now();
+      if (seconds && now - (groups.current.get(key) ?? -Infinity) < seconds * 1000) return;
+      groups.current.set(key, now);
+      seq.current += 1;
+      setShown({ id: item.id, machine, seq: seq.current, watch });
+      AccessibilityInfo.announceForAccessibility(`${watch.computer.name} 的新通知：${item.title}`);
+    }));
+    return () => { for (const stop of stops) stop(); };
+  }, [watches, machine]);
 
   useEffect(() => {
     if (!shown) return;
@@ -89,11 +117,15 @@ function MachineToast({ machine }: { machine: Machine }) {
   useEffect(() => { drag.setValue(0); }, [shown, drag]);
 
   // Hide once the item is read (or deleted) elsewhere, or when the user switches computer.
-  const item = shown && shown.machine === machine ? items.find((i) => i.id === shown.id) : undefined;
-  const visible = item !== undefined && !item.read && pathname !== '/inbox';
+  const watch = shown?.watch ?? null;
+  const item = !shown || shown.machine !== machine ? undefined
+    : watch ? (watches.includes(watch) ? watchedItems.find((i) => i.id === shown.id) : undefined)
+    : items.find((i) => i.id === shown.id);
+  const visible = item !== undefined && !item.read && (watch !== null || pathname !== '/inbox');
 
   const open = (target: InboxItem) => {
     setShown(null);
+    if (watch) { openWatched(watch, target); return; }
     machine.inbox.markRead(target.id);
     if (target.sourceId && target.threadId) { router.navigate({ pathname: '/sources', params: { sourceId: target.sourceId, threadId: target.threadId } }); return; }
     const surface = inboxTarget(target, surfaces);
@@ -101,7 +133,8 @@ function MachineToast({ machine }: { machine: Machine }) {
     else router.navigate('/inbox');
   };
 
-  const subtitle = item ? (item.subtitle ?? workspaces.find((w) => w.id === item.workspaceId)?.title ?? null) : null;
+  const where = item ? (watch ? item.subtitle ?? null : item.subtitle ?? workspaces.find((w) => w.id === item.workspaceId)?.title ?? null) : null;
+  const subtitle = watch ? [watch.computer.name, where].filter(Boolean).join(' · ') : where;
 
   const desktop = desktopBridge() !== null;
   return (
@@ -113,7 +146,7 @@ function MachineToast({ machine }: { machine: Machine }) {
             onPress={() => open(item)}
             style={({ pressed }) => [styles.card, item.needsInput && styles.cardNeedsInput, pressed && styles.pressed]}
             accessibilityRole="button"
-            accessibilityHint="打开对应的终端，向上滑动可以关闭"
+            accessibilityHint={watch ? `切换到 ${watch.computer.name} 并打开对应的终端，向上滑动可以关闭` : '打开对应的终端，向上滑动可以关闭'}
             accessibilityActions={[{ name: 'escape', label: '关闭' }]}
             onAccessibilityAction={(event) => { if (event.nativeEvent.actionName === 'escape') setShown(null); }}
           >
@@ -139,6 +172,22 @@ function MachineToast({ machine }: { machine: Machine }) {
       ) : null}
     </View>
   );
+}
+
+/** Another computer's item: switch to that computer, then open its terminal (or its 来源 thread, or 收件箱). */
+function openWatched(watch: InboxWatch, target: InboxItem) {
+  watch.inbox.markRead(target.id);
+  const computerId = watch.computer.id;
+  if (target.workspaceId && target.surfaceId) {
+    const { workspaceId, surfaceId } = target;
+    runOrAlert(() => openOnComputer(computerId, { workspaceId, surfaceId, title: '终端', workspaceTitle: '工作区', windowId: null, at: Date.now() }));
+    return;
+  }
+  runOrAlert(async () => {
+    await appStore.select(computerId);
+    if (target.sourceId && target.threadId) router.navigate({ pathname: '/sources', params: { sourceId: target.sourceId, threadId: target.threadId } });
+    else router.navigate('/inbox');
+  });
 }
 
 const styles = StyleSheet.create({

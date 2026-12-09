@@ -7,7 +7,7 @@ import { SourceStore, type AgentRequest, type SourceInfo } from '../../session/s
 import { agentTimeline, type AgentTimelineRow } from '../../session/agentTimeline';
 import { AgentMessage, AgentToolsSummary } from '../../ui/AgentConversationItem';
 import { useConnectionStatus, useMachine, useStore } from '../../state/hooks';
-import { ComputerSwitcher } from '../../ui/ComputerSwitcher';
+import { ComputerBar } from '../../ui/ComputerBar';
 import { DialogModal, NameDialog } from '../../ui/NameDialog';
 import { colors, fonts } from '../../ui/theme';
 import { sessionMemory } from '../../state/sessionMemory';
@@ -92,7 +92,7 @@ function SourcesContent() {
         <Text style={styles.title}>{state.thread ? 'Codex 会话' : source ? source.name : '来源'}</Text>
         {source ? <Button label="返回" onPress={() => { navigation.cancel(); navigation.markCompleted(`${computerId}:saved:`); if (routeSourceId) router.setParams({ sourceId: undefined, threadId: undefined }); if (state.thread) void store.selectSource(source.id); else { sessionMemory.rememberSource(computerId, null); void store.selectSource(null); } }} /> : <Button label="刷新" onPress={() => void store.refresh()} />}
       </View>
-      <ComputerSwitcher />
+      <ComputerBar />
       {connection.state !== 'open' ? <Text style={styles.warning}>正在连接电脑，恢复后才能操作</Text> : null}
       {state.error ? <Text style={styles.error}>{state.error}</Text> : null}
       {state.loading && !state.turns.length ? <ActivityIndicator color={colors.green} style={{ marginVertical: 8 }} /> : null}

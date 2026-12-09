@@ -66,6 +66,20 @@ export async function openRecentSurface(machine: Machine, entry: RecentTerminal)
   openSurface(machine, entry.workspaceId, entry.surfaceId);
 }
 
+/**
+ * A terminal this phone visited on another paired computer: switches to that
+ * computer and opens it at once from what the phone remembers, without
+ * waiting for the connection (the screen comes from the local cache). A
+ * terminal closed meanwhile is cleared when the connection checks it.
+ */
+export async function openOnComputer(computerId: string, entry: RecentTerminal): Promise<void> {
+  if (appStore.getState().machine?.computer?.id !== computerId) await appStore.select(computerId);
+  const machine = appStore.getState().machine;
+  if (!machine || machine.computer?.id !== computerId) throw new Error('没能切换到那台电脑');
+  if (entry.windowId) void machine.workspaces.selectWindow(entry.windowId).catch(() => {});
+  openSurface(machine, entry.workspaceId, entry.surfaceId);
+}
+
 /** A terminal (or a workspace, `surfaceId` null) on a paired computer, as ⌘K, ⌘J and the menu bar point at it. */
 export type TerminalPointer = { computerId: string | null; workspaceId: string; surfaceId: string | null; title: string; workspaceTitle: string; windowId: string | null };
 
