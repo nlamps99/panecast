@@ -6,7 +6,7 @@ protocol as the native clients in `legacy/`, so it works with the existing
 relay (`relay/`) and broker (`broker/`).
 
 The client supports terminal drafts, send receipts, saved and recent input,
-Ctrl + Up, output search/copy, inbox handling and reminders, project file
+Alt + Up, output search/copy, inbox handling and reminders, project file
 previews/downloads, Git diff, and connection diagnostics. See the
 [workflow notes](../docs/specs/2026-11-04-mobile-workflow.md) for relay upgrades
 and platform limits. The web build currently provides the interactive demo;

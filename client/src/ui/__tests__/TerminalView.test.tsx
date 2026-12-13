@@ -181,19 +181,20 @@ it('requests history on the first drag reaching the old edge and keeps that outp
   expect(lines.some((line) => line.plain === 'new live output')).toBe(false);
 });
 
-it.each([false, true])('shows Ctrl + Up after browsing history and sends it once (sticky Ctrl=%s)', async (stickyCtrl) => {
+it.each([[false, 'alt-up'], [true, 'ctrl-alt-up']])('shows Alt + Up after browsing history and sends it once (sticky Ctrl=%s)', async (stickyCtrl, sent) => {
   mockShowKeys = true;
   await mount();
   await act(async () => callback('terminal-output-list', 'onScroll', scroll(1400)));
   expect(session.getState().browse).not.toBeNull();
   mockScrollToOffset.mockClear();
   if (stickyCtrl) await act(async () => callback('Ctrl', 'onPressIn', undefined));
+  const label = stickyCtrl ? '发送 Ctrl Alt 上箭头' : '发送 Alt 上箭头';
   await act(async () => {
-    callback('发送 Ctrl 上箭头', 'onPressIn', undefined);
-    callback('发送 Ctrl 上箭头', 'onPressOut', undefined);
-    callback('发送 Ctrl 上箭头', 'onPress', undefined);
+    callback(label, 'onPressIn', undefined);
+    callback(label, 'onPressOut', undefined);
+    callback(label, 'onPress', undefined);
   });
-  expect(sentKeys(channel)).toEqual(['ctrl-up']);
+  expect(sentKeys(channel)).toEqual([sent]);
   expect(session.getState().browse).toBeNull();
   expect(mockScrollToOffset).toHaveBeenCalledWith({ offset: 0, animated: false });
   // The previous offset can be delivered before native applies the jump.
@@ -203,7 +204,7 @@ it.each([false, true])('shows Ctrl + Up after browsing history and sends it once
   expect((mockNative.get('terminal-output-list')?.data as { plain: string }[])[0].plain).toBe('previous input selected');
 });
 
-it('reveals the prompt when Ctrl + Up is tapped from the top of a live application screen', async () => {
+it('reveals the prompt when Alt + Up is tapped from the top of a live application screen', async () => {
   mockShowKeys = true;
   channel.rpc.mockImplementation(async (method) => method === 'terminal.replay'
     ? { render_grid: { active_screen: 'alternate', columns: 156, rows: 47, modes: [{ ansi: false, code: 1000, on: true }] } } : {});
@@ -211,9 +212,9 @@ it('reveals the prompt when Ctrl + Up is tapped from the top of a live applicati
   await act(async () => callback('terminal-output-list', 'onScroll', scroll(1400)));
   expect(session.getState().browse).toBeNull();
   mockScrollToOffset.mockClear();
-  await act(async () => callback('发送 Ctrl 上箭头', 'onPress', undefined));
+  await act(async () => callback('发送 Alt 上箭头', 'onPress', undefined));
   expect(mockScrollToOffset).toHaveBeenCalledWith({ offset: 0, animated: false });
-  expect(sentKeys(channel)).toEqual(['ctrl-up']);
+  expect(sentKeys(channel)).toEqual(['alt-up']);
 });
 it('loads scrollback for a short visible cmux screen even before a positive scroll offset is possible', async () => {
   await mount(['short screen', '$']);

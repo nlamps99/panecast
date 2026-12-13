@@ -1,7 +1,7 @@
 import XCTest
 
 final class TerminalKeys: XCTestCase {
-  func testCtrlUpShowsRemoteResultAfterReadingHistory() {
+  func testAltUpShowsRemoteResultAfterReadingHistory() {
     continueAfterFailure = false
     let app = XCUIApplication(bundleIdentifier: "com.nzx.panecast")
     app.launch()
@@ -14,7 +14,7 @@ final class TerminalKeys: XCTestCase {
       input.typeText("cmux://pair?server=http%3A%2F%2F127.0.0.1%3A4499&relay=qa-keys&code=qa-pair-only")
       app.buttons["连接"].tap()
     }
-    let key = app.buttons["发送 Ctrl 上箭头"]
+    let key = app.buttons["发送 Alt 上箭头"]
     if !key.waitForExistence(timeout: 2) {
       let workspace = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "快捷键回归测试，")).firstMatch
       XCTAssertTrue(workspace.waitForExistence(timeout: 20)); workspace.tap()
@@ -26,11 +26,11 @@ final class TerminalKeys: XCTestCase {
     for _ in 0..<3 { output.swipeDown() }
     XCTAssertTrue(app.otherElements["terminal-history-status"].waitForExistence(timeout: 5))
     key.tap()
-    XCTAssertTrue(app.staticTexts["CTRL_UP_RECEIVED_1"].firstMatch.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts["ALT_UP_RECEIVED_1"].firstMatch.waitForExistence(timeout: 10))
     XCTAssertFalse(app.otherElements["terminal-history-status"].exists)
     key.tap()
-    XCTAssertTrue(app.staticTexts["CTRL_UP_RECEIVED_2"].firstMatch.waitForExistence(timeout: 10))
+    XCTAssertTrue(app.staticTexts["ALT_UP_RECEIVED_2"].firstMatch.waitForExistence(timeout: 10))
     let screenshot = XCTAttachment(screenshot: app.screenshot())
-    screenshot.name = "Ctrl Up shows the remote result"; screenshot.lifetime = .keepAlways; add(screenshot)
+    screenshot.name = "Alt Up shows the remote result"; screenshot.lifetime = .keepAlways; add(screenshot)
   }
 }

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { keyboardProfiles, projectKeyboardKey, selectedKeyboardProfile, SHORTCUTS, useKeyboardProfiles, type KeyboardProfile } from '../input/keyboardProfiles';
+import { keyboardProfiles, PINNED_SHORTCUT, projectKeyboardKey, selectedKeyboardProfile, SHORTCUTS, useKeyboardProfiles, type KeyboardProfile } from '../input/keyboardProfiles';
 import { Alert } from '../platform/alert';
 import { Sheet } from './Sheet';
 import { colors } from './theme';
@@ -54,7 +54,7 @@ function ProfileEditorBody({ computerId, workspaceId, initialProfile }: { comput
         <Text style={styles.number}>{index + 1}</Text><Text style={styles.keyName}>{key.a11y}</Text>
         <SmallButton label="↑" a11y={`将 ${key.a11y} 提前`} disabled={index === 0} onPress={() => store.move(profile.id, id, -1)} />
         <SmallButton label="↓" a11y={`将 ${key.a11y} 后移`} disabled={index === profile.keys.length - 1} onPress={() => store.move(profile.id, id, 1)} />
-        <SmallButton label={id === 'ctrl-up' ? '保留' : '移除'} a11y={id === 'ctrl-up' ? 'Ctrl 上箭头为固定常用键' : `移除 ${key.a11y}`} disabled={id === 'ctrl-up'} onPress={() => store.removeKey(profile.id, id)} />
+        <SmallButton label={id === PINNED_SHORTCUT ? '保留' : '移除'} a11y={id === PINNED_SHORTCUT ? `${key.a11y}为固定常用键` : `移除 ${key.a11y}`} disabled={id === PINNED_SHORTCUT} onPress={() => store.removeKey(profile.id, id)} />
       </View>;
     })}
     <Text style={styles.title}>添加按键</Text>

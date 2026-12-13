@@ -21,14 +21,14 @@ it('persists a reordered custom profile and keeps project assignments isolated b
   restored.select('mac', 'project', null);
   expect(selectedKeyboardProfile(restored.getState(), 'mac', 'project').id).toBe('agent');
 });
-it('retains Ctrl + Up through edits and maps named presets without losing existing modifiers', async () => {
+it('retains Alt + Up through edits and maps named presets without losing existing modifiers', async () => {
   const { store } = fixture(); await store.load();
-  store.removeKey('agent', 'ctrl-up'); store.removeKey('agent', 'escape');
+  store.removeKey('agent', 'alt-up'); store.removeKey('agent', 'escape');
   const keys = shortcutsFor(selectedKeyboardProfile(store.getState(), 'mac'));
-  const up = shortcutAction(keys.find((key) => key.id === 'ctrl-up')!, true);
-  expect(up.kind === 'key' && encodeKey(up.key)).toBe('ctrl-up');
+  const up = shortcutAction(keys.find((key) => key.id === 'alt-up')!, false);
+  expect(up.kind === 'key' && encodeKey(up.key)).toBe('alt-up');
   const agent = shortcutsFor(store.getState().profiles.find((profile) => profile.id === 'agent')!);
-  expect(agent.some((key) => key.id === 'ctrl-up')).toBe(true);
+  expect(agent.some((key) => key.id === 'alt-up')).toBe(true);
   const shiftTab = shortcutAction(agent.find((key) => key.id === 'shift-tab')!, false);
   expect(shiftTab.kind === 'key' && encodeKey(shiftTab.key)).toBe('shift-tab');
   const modified = shortcutAction(agent.find((key) => key.id === 'shift-tab')!, true);
@@ -48,6 +48,15 @@ it('repairs unknown and duplicate persisted keys and caps untrusted records', ()
   const parsed = parseKeyboardProfiles({ version: 1, profiles: [{ id: 'default', name: 'Saved', keys: ['tab', 'tab', 'unknown', ...Array.from({ length: 12 }, (_, i) => `f${i + 1}`), 'enter', 'escape', 'up'] }], defaults: { mac: 'gone' }, projects: {} });
   const keys = parsed.profiles[0].keys;
   expect(keys.filter((key) => key === 'tab')).toHaveLength(1); expect(keys).not.toContain('unknown');
-  expect(keys).toContain('ctrl-up'); expect(keys.length).toBeLessThanOrEqual(MAX_PROFILE_KEYS);
+  expect(keys).toContain('alt-up'); expect(keys.length).toBeLessThanOrEqual(MAX_PROFILE_KEYS);
   expect(parsed.defaults).toEqual({});
+});
+it('hands the old pinned Ctrl + Up slot to Alt + Up once, and keeps a Ctrl + Up the user adds later', async () => {
+  const legacy = parseKeyboardProfiles({ version: 1, profiles: [{ id: 'mine', name: '旧配置', keys: ['escape', 'ctrl-up', 'tab'] }], defaults: {}, projects: {} });
+  expect(legacy.profiles.find((profile) => profile.id === 'mine')!.keys).toEqual(['escape', 'alt-up', 'tab']);
+  const { store, storage } = fixture(); await store.load();
+  store.addKey('default', 'ctrl-up'); await store.settle();
+  const restored = new KeyboardProfileStore(storage); await restored.load();
+  const keys = restored.getState().profiles.find((profile) => profile.id === 'default')!.keys;
+  expect(keys).toContain('ctrl-up'); expect(keys).toContain('alt-up');
 });

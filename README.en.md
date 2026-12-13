@@ -73,7 +73,7 @@ permissions. Codex supports stored history and App Server conversations;
 controlling an existing desktop task requires access to that task's server.
 
 The client includes per-terminal drafts, send receipts, saved and recent input,
-Ctrl + Up, output search and copying, pending/resolved inbox items and reminders,
+Alt + Up, output search and copying, pending/resolved inbox items and reminders,
 project previews and downloads, Git diff, and connection diagnostics.
 
 Client:

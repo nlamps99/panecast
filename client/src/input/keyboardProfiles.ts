@@ -7,7 +7,7 @@ const shortcut = (id: string, label: string, a11y: string, key: Key, options: Pa
 export const SHORTCUTS: readonly Shortcut[] = [
   shortcut('escape', 'esc', 'Esc', Keys.escape),
   shortcut('ctrl-c', '^C', 'Ctrl C', Keys.ctrlC),
-  shortcut('ctrl-up', '^↑', 'Ctrl 上箭头', ctrl(Keys.up)),
+  shortcut('alt-up', '⌥↑', 'Alt 上箭头', withModifiers(Keys.up, ['alt'])),
   shortcut('tab', 'tab', 'Tab', Keys.tab),
   shortcut('shift-tab', '⇧tab', 'Shift Tab', withModifiers(Keys.tab, ['shift']), { word: true }),
   shortcut('left', '←', '左', Keys.left, { repeat: true }),
@@ -18,7 +18,9 @@ export const SHORTCUTS: readonly Shortcut[] = [
   ...['a', 'b', 'd', 'e', 'k', 'l', 'r', 'u', 'w', 'z'].map((letter) => shortcut(`ctrl-${letter}`, `^${letter.toUpperCase()}`, `Ctrl ${letter.toUpperCase()}`, ctrl(letter))),
   shortcut('ctrl-left', '^←', 'Ctrl 左', ctrl(Keys.left), { repeat: true }),
   shortcut('ctrl-right', '^→', 'Ctrl 右', ctrl(Keys.right), { repeat: true }),
+  shortcut('ctrl-up', '^↑', 'Ctrl 上箭头', ctrl(Keys.up)),
   shortcut('ctrl-down', '^↓', 'Ctrl 下', ctrl(Keys.down)),
+  shortcut('alt-down', '⌥↓', 'Alt 下箭头', withModifiers(Keys.down, ['alt'])),
   shortcut('alt-left', '⌥←', 'Alt 左', withModifiers(Keys.left, ['alt']), { repeat: true }),
   shortcut('alt-right', '⌥→', 'Alt 右', withModifiers(Keys.right, ['alt']), { repeat: true }),
   shortcut('home', 'Home', '行首', Keys.home, { word: true }),
@@ -30,6 +32,8 @@ export const SHORTCUTS: readonly Shortcut[] = [
   ...Array.from({ length: 12 }, (_, i) => shortcut(`f${i + 1}`, `F${i + 1}`, `F${i + 1}`, { name: `f${i + 1}` }, { word: true })),
 ];
 const catalog = new Map(SHORTCUTS.map((item) => [item.id, item]));
+/** Every profile keeps this key; the editor cannot remove it. */
+export const PINNED_SHORTCUT = 'alt-up';
 export const MAX_PROFILE_KEYS = 16;
 export const MAX_PROFILES = 15;
 export type KeyboardProfile = { id: string; name: string; keys: readonly string[] };
@@ -41,12 +45,13 @@ export type KeyboardProfileState = {
   error: string | null;
 };
 export const DEFAULT_KEYBOARD_PROFILES: readonly KeyboardProfile[] = [
-  { id: 'default', name: '通用', keys: ['escape', 'ctrl-c', 'ctrl-up', 'tab', 'left', 'up', 'down', 'right', 'enter'] },
-  { id: 'agent', name: 'AI 任务', keys: ['escape', 'ctrl-c', 'ctrl-up', 'shift-tab', 'tab', 'up', 'down', 'enter'] },
-  { id: 'tmux', name: 'tmux', keys: ['ctrl-b', 'ctrl-c', 'ctrl-up', 'escape', 'left', 'up', 'down', 'right', 'enter'] },
+  { id: 'default', name: '通用', keys: ['escape', 'ctrl-c', 'alt-up', 'tab', 'left', 'up', 'down', 'right', 'enter'] },
+  { id: 'agent', name: 'AI 任务', keys: ['escape', 'ctrl-c', 'alt-up', 'shift-tab', 'tab', 'up', 'down', 'enter'] },
+  { id: 'tmux', name: 'tmux', keys: ['ctrl-b', 'ctrl-c', 'alt-up', 'escape', 'left', 'up', 'down', 'right', 'enter'] },
 ];
 const builtin = new Set(DEFAULT_KEYBOARD_PROFILES.map((profile) => profile.id));
 const STORAGE_KEY = 'panecast.keyboard-profiles.v1';
+const STORAGE_VERSION = 2;
 type Storage = { getItem(key: string): Promise<string | null>; setItem(key: string, value: string): Promise<void> };
 
 export function projectKeyboardKey(computerId: string, workspaceId: string): string { return JSON.stringify([computerId, workspaceId]); }
@@ -58,21 +63,25 @@ export function selectedKeyboardProfile(state: KeyboardProfileState, computerId:
   const id = (workspaceId ? state.projects[projectKeyboardKey(computerId, workspaceId)] : undefined) ?? state.defaults[computerId] ?? 'default';
   return state.profiles.find((profile) => profile.id === id) ?? state.profiles.find((profile) => profile.id === 'default') ?? DEFAULT_KEYBOARD_PROFILES[0];
 }
-function validKeys(value: unknown): string[] {
-  const keys = Array.isArray(value) ? [...new Set(value.filter((id): id is string => typeof id === 'string' && catalog.has(id)))].slice(0, MAX_PROFILE_KEYS) : [];
-  if (!keys.includes('ctrl-up')) { if (keys.length === MAX_PROFILE_KEYS) keys.pop(); keys.splice(Math.min(2, keys.length), 0, 'ctrl-up'); }
+function validKeys(value: unknown, version: number): string[] {
+  let ids = Array.isArray(value) ? value.filter((id): id is string => typeof id === 'string' && catalog.has(id)) : [];
+  // Version 1 pinned Ctrl + Up, so users never chose it: hand its slot to the new pinned key.
+  if (version === 1) ids = ids.map((id) => id === 'ctrl-up' ? PINNED_SHORTCUT : id);
+  const keys = [...new Set(ids)].slice(0, MAX_PROFILE_KEYS);
+  if (!keys.includes(PINNED_SHORTCUT)) { if (keys.length === MAX_PROFILE_KEYS) keys.pop(); keys.splice(Math.min(2, keys.length), 0, PINNED_SHORTCUT); }
   return keys;
 }
 export function parseKeyboardProfiles(value: unknown): Omit<KeyboardProfileState, 'loaded' | 'error'> {
   const empty = { profiles: [...DEFAULT_KEYBOARD_PROFILES], defaults: {}, projects: {} };
-  if (!value || typeof value !== 'object' || (value as { version?: unknown }).version !== 1) return empty;
+  const version = value && typeof value === 'object' ? (value as { version?: unknown }).version : undefined;
+  if (version !== 1 && version !== STORAGE_VERSION) return empty;
   const input = value as Record<string, unknown>;
   const parsed = new Map<string, KeyboardProfile>();
   if (Array.isArray(input.profiles)) {
     for (const value of input.profiles.slice(0, MAX_PROFILES)) {
       if (!value || typeof value !== 'object' || typeof value.id !== 'string' || !/^[a-z0-9_-]{1,80}$/i.test(value.id) || parsed.has(value.id)) continue;
       if (!builtin.has(value.id) && [...parsed.keys()].filter((id) => !builtin.has(id)).length >= MAX_PROFILES - DEFAULT_KEYBOARD_PROFILES.length) continue;
-      parsed.set(value.id, { id: value.id, name: typeof value.name === 'string' && value.name.trim() ? value.name.trim().slice(0, 32) : '自定义', keys: validKeys(value.keys) });
+      parsed.set(value.id, { id: value.id, name: typeof value.name === 'string' && value.name.trim() ? value.name.trim().slice(0, 32) : '自定义', keys: validKeys(value.keys, version) });
     }
   }
   for (const profile of DEFAULT_KEYBOARD_PROFILES) if (!parsed.has(profile.id)) parsed.set(profile.id, profile);
@@ -124,7 +133,7 @@ export class KeyboardProfileStore {
     });
   }
   removeKey(id: string, key: string): void {
-    if (key !== 'ctrl-up') this.edit(id, (profile) => ({ ...profile, keys: profile.keys.filter((item) => item !== key) }));
+    if (key !== PINNED_SHORTCUT) this.edit(id, (profile) => ({ ...profile, keys: profile.keys.filter((item) => item !== key) }));
   }
   addKey(id: string, key: string): void {
     if (!catalog.has(key)) return;
@@ -156,7 +165,7 @@ export class KeyboardProfileStore {
     const snapshot = this.state;
     this.writing = this.writing.then(async () => {
       if (snapshot.profiles !== this.state.profiles || snapshot.defaults !== this.state.defaults || snapshot.projects !== this.state.projects) return;
-      try { await this.storage.setItem(STORAGE_KEY, JSON.stringify({ version: 1, profiles: snapshot.profiles, defaults: snapshot.defaults, projects: snapshot.projects })); }
+      try { await this.storage.setItem(STORAGE_KEY, JSON.stringify({ version: STORAGE_VERSION, profiles: snapshot.profiles, defaults: snapshot.defaults, projects: snapshot.projects })); }
       catch { this.update({ ...this.state, error: '快捷键配置暂存在内存中，未能保存到本机' }); }
     });
   }

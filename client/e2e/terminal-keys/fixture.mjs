@@ -26,10 +26,10 @@ class Session extends RelaySession {
     if (method === 'terminal.replay') return {};
     if (method === 'surface.history') return { rows: Array.from({ length: 200 }, (_, i) => `OLD_KEY_TEST_${i}`), anchor_rows: this.rows, next_cursor: null };
     if (method === 'surface.send_key') {
-      if (params.key !== 'ctrl-up' || params.workspace_id !== workspace || params.surface_id !== surface) throw new Error('Unexpected key or target');
+      if (params.key !== 'alt-up' || params.workspace_id !== workspace || params.surface_id !== surface) throw new Error('Unexpected key or target');
       this.presses++;
-      console.log(JSON.stringify({ ctrlUpReceived: this.presses }));
-      this.rows = [...initialRows.slice(0, -1), `CTRL_UP_RECEIVED_${this.presses}`];
+      console.log(JSON.stringify({ altUpReceived: this.presses }));
+      this.rows = [...initialRows.slice(0, -1), `ALT_UP_RECEIVED_${this.presses}`];
       this.revision++;
       this.screen();
       return {};
