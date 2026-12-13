@@ -28,6 +28,11 @@ export type WorkspaceState = {
    * an open terminal keeps its titles after the list switches windows.
    */
   known: { workspaces: Readonly<Record<string, WorkspaceInfo>>; surfaces: Readonly<Record<string, readonly SurfaceInfo[]>> };
+  /**
+   * Workspaces whose terminals the last refresh could not read and that had
+   * no earlier list to keep showing: their count is unknown, not zero.
+   */
+  unreadSurfaces?: Readonly<Record<string, true>>;
   loading: boolean;
   /** Set once a refresh has finished, successfully or not; cleared while switching windows. */
   loaded: boolean;
@@ -37,6 +42,28 @@ export type WorkspaceState = {
 /** Workspace and surface changes from cmux; `agent` and `hook` events fire far too often to refetch on. */
 const REFRESH_CATEGORIES = new Set(['workspace', 'surface', 'source']);
 const EVENT_DEBOUNCE_MS = 1_500;
+/**
+ * `surface.list` calls in flight at once. A gateway that answers one request
+ * at a time (older relays) would otherwise hold the later ones in its queue
+ * until the phone's timeout runs out on them.
+ */
+export const SURFACE_LIST_CONCURRENCY = 3;
+/** Waits before reading again the terminals a refresh failed to read. */
+export const SURFACE_RETRY_MS = [2_000, 5_000, 15_000, 30_000];
+
+/** `run` over `items`, at most `limit` at a time, results in item order. */
+async function mapLimit<T, R>(items: readonly T[], limit: number, run: (item: T) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await run(items[index]);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
 type WindowSnapshot = { workspaces: readonly WorkspaceInfo[]; surfaces: WorkspaceState['surfaces']; at: number };
 type SavedWorkspaces = { state: WorkspaceState; snapshots: [string, WindowSnapshot][] };
 const caches = new Map<string, SnapshotCache<SavedWorkspaces>>();
@@ -98,6 +125,8 @@ export class WorkspaceStore {
   private inBackground = false;
   private liveLoaded = false;
   private cache: SnapshotCache<SavedWorkspaces> | null = null;
+  private retryTimer: ReturnType<typeof setTimeout> | null = null;
+  private retries = 0;
 
   constructor(private readonly channel: RpcChannel, initialWindowId: string | null = null,
     private options: { computerId?: string; background?: RpcChannel['call'] } = {}) {
@@ -135,6 +164,7 @@ export class WorkspaceStore {
   dispose(): void {
     this.disposed = true;
     if (this.discoveryTimer) clearTimeout(this.discoveryTimer);
+    if (this.retryTimer) clearTimeout(this.retryTimer);
     void this.cache?.flush();
     for (const dispose of this.disposers) dispose();
     this.disposers = [];
@@ -214,28 +244,48 @@ export class WorkspaceStore {
         if (generation !== this.generation) return;
       }
       const { workspaces } = listing;
-      const lists = await Promise.all(
-        workspaces.map((workspace) => listSurfaces(this.channel, workspace.id).catch(() => [] as SurfaceInfo[])),
-      );
+      const lists = await mapLimit(workspaces, SURFACE_LIST_CONCURRENCY,
+        (workspace) => listSurfaces(this.channel, workspace.id).catch(() => null));
       if (generation !== this.generation) return;
+      // A terminal list that could not be read is unknown, not empty: keep the
+      // last one seen instead of showing 0 terminals, and read it again soon.
       const surfaces: Record<string, readonly SurfaceInfo[]> = {};
+      const read: Record<string, readonly SurfaceInfo[]> = {};
+      const unreadSurfaces: Record<string, true> = {};
+      let failed = 0;
       workspaces.forEach((workspace, i) => {
-        surfaces[workspace.id] = lists[i];
+        const list = lists[i];
+        if (list) { surfaces[workspace.id] = read[workspace.id] = list; return; }
+        failed++;
+        const previous = this.state.surfaces[workspace.id] ?? this.state.known.surfaces[workspace.id];
+        if (previous) surfaces[workspace.id] = previous;
+        else unreadSurfaces[workspace.id] = true;
       });
       const known = {
         workspaces: { ...this.state.known.workspaces, ...Object.fromEntries(workspaces.map((w) => [w.id, w])) },
-        surfaces: { ...this.state.known.surfaces, ...surfaces },
+        surfaces: { ...this.state.known.surfaces, ...read },
       };
       this.liveLoaded = true;
       if (selectedWindowId) this.snapshots.set(selectedWindowId, { workspaces, surfaces, at: Date.now() });
       for (const id of this.snapshots.keys()) if (windows.length && !windows.some(window => window.id === id)) this.snapshots.delete(id);
-      this.update({ windows, selectedWindowId, workspaces, surfaces, known, loading: false, loaded: true, error: null });
+      this.update({ windows, selectedWindowId, workspaces, surfaces, known, unreadSurfaces, loading: false, loaded: true, error: null });
       this.persist();
+      this.scheduleRetry(failed > 0);
       void this.discoverWindows();
     } catch (error) {
       if (generation !== this.generation) return;
       this.update({ loading: false, loaded: true, error: describeError(error) });
     }
+  }
+
+  private scheduleRetry(needed: boolean) {
+    if (this.retryTimer) clearTimeout(this.retryTimer);
+    this.retryTimer = null;
+    if (!needed) { this.retries = 0; return; }
+    if (this.disposed) return;
+    const delay = SURFACE_RETRY_MS[Math.min(this.retries, SURFACE_RETRY_MS.length - 1)];
+    this.retries++;
+    this.retryTimer = setTimeout(() => { this.retryTimer = null; void this.refresh(); }, delay);
   }
 
   /** Include other cmux windows without selecting them or discarding the visible list. */

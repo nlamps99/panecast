@@ -3,7 +3,7 @@ import type { PushFrame } from '../../protocol/frames';
 import { listWindows, windowLabel, type WindowInfo } from '../surfaces';
 import type { RpcChannel, SurfaceTarget } from '../terminalSession';
 import { actionErrorText, WorkspaceActions, workspaceActionsFor } from '../workspaceActions';
-import { chooseWindow, WorkspaceStore } from '../workspaceStore';
+import { chooseWindow, SURFACE_LIST_CONCURRENCY, SURFACE_RETRY_MS, WorkspaceStore } from '../workspaceStore';
 
 type FakeWindow = { id: string; ref: string; key?: boolean; workspaces: { id: string; title: string }[] };
 
@@ -25,6 +25,12 @@ class CmuxChannel implements RpcChannel {
   holdNext = new Set<string>();
   /** The next call to each of these methods fails. */
   failNext = new Map<string, RpcCallError>();
+  /** Workspaces whose `surface.list` fails (a gateway that timed out on them). */
+  failSurfaces = new Set<string>();
+  /** `surface.list` calls answered after a macrotask, to measure how many overlap. */
+  slowSurfaces = false;
+  surfaceCallsInFlight = 0;
+  maxSurfaceCallsInFlight = 0;
   private waiting: (() => void)[] = [];
 
   async call<T>(method: string, params: Record<string, unknown> = {}): Promise<T> {
@@ -40,6 +46,11 @@ class CmuxChannel implements RpcChannel {
       answer = this.answer(method, params);
     } catch (error) {
       failure = error;
+    }
+    if (method === 'surface.list' && this.slowSurfaces) {
+      this.maxSurfaceCallsInFlight = Math.max(this.maxSurfaceCallsInFlight, ++this.surfaceCallsInFlight);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      this.surfaceCallsInFlight--;
     }
     if (this.holdNext.has(method)) {
       this.holdNext.delete(method);
@@ -95,6 +106,7 @@ class CmuxChannel implements RpcChannel {
         return this.reportsWindowId ? { window_id: win.id, window_ref: win.ref, workspaces } : { workspaces };
       }
       case 'surface.list':
+        if (this.failSurfaces.has(String(params.workspace_id))) throw new RpcCallError('timeout', 'surface.list 超时');
         return { surfaces: [{ id: `${params.workspace_id}-s1`, title: 'zsh', index: 0, focused: true, type: 'terminal' }] };
       case 'workspace.create': {
         const win = this.window(params);
@@ -423,5 +435,62 @@ describe('WorkspaceActions', () => {
     const first = workspaceActionsFor(a);
     expect(workspaceActionsFor({ ...a })).toBe(first);
     expect(workspaceActionsFor(b)).not.toBe(first);
+  });
+});
+
+describe('WorkspaceStore terminal lists', () => {
+  afterEach(() => jest.useRealTimers());
+
+  it('keeps the last terminal list when reading it fails, instead of showing none', async () => {
+    const channel = new CmuxChannel();
+    const store = new WorkspaceStore(channel, 'win-a');
+    await store.refresh();
+    expect(store.getState().surfaces.a2?.map((s) => s.id)).toEqual(['a2-s1']);
+
+    channel.failSurfaces.add('a2');
+    await store.refresh();
+    expect(store.getState().surfaces.a2?.map((s) => s.id)).toEqual(['a2-s1']);
+    expect(store.getState().unreadSurfaces).toEqual({});
+    store.dispose();
+  });
+
+  it('marks a list never read as unknown and reads it again until it succeeds', async () => {
+    jest.useFakeTimers();
+    const channel = new CmuxChannel();
+    channel.failSurfaces.add('a2');
+    const store = new WorkspaceStore(channel, 'win-a');
+    await store.refresh();
+    expect(store.getState().surfaces.a1?.map((s) => s.id)).toEqual(['a1-s1']);
+    expect(store.getState().surfaces.a2).toBeUndefined();
+    expect(store.getState().unreadSurfaces).toEqual({ a2: true });
+    expect(store.getState().known.surfaces.a2).toBeUndefined();
+
+    const reads = () => channel.listed('surface.list').filter((p) => p.workspace_id === 'a2').length;
+    expect(reads()).toBe(1);
+    await jest.advanceTimersByTimeAsync(SURFACE_RETRY_MS[0]);
+    expect(reads()).toBe(2);
+
+    channel.failSurfaces.clear();
+    await jest.advanceTimersByTimeAsync(SURFACE_RETRY_MS[1]);
+    expect(reads()).toBe(3);
+    expect(store.getState().surfaces.a2?.map((s) => s.id)).toEqual(['a2-s1']);
+    expect(store.getState().unreadSurfaces).toEqual({});
+
+    // Nothing failed, so no more retries.
+    await jest.advanceTimersByTimeAsync(SURFACE_RETRY_MS.at(-1)! * 2);
+    expect(reads()).toBe(3);
+    store.dispose();
+  });
+
+  it(`reads at most ${SURFACE_LIST_CONCURRENCY} terminal lists at once, in workspace order`, async () => {
+    const channel = new CmuxChannel();
+    channel.windows[0].workspaces = Array.from({ length: 9 }, (_, i) => ({ id: `w${i}`, title: `W${i}` }));
+    channel.slowSurfaces = true;
+    const store = new WorkspaceStore(channel, 'win-a');
+    await store.refresh();
+    expect(channel.maxSurfaceCallsInFlight).toBe(SURFACE_LIST_CONCURRENCY);
+    expect(channel.listed('surface.list').map((p) => p.workspace_id)).toEqual(Array.from({ length: 9 }, (_, i) => `w${i}`));
+    expect(Object.keys(store.getState().surfaces)).toHaveLength(9);
+    store.dispose();
   });
 });

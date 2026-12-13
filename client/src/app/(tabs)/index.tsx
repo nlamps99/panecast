@@ -65,7 +65,7 @@ export default function WorkspacesScreen() {
   const [recentError, setRecentError] = useState<string | null>(null);
   const [closeError, setCloseError] = useState<string | null>(null);
   const status = useConnectionStatus(machine.channel);
-  const { workspaces, surfaces, windows, selectedWindowId, loaded, error } = useStore(machine.workspaces);
+  const { workspaces, surfaces, unreadSurfaces, windows, selectedWindowId, loaded, error } = useStore(machine.workspaces);
   const actions = workspaceActionsFor(machine);
   const { creating, pending, error: actionError } = useStore(actions);
   const { target } = useStore(machine.session);
@@ -207,6 +207,7 @@ export default function WorkspacesScreen() {
           key={workspace.id}
           workspace={workspace}
           surfaces={surfaces[workspace.id] ?? []}
+          surfacesUnread={unreadSurfaces?.[workspace.id] === true}
           activity={activity}
           connected={status.state === 'open'}
           unread={unreadByWorkspace[workspace.id] ?? 0}
@@ -315,6 +316,8 @@ function ErrorRow({ text, onDismiss }: { text: string; onDismiss: () => void }) 
 type CardProps = {
   workspace: WorkspaceInfo;
   surfaces: readonly SurfaceInfo[];
+  /** The terminals could not be read yet: their count is unknown, not zero. */
+  surfacesUnread: boolean;
   activity: ActivityState;
   connected: boolean;
   unread: number;
@@ -334,7 +337,7 @@ type CardProps = {
   onDismissError: () => void;
 };
 
-function WorkspaceCard({ workspace, surfaces, activity, connected, unread, needsAttention, pinned, onPin, swipe, onSwipeOpen, currentSurfaceId, busy, error, onOpen, onMenu, onClose, onDismissError }: CardProps) {
+function WorkspaceCard({ workspace, surfaces, surfacesUnread, activity, connected, unread, needsAttention, pinned, onPin, swipe, onSwipeOpen, currentSurfaceId, busy, error, onOpen, onMenu, onClose, onDismissError }: CardProps) {
   const swipeable = useRef<SwipeableMethods>(null);
   // A tap on an open card closes it, as in Mail, instead of opening the terminal.
   const [swiped, setSwiped] = useState(false);
@@ -346,7 +349,8 @@ function WorkspaceCard({ workspace, surfaces, activity, connected, unread, needs
   const isCurrent = currentSurfaceId !== null;
   const surfaceActivity = (surface: SurfaceInfo) => activity[activityKey({ workspaceId: workspace.id, surfaceId: surface.id })];
   const running = surfaces.filter((surface) => surfaceActivity(surface)?.status === 'running');
-  const meta = busy === 'rename' ? '正在重命名…' : busy === 'close' ? '正在关闭…' : `${surfaces.length} 个终端${workspace.access === 'read' ? ' · 只读' : workspace.access === 'shared' ? ' · 别人分享的窗口' : ''}${workspace.selected ? ' · 电脑上正在用' : ''}`;
+  const count = surfacesUnread ? '终端暂未读到' : `${surfaces.length} 个终端`;
+  const meta = busy === 'rename' ? '正在重命名…' : busy === 'close' ? '正在关闭…' : `${count}${workspace.access === 'read' ? ' · 只读' : workspace.access === 'shared' ? ' · 别人分享的窗口' : ''}${workspace.selected ? ' · 电脑上正在用' : ''}`;
   const card = (
     <View style={[styles.card, isCurrent && styles.cardCurrent, busy && styles.cardBusy]}>
       <Pressable
@@ -355,7 +359,7 @@ function WorkspaceCard({ workspace, surfaces, activity, connected, unread, needs
         disabled={busy !== null}
         style={({ pressed }) => [styles.cardHeader, pressed && styles.pressed]}
         accessibilityRole="button"
-        accessibilityLabel={`${workspace.title}，${surfaces.length} 个终端${needsAttention ? `，${needsAttention} 项待处理` : ''}${swipe && pinned ? '，已置顶' : ''}`}
+        accessibilityLabel={`${workspace.title}，${count}${needsAttention ? `，${needsAttention} 项待处理` : ''}${swipe && pinned ? '，已置顶' : ''}`}
         accessibilityHint={swipe ? '向左滑动可以置顶或关闭，长按可以重命名' : '长按可以重命名或关闭'}
         accessibilityState={{ disabled: busy !== null, busy: busy !== null }}
         accessibilityValue={running.length ? { text: `${running.length} 个正在运行` } : undefined}
