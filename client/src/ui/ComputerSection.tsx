@@ -2,7 +2,9 @@ import { useState, useSyncExternalStore } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { attentionEntries, attentionMarks, terminalKey } from '../session/attention';
+import type { WorkspaceInfo } from '../session/surfaces';
 import { activityKey, type ActivityState } from '../session/terminalActivity';
+import { actionErrorText, workspaceActionsFor, type WorkspaceActionsState } from '../session/workspaceActions';
 import type { WorkspaceState } from '../session/workspaceStore';
 import { appStore, type InboxWatch } from '../state/appStore';
 import type { StoredComputer } from '../state/computers';
@@ -10,7 +12,9 @@ import { useConnectionStatus } from '../state/hooks';
 import { openOnComputer } from '../state/navigation';
 import { setPrefs, usePrefs } from '../state/prefs';
 import { useSessionMemory } from '../state/sessionMemory';
-import { hoverTitle } from './ContextMenu';
+import { contextMenuProps, hoverTitle, useContextMenu } from './ContextMenu';
+import { workspaceMenuItems } from './desktopMenus';
+import { NameDialog } from './NameDialog';
 import { sidebarWorkspaces } from './sidebarModel';
 import { statusColor } from './status';
 import { attentionText, TerminalActivityBadge } from './TerminalActivityBadge';
@@ -23,7 +27,8 @@ import { colors } from './theme';
  * from their watch connections (state/appStore), shown from the cache first.
  * A terminal of another computer opens with one click: that computer
  * becomes the selected one in the background, over the connection it
- * already has.
+ * already has. A right click on another computer's workspace renames, pins
+ * or closes it there, over the same connection.
  */
 export function useFoldedComputer(computerId: string): [boolean, () => void] {
   const { desktopFoldedComputers } = usePrefs();
@@ -52,6 +57,10 @@ export function ComputerHeading({ computer, color, note, folded, current, onTogg
 
 const NO_ACTIVITY: ActivityState = {};
 const subscribeNone = () => () => {};
+const IDLE_ACTIONS: WorkspaceActionsState = { creating: false, pending: {}, error: null };
+const idleActions = () => IDLE_ACTIONS;
+/** Another computer has no terminal open here, so its actions have none to let go of. */
+const NO_SESSION = { getState: () => ({ target: null }), setTarget() {} };
 
 /** Another computer's section, from its watch; a shared window (no watch) opens on a click. */
 export function OtherComputerSection({ computer, watch, query, onError }: { computer: StoredComputer; watch: InboxWatch | undefined; query: string; onError(message: string): void }) {
@@ -62,6 +71,12 @@ export function OtherComputerSection({ computer, watch, query, onError }: { comp
   const inbox = useSyncExternalStore(watch?.inbox.subscribe ?? subscribeNone, watch?.inbox.getState ?? emptyInbox, emptyInbox);
   const memory = useSessionMemory(computer.id);
   const [opening, setOpening] = useState<string | null>(null);
+  const menu = useContextMenu();
+  const [renaming, setRenaming] = useState<{ key: number; open: boolean; workspace: WorkspaceInfo } | null>(null);
+  // Rename and close go to this computer over its watch connection, and refresh its list.
+  const deps = watch?.workspaces ? { channel: watch.channel, workspaces: watch.workspaces, session: NO_SESSION } : null;
+  const actions = deps ? workspaceActionsFor(deps) : null;
+  const actionState = useSyncExternalStore(actions?.subscribe ?? subscribeNone, actions?.getState ?? idleActions, idleActions);
   const marks = attentionMarks(attentionEntries({ computerId: computer.id, items: inbox.items, activity, terminals: [] }));
   const shown = sidebarWorkspaces(listing.workspaces, listing.surfaces, memory.pinned, memory.order, query);
   const running = Object.values(activity).filter((entry) => entry?.status === 'running').length;
@@ -84,9 +99,13 @@ export function OtherComputerSection({ computer, watch, query, onError }: { comp
   }
   return <View style={styles.section}>
     <ComputerHeading computer={computer} color={statusColor(status)} note={note} folded={folded} current={false} onToggle={toggle} />
+    {actionState.error ? <Text style={styles.error}>{actionErrorText(actionState.error)}</Text> : null}
     {folded ? null : <View style={styles.list}>
       {shown.map((workspace) => <View key={workspace.id} style={styles.group}>
-        <View style={styles.row}>
+        <View style={styles.row} {...(deps ? contextMenuProps((point) => menu.open(point, workspaceMenuItems({
+          deps, workspace, connected: status.state === 'open', busy: Boolean(actionState.pending[workspace.id]), onError, computerId: computer.id,
+          pinned: memory.pinned.includes(workspace.id), onRename: () => setRenaming((r) => ({ key: (r?.key ?? 0) + 1, open: true, workspace })),
+        }))) : {})}>
           <Text numberOfLines={1} style={styles.workspace} ref={hoverTitle(workspace.title)}>{workspace.title}</Text>
           {marks.workspaces.has(workspace.id) ? <TerminalActivityBadge attention={marks.workspaces.get(workspace.id)} /> : null}
           {memory.pinned.includes(workspace.id) ? <Text style={styles.pinned}>★</Text> : null}
@@ -105,6 +124,10 @@ export function OtherComputerSection({ computer, watch, query, onError }: { comp
       </View>)}
       {!shown.length ? <Text style={styles.hint}>{!listing.loaded ? (status.state === 'open' ? '正在读取…' : '还没连上这台电脑') : query ? '没有匹配的工作区' : '没有工作区'}</Text> : null}
     </View>}
+    {menu.element}
+    {renaming ? <NameDialog key={renaming.key} visible={renaming.open} title="重命名工作区" message={`在「${computer.name}」上。`} initialValue={renaming.workspace.title} confirmLabel="重命名"
+      placeholder="工作区名称" onCancel={() => setRenaming((r) => (r ? { ...r, open: false } : r))}
+      onSubmit={(title) => { setRenaming((r) => (r ? { ...r, open: false } : r)); void actions?.rename(renaming.workspace.id, title); }} /> : null}
   </View>;
 }
 
@@ -132,4 +155,5 @@ const styles = StyleSheet.create({
   opening: { opacity: 0.6 },
   surfaceText: { flex: 1, color: colors.inkDim, fontSize: 13 },
   hint: { color: colors.muted, fontSize: 13 },
+  error: { color: colors.red, fontSize: 12 },
 });

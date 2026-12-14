@@ -2,7 +2,8 @@
 // both are listed at once, each under its name; a terminal of the other one
 // opens with one click over the connection it already had (no new socket, none
 // closed), the computers keep their places, a section folds, and the filter
-// covers both. Run `npm run export` in `desktop/`, then
+// covers both, and the other one's workspace renames from its right-click
+// menu over that connection. Run `npm run export` in `desktop/`, then
 // `node e2e/all-computers/verify.mjs` with Playwright's WebKit (or
 // PANECAST_PLAYWRIGHT_MODULE). Screenshots go to `build/all-computers-qa/`.
 import assert from 'node:assert/strict';
@@ -80,13 +81,28 @@ try {
   await page.getByTestId('computer-section-laptop').click();
   await page.getByRole('button', { name: '终端 laptop-1，笔记本', exact: true }).waitFor({ timeout: 30_000 });
 
+  // The other computer's workspace renames from its right-click menu, on that computer, over the same connection.
+  await page.getByText('笔记本项目 1', { exact: true }).click({ button: 'right' });
+  await page.getByRole('menuitem', { name: '重命名…' }).click();
+  const field = page.getByPlaceholder('工作区名称');
+  assert.equal(await field.inputValue(), '笔记本项目 1');
+  await field.fill('笔记本新名字');
+  await page.screenshot({ path: `${artifact}rename-other.png` });
+  await field.press('Enter');
+  await page.getByText('笔记本新名字', { exact: true }).waitFor({ timeout: 30_000 });
+  const renames = await page.evaluate(() => window.panecastFixture.calls.filter((call) => call.method === 'workspace.rename').map(({ machine, params }) => ({ machine, ...params })));
+  assert.deepEqual(renames, [{ machine: 'laptop', workspace_id: 'w-laptop-1', title: '笔记本新名字' }]);
+  assert.deepEqual(await sockets(), ['laptop', 'studio'], 'renaming opened no connection');
+  assert.equal(await closed(), 0);
+  assert.match((await headings())[0], /^工作室 Mac（当前）/, 'and did not switch computers');
+
   // The filter covers every computer.
   await page.getByLabel('筛选侧栏工作区').fill('laptop-1');
   await page.getByRole('button', { name: '终端 studio-1', exact: true }).waitFor({ state: 'detached' });
   await page.getByRole('button', { name: '终端 laptop-1，笔记本', exact: true }).waitFor();
   await page.screenshot({ path: `${artifact}filtered.png` });
   assert.deepEqual(errors, []);
-  console.log(`all computers: both listed, other opened without reconnecting, fold, filter — ok; screenshots in ${artifact}`);
+  console.log(`all computers: both listed, other opened without reconnecting, fold, rename on the other, filter — ok; screenshots in ${artifact}`);
 } finally {
   await browser.close();
   server.close();

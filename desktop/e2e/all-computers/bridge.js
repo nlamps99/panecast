@@ -26,7 +26,8 @@
     const m = machines[machine];
     if (method === 'relay.info') return { backend: 'hub' };
     if (method === 'window.list') return { windows: [{ id: 'window', ref: 'window:1', workspace_count: Object.keys(m.workspaces).length, key: true }] };
-    if (method === 'workspace.list') return { window_id: 'window', workspaces: Object.keys(m.workspaces).map((id, index) => ({ id, title: `${m.title}项目 ${index + 1}`, index })) };
+    if (method === 'workspace.list') return { window_id: 'window', workspaces: Object.keys(m.workspaces).map((id, index) => ({ id, title: m.titles?.[id] ?? `${m.title}项目 ${index + 1}`, index })) };
+    if (method === 'workspace.rename') { m.titles = { ...m.titles, [params.workspace_id]: params.title }; return {}; }
     if (method === 'surface.list') return { surfaces: (m.workspaces[params.workspace_id] ?? []).map((s, index) => ({ id: s, title: `终端 ${s}`, index, type: 'terminal', focused: index === 0 })) };
     if (method === 'surface.subscribe') { setTimeout(() => frame(socket, { type: 'screen.full', surface_id: params.surface_id, rev: 1, rows: [`${m.title}$ 这是 ${params.surface_id}`], cols: 80, rowsCount: 1, cursor: { x: 2, y: 0 } }), 20); return {}; }
     // laptop-1 runs an agent turn; the others have no conversation.
