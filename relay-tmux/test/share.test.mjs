@@ -20,7 +20,7 @@ const conversationBatch = typeof HubSession.prototype.conversationBatch === 'fun
 import { guestText, guestKey, guestPaste } from '../src/hub/guest-session.mjs';
 import { shareConversationBinding } from '../src/hub/share-binding.mjs';
 import { ShareViewports } from '../src/hub/share-viewport.mjs';
-import { addShareTerminal, adoptShareTerminals, decodeShareKey, encodeShareKey, PROMPT_HOOK, shareCLI, shareCommand, shareDirectory, shareSettings, ShareStore, BrokerGuests, validName, withPromptHook } from '../src/hub/share.mjs';
+import { addShareTerminal, adoptShareTerminals, decodeShareKey, encodeShareKey, PROMPT_HOOK, shareCLI, shareCommand, shareDirectory, shareSettings, ShareStore, BrokerGuests, validName, withPromptHook, withShareModel } from '../src/hub/share.mjs';
 import { spawn } from 'node:child_process';
 
 /** A cmux relay with two workspaces of two terminals each. */
@@ -302,6 +302,18 @@ test('a relay that does not know shared windows refuses guests', async (t) => {
   assert.ok(relay.closed('g'));
 });
 
+test('every shared window runs Opus: its Claude, /model, subagents and the owner\'s 空杯', () => {
+  for (const options of [{}, { web: true }, { full: true }, { full: true, tasks: true }]) {
+    const command = shareCommand('/bin/claude', '/s.json', { ...options, sessionId: 'abc' });
+    for (const part of ["--model opus", 'CLAUDECHAT_FORCE_MODEL=opus', 'CLAUDE_CODE_SUBAGENT_MODEL=opus']) assert.ok(command.includes(part), `${part} in ${command}`);
+    assert.ok(!/fable/i.test(command), command);
+  }
+  // A full window may use /model, so it gets the rule inline; a task window has it in its settings file.
+  assert.ok(shareCommand('/bin/claude', '/s.json', { full: true }).includes(`--settings '{"availableModels":["opus"]}'`));
+  assert.deepEqual(shareSettings('/tmp/x').availableModels, ['opus']);
+  assert.deepEqual(withShareModel({ model: 'fable', hooks: {} }), { model: 'fable', hooks: {}, availableModels: ['opus'] });
+});
+
 test('share keys round-trip and reject anything else', () => {
   const key = encodeShareKey({ serverUrl: 'https://broker.example/cmux', relayId: 'mac', deviceId: 'd', token: 't'.repeat(43), name: '论文' });
   assert.match(key, /^pcs1\.[\w-]+$/);
@@ -333,14 +345,15 @@ test('the confined Claude gets none of the owner\'s tokens, keys, ssh agent or c
     assert.equal(status, 0);
     const got = Object.fromEntries(stdout.trim().split('\n').map((line) => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]));
     delete got.LOGNAME; // zsh sets it itself
-    assert.deepEqual(got, { SHELL: '/bin/zsh', HOME: '/Users/q', PATH: '/usr/bin:/bin', LANG: 'zh_CN.UTF-8', TERM: 'xterm-ghostty', CMUX_WORKSPACE_ID: 'w', CMUX_SURFACE_ID: 'surface 1' });
+    assert.deepEqual(got, { SHELL: '/bin/zsh', HOME: '/Users/q', PATH: '/usr/bin:/bin', LANG: 'zh_CN.UTF-8', TERM: 'xterm-ghostty', CMUX_WORKSPACE_ID: 'w', CMUX_SURFACE_ID: 'surface 1',
+      CLAUDECHAT_FORCE_MODEL: 'opus', CLAUDE_CODE_SUBAGENT_MODEL: 'opus' });
   }
   assert.ok(shareCommand('/bin/claude', '/s.json', { full: true }).includes('-u CLAUDECODE'), 'a full-access share keeps the owner\'s environment');
 });
 
 test('a full-access share runs the owner\'s Claude without sandbox, restrictions or prompts', async (t) => {
   const command = shareCommand('/opt/homebrew/bin/claude', '/state/s1/claude-settings.json', { full: true });
-  assert.equal(command, "exec /usr/bin/env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT '/opt/homebrew/bin/claude' --dangerously-skip-permissions");
+  assert.equal(command, "exec /usr/bin/env -u CLAUDECODE -u CLAUDE_CODE_ENTRYPOINT CLAUDECHAT_FORCE_MODEL=opus CLAUDE_CODE_SUBAGENT_MODEL=opus '/opt/homebrew/bin/claude' --model opus --dangerously-skip-permissions --settings '{\"availableModels\":[\"opus\"]}'");
   const home = await realpath(await mkdtemp(join(tmpdir(), 'panecast-home-full-'))); t.after(() => rm(home, { recursive: true, force: true }));
   assert.equal(await shareDirectory(home, 'x', home, { full: true }), home);
 });

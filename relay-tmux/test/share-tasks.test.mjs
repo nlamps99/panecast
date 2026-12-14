@@ -87,7 +87,7 @@ test('the hook appends what Claude passes to the file of its own terminal and pr
 test('a task share starts the owner\'s Claude with the hooks and without questions it cannot ask', () => {
   const command = shareCommand('/bin/claude', '/state/s.json', { full: true, tasks: true, sessionId: 'abc' });
   assert.ok(command.includes("--dangerously-skip-permissions --settings '/state/s.json' --disallowedTools=AskUserQuestion"), command);
-  assert.ok(!shareCommand('/bin/claude', '/state/s.json', { full: true }).includes('--settings'));
+  assert.ok(!shareCommand('/bin/claude', '/state/s.json', { full: true }).includes("'/state/s.json'"), 'a plain full window has no settings file');
   const settings = withTaskHooks(withTaskHooks({ hooks: { Stop: [{ hooks: [{ type: 'command', command: 'mine' }] }] } }, '/e'), '/e');
   assert.deepEqual(Object.keys(settings.hooks).sort(), ['SessionEnd', 'SessionStart', 'Stop', 'UserPromptSubmit']);
   assert.equal(settings.hooks.Stop.length, 2, 'the owner\'s hook stays and ours is there once');

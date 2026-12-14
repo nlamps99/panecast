@@ -29,6 +29,17 @@ export const OPEN_NETWORK_DOMAINS = ['github.com', '*.github.com', '*.githubuser
   'huggingface.co', '*.huggingface.co', '*.hf.co', 'arxiv.org', '*.arxiv.org'];
 /** Services on this computer stay out of reach even when a guest approves a host. */
 export const LOOPBACK_DOMAINS = ['localhost', '127.0.0.1', '[::1]', '0.0.0.0'];
+/**
+ * The one Claude model a shared window runs. Guests spend the owner's plan,
+ * and Fable spends it fastest. The window starts on Opus; /model and
+ * subagents keep to it (availableModels, which Claude Code also takes from
+ * --settings, and CLAUDE_CODE_SUBAGENT_MODEL); and the owner's 空杯
+ * (~/.local/bin/claudechat, pinned to Fable) runs on CLAUDECHAT_FORCE_MODEL.
+ */
+export const SHARE_MODEL = 'opus';
+const MODEL_ENVIRONMENT = [`CLAUDECHAT_FORCE_MODEL=${SHARE_MODEL}`, `CLAUDE_CODE_SUBAGENT_MODEL=${SHARE_MODEL}`];
+/** `settings` that allow only the share's model. */
+export const withShareModel = (settings) => ({ ...settings, availableModels: [SHARE_MODEL] });
 
 
 /** The one string a guest pastes: where the window's computer is and the guest's own credential. */
@@ -161,7 +172,7 @@ export function withPromptHook(settings) {
  * `openNetwork`: common hosts allowed, any other host asks the guest once, this computer's own services refused.
  */
 export function shareSettings(directory, { allowDomains = [], allowRead = [], openNetwork = false } = {}) {
-  return withPromptHook({
+  return withShareModel(withPromptHook({
     // A suggestion accepted with a key could put a ! command into the prompt.
     promptSuggestionEnabled: false,
     permissions: {
@@ -178,7 +189,7 @@ export function shareSettings(directory, { allowDomains = [], allowRead = [], op
         ? { strictAllowlist: false, allowedDomains: [...new Set([...OPEN_NETWORK_DOMAINS, ...allowDomains])], deniedDomains: LOOPBACK_DOMAINS }
         : { strictAllowlist: true, allowedDomains: allowDomains },
     },
-  });
+  }));
 }
 
 const quote = (value) => "'" + String(value).replace(/'/g, "'\\''") + "'";
@@ -209,12 +220,13 @@ const keptEnvironment = () => ['SHELL=/bin/zsh', ...SHARE_ENV.map((name) => `\${
  */
 export function shareCommand(binary, settingsPath, { full = false, web = false, sessionId = null, tasks = false } = {}) {
   // A known session id lets the gateway read the window's history from its record (share-binding.mjs).
-  const session = sessionId ? ['--session-id', quote(sessionId)] : [];
+  const session = [...(sessionId ? ['--session-id', quote(sessionId)] : []), '--model', SHARE_MODEL];
   if (full) {
-    return ['exec', '/usr/bin/env', '-u', 'CLAUDECODE', '-u', 'CLAUDE_CODE_ENTRYPOINT', quote(binary), ...session,
-      '--dangerously-skip-permissions', ...(tasks ? ['--settings', quote(settingsPath), '--disallowedTools=AskUserQuestion'] : [])].join(' ');
+    // A task window's settings file holds the model rule too (taskSettings); any other full window takes it inline.
+    return ['exec', '/usr/bin/env', '-u', 'CLAUDECODE', '-u', 'CLAUDE_CODE_ENTRYPOINT', ...MODEL_ENVIRONMENT, quote(binary), ...session,
+      '--dangerously-skip-permissions', '--settings', quote(tasks ? settingsPath : JSON.stringify(withShareModel({}))), ...(tasks ? ['--disallowedTools=AskUserQuestion'] : [])].join(' ');
   }
-  return ['exec', '/usr/bin/env', '-i', ...keptEnvironment(), quote(binary), ...session,
+  return ['exec', '/usr/bin/env', '-i', ...keptEnvironment(), ...MODEL_ENVIRONMENT, quote(binary), ...session,
     '--restricted', '--disable-slash-commands', '--strict-mcp-config',
     '--tools', quote(web ? `${SHARE_TOOLS},WebFetch` : SHARE_TOOLS), '--settings', quote(settingsPath),
     '--permission-mode', 'acceptEdits', `--allowedTools=${web ? 'Bash,WebFetch' : 'Bash'}`].join(' ');
@@ -247,6 +259,8 @@ export function validName(name) {
 
 /** Where a confined share keeps its Claude settings, outside the shared directory. */
 export const shareSettingsPath = (config, share) => join(sharesDirectory(config), share.id, 'claude-settings.json');
+/** A task share's Claude settings: the hooks that report its turns, and the share's model. */
+const taskSettings = (config, share) => withShareModel(taskWindowSettings(taskEventsDirectory(config, share)));
 
 /**
  * The command for another terminal in a share's workspace: the same Claude,
@@ -260,6 +274,8 @@ export async function shareTerminalCommand(config, share, sessionId) {
     try { await stat(settingsPath); }
     catch { throw new Error('这个分享的 Claude 设置文件不见了，请在电脑上运行 panecast share reopen 重新打开'); }
   }
+  // Task shares made before the model rule get it in their next window.
+  if (tasks) await writeJSON(settingsPath, taskSettings(config, share));
   return `/bin/zsh -lc ${quote(shareCommand(await claudeBinary(), settingsPath, { full, web: share.network === 'open', sessionId, tasks }))}`;
 }
 
@@ -435,7 +451,7 @@ export async function shareCLI(args, configPath) {
     const id = newId();
     const settingsPath = join(sharesDirectory(config), id, 'claude-settings.json');
     if (!full) await writeJSON(settingsPath, shareSettings(directory, { allowDomains: flagValues(args, '--allow-domain'), allowRead: flagValues(args, '--allow-read').map((path) => resolve(path)), openNetwork: web }));
-    if (tasks) await writeJSON(settingsPath, taskWindowSettings(taskEventsDirectory(config, { id })));
+    if (tasks) await writeJSON(settingsPath, taskSettings(config, { id }));
     const sessionId = randomUUID();
     const target = await openShareWindow(config, { name, directory, settingsPath, sourceId: flag(args, '--source'), full, web, sessionId, tasks });
     const createdAt = new Date().toISOString();
@@ -463,11 +479,11 @@ export async function shareCLI(args, configPath) {
   if (action === 'reopen') {
     const { shares, share } = await store.find(args[1]);
     if (share.revoked_at) throw new Error('这个分享已停止');
-    // Same sandbox and network choices; the prompt hook added for windows made before it.
+    // Same sandbox and network choices; the prompt hook and the model rule added for windows made before them.
     const full = share.full === true;
     const settingsPath = shareSettingsPath(config, share);
-    if (!full) await writeJSON(settingsPath, withPromptHook(JSON.parse(await readFile(settingsPath, 'utf8'))));
-    if (share.tasks === true) await writeJSON(settingsPath, taskWindowSettings(taskEventsDirectory(config, share)));
+    if (!full) await writeJSON(settingsPath, withShareModel(withPromptHook(JSON.parse(await readFile(settingsPath, 'utf8')))));
+    if (share.tasks === true) await writeJSON(settingsPath, taskSettings(config, share));
     // A fresh conversation, as before; its new session id replaces the old one.
     const sessionId = randomUUID();
     const target = await openShareWindow(config, { name: share.name, directory: share.directory, settingsPath, sourceId: share.source_id, full, web: share.network === 'open', sessionId, tasks: share.tasks === true });
