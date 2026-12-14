@@ -244,8 +244,9 @@ export class WorkspaceStore {
         if (generation !== this.generation) return;
       }
       const { workspaces } = listing;
+      const listedWindow = listing.windowId ?? selectedWindowId;
       const lists = await mapLimit(workspaces, SURFACE_LIST_CONCURRENCY,
-        (workspace) => listSurfaces(this.channel, workspace.id).catch(() => null));
+        (workspace) => listSurfaces(this.channel, workspace.id, listedWindow).catch(() => null));
       if (generation !== this.generation) return;
       // A terminal list that could not be read is unknown, not empty: keep the
       // last one seen instead of showing 0 terminals, and read it again soon.
@@ -315,7 +316,7 @@ export class WorkspaceStore {
         if (window.id === this.state.selectedWindowId || Date.now() - (this.snapshots.get(window.id)?.at ?? 0) < 30_000) continue;
         const listing = await listWorkspacesIn(channel, window.id);
         const surfaces: Record<string, readonly SurfaceInfo[]> = {};
-        for (const workspace of listing.workspaces) surfaces[workspace.id] = await listSurfaces(channel, workspace.id);
+        for (const workspace of listing.workspaces) surfaces[workspace.id] = await listSurfaces(channel, workspace.id, listing.windowId ?? window.id);
         if (this.disposed || !this.channel.isOpen || !this.state.windows.some(item => item.id === window.id)) break;
         // A foreground refresh owns its window if the user selected it meanwhile.
         if (window.id === this.state.selectedWindowId) continue;

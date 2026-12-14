@@ -97,8 +97,13 @@ function parseWorkspaces(result: unknown): WorkspaceInfo[] {
     .sort((a, b) => a.index - b.index);
 }
 
-export async function listSurfaces(channel: RpcChannel, workspaceId: string): Promise<SurfaceInfo[]> {
-  const result = await channel.call('surface.list', { workspace_id: workspaceId });
+/**
+ * A workspace's terminals. `windowId` is the window its workspace list came
+ * from: cmux looks workspaces up in one window, so without it a workspace in
+ * a window other than the key one may not be found.
+ */
+export async function listSurfaces(channel: RpcChannel, workspaceId: string, windowId?: string | null): Promise<SurfaceInfo[]> {
+  const result = await channel.call('surface.list', windowId ? { workspace_id: workspaceId, window_id: windowId } : { workspace_id: workspaceId });
   const raw = arrayField(result, 'surfaces');
   return raw
     .map((item, position): SurfaceInfo | null => {

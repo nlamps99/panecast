@@ -482,6 +482,20 @@ describe('WorkspaceStore terminal lists', () => {
     store.dispose();
   });
 
+  it('asks for terminals in the window the workspaces were listed from', async () => {
+    const channel = new CmuxChannel();
+    const store = new WorkspaceStore(channel, 'win-a');
+    await store.refresh();
+    expect(channel.listed('surface.list')).toEqual([{ workspace_id: 'a1', window_id: 'win-a' }, { workspace_id: 'a2', window_id: 'win-a' }]);
+
+    const old = new CmuxChannel();
+    old.supportsWindows = false; old.reportsWindowId = false;
+    const unscoped = new WorkspaceStore(old);
+    await unscoped.refresh();
+    expect(old.listed('surface.list')).toEqual([{ workspace_id: 'b1' }]);
+    store.dispose(); unscoped.dispose();
+  });
+
   it(`reads at most ${SURFACE_LIST_CONCURRENCY} terminal lists at once, in workspace order`, async () => {
     const channel = new CmuxChannel();
     channel.windows[0].workspaces = Array.from({ length: 9 }, (_, i) => ({ id: `w${i}`, title: `W${i}` }));
