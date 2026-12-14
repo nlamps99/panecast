@@ -3,6 +3,7 @@ import { SnapshotCache } from './snapshotCache';
 import { cacheStorage } from './cacheStorage';
 import { describeError, type RpcChannel } from './terminalSession';
 import {
+  isTerminalSurface,
   listSurfaces,
   listWindows,
   listWorkspacesIn,
@@ -292,8 +293,8 @@ export class WorkspaceStore {
   /** Include other cmux windows without selecting them or discarding the visible list. */
   activityTargets() {
     const targets = [...this.snapshots].flatMap(([windowId, snapshot]) => snapshot.workspaces.flatMap(workspace =>
-      (snapshot.surfaces[workspace.id] ?? []).map(surface => ({ workspaceId: workspace.id, surfaceId: surface.id, title: surface.title, workspaceTitle: workspace.title, windowId }))));
-    const current = this.state.workspaces.flatMap(workspace => (this.state.surfaces[workspace.id] ?? []).map(surface => ({
+      (snapshot.surfaces[workspace.id] ?? []).filter(isTerminalSurface).map(surface => ({ workspaceId: workspace.id, surfaceId: surface.id, title: surface.title, workspaceTitle: workspace.title, windowId }))));
+    const current = this.state.workspaces.flatMap(workspace => (this.state.surfaces[workspace.id] ?? []).filter(isTerminalSurface).map(surface => ({
       workspaceId: workspace.id, surfaceId: surface.id, title: surface.title, workspaceTitle: workspace.title, windowId: this.state.selectedWindowId,
     })));
     return [...targets, ...current];

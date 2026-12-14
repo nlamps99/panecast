@@ -6,6 +6,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SourceStore, type AgentRequest, type SourceInfo } from '../../session/sourceStore';
 import { agentTimeline, type AgentTimelineRow } from '../../session/agentTimeline';
 import { AgentMessage, AgentToolsSummary } from '../../ui/AgentConversationItem';
+import { ImageLightboxModal, TerminalImageContext, type LightboxTarget, type TerminalImageContextValue } from '../../ui/RemoteImage';
+import { fileName } from '../../session/filePreview';
 import { useConnectionStatus, useMachine, useStore } from '../../state/hooks';
 import { ComputerBar } from '../../ui/ComputerBar';
 import { DialogModal, NameDialog } from '../../ui/NameDialog';
@@ -138,12 +140,37 @@ function Conversation({ source, store, connected }: { source: SourceInfo; store:
   useEffect(() => () => { if (followTimer.current) clearTimeout(followTimer.current); }, []);
   const [archiveOpen, setArchiveOpen] = useState(false);
   const [renameOpen, setRenameOpen] = useState(false);
+  const [lightbox, setLightbox] = useState<LightboxTarget | null>(null);
   const [expandedTools, setExpandedTools] = useState<ReadonlySet<string>>(() => new Set());
   const active = state.activeTurnId;
   const liveControl = source.capabilities.control && state.thread?.live !== false;
   const canControl = connected && source.status === 'online' && liveControl && state.threadVerified && !state.busy && !state.loading;
   const rows = useMemo(() => agentTimeline(state.turns, expandedTools, active).reverse(), [state.turns, expandedTools, active]);
+  const workspacesState = useStore(machine.workspaces);
+  const sessionState = useStore(machine.session);
+  const firstFallbackTarget = (() => {
+    for (const ws of workspacesState.workspaces) {
+      const first = (workspacesState.surfaces[ws.id] ?? [])[0];
+      if (first) return { workspaceId: ws.id, surfaceId: first.id };
+    }
+    return null;
+  })();
+  const imageTarget = state.thread?.originalTerminal
+    ? { workspaceId: state.thread.originalTerminal.workspaceId, surfaceId: state.thread.originalTerminal.surfaceId }
+    : sessionState.target ?? firstFallbackTarget;
+  const imageContext: TerminalImageContextValue | null = imageTarget ? {
+    channel: machine.channel,
+    target: imageTarget,
+    fallbackSurfaceId: imageTarget.surfaceId,
+    windowId: workspacesState.selectedWindowId,
+    shared: Boolean(machine.computer?.share),
+    connected,
+    openPath: (path, label) => setLightbox({ kind: 'path', path, label: label ?? fileName(path) }),
+    openUri: (uri, label) => setLightbox({ kind: 'uri', uri, label: label ?? '图片' }),
+    openSnapshot: (label) => setLightbox({ kind: 'snapshot', label: label ?? '电脑画面' }),
+  } : null;
   return (
+    <TerminalImageContext.Provider value={imageContext}>
     <View style={styles.conversation}>
       <Text style={styles.cardTitle}>{state.thread?.name}</Text>
       <Text style={styles.meta} numberOfLines={2}>{state.thread?.cwd}</Text>
@@ -218,7 +245,17 @@ function Conversation({ source, store, connected }: { source: SourceInfo; store:
       <DialogModal visible={archiveOpen} placement="bottom" onDismiss={() => setArchiveOpen(false)}>
         <View style={styles.card}><Text style={styles.cardTitle}>归档这个会话？</Text><Text style={styles.help}>归档后可以在电脑上的 Codex 历史中找回。</Text><View style={styles.row}><Button label="取消" onPress={() => setArchiveOpen(false)} /><Button label="归档" disabled={!canControl} onPress={() => { setArchiveOpen(false); void store.action('agent.archive'); }} /></View></View>
       </DialogModal>
+      <ImageLightboxModal
+        request={lightbox}
+        channel={machine.channel}
+        target={imageTarget}
+        fallbackSurfaceId={imageTarget?.surfaceId ?? null}
+        windowId={workspacesState.selectedWindowId}
+        shared={Boolean(machine.computer?.share)}
+        onClose={() => setLightbox(null)}
+      />
     </View>
+    </TerminalImageContext.Provider>
   );
 }
 

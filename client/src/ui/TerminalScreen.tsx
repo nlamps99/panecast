@@ -8,7 +8,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { TerminalInputHandle } from '../../modules/terminal-input';
 import { HostStatusStore } from '../session/hostStatus';
 import { SurfaceActions } from '../session/surfaceActions';
-import { canCloseTerminal, pickDefaultTarget } from '../session/surfaces';
+import { canCloseTerminal, isTerminalSurface, pickDefaultTarget, surfaceKindBadge } from '../session/surfaces';
 import { requestTerminalClose } from '../session/closeRequests';
 import { actionErrorText, workspaceActionsFor } from '../session/workspaceActions';
 import { describeError } from '../session/terminalSession';
@@ -40,6 +40,7 @@ import { Sheet, SheetRow, useSheet } from './Sheet';
 import { terminalColumns, TerminalView, type TerminalViewHandle } from './TerminalView';
 import { TerminalChatView } from './TerminalChatView';
 import { TerminalCleanView } from './TerminalCleanView';
+import { CmuxSurfacePreview, ImageLightboxModal, TerminalImageContext, type LightboxTarget, type TerminalImageContextValue } from './RemoteImage';
 import { colors, fonts } from './theme';
 import { useKeyboardVisible } from './useKeyboardVisible';
 import { WorkspaceSidebar } from './WorkspaceSidebar';
@@ -93,7 +94,7 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
   const { channel, session } = machine;
   const status = useConnectionStatus(channel);
   const state = useStore(session);
-  const { workspaces, surfaces, known } = useStore(machine.workspaces);
+  const { workspaces, surfaces, known, selectedWindowId } = useStore(machine.workspaces);
   const { fontSize, inputMode, desktopInputMode, terminalWrap, desktopTerminalWrap, desktopFilesPanel, desktopFilesWidth } = usePrefs();
   // 对话/终端 is each terminal's own; one never switched shows the saved default.
   const [terminalPresentation, setTerminalPresentation] = useTerminalPresentation(machine.computer?.id ?? 'demo', state.target?.surfaceId);
@@ -115,6 +116,7 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
   const [targetError, setTargetError] = useState<string | null>(null);
   const [pickAttempt, setPickAttempt] = useState(0);
   const [projectOpen, setProjectOpen] = useState(false);
+  const [lightbox, setLightbox] = useState<LightboxTarget | null>(null);
   // 文件夹同步 (Mac app): the button right of 文件 and its panel.
   const [syncOpen, setSyncOpen] = useState(false);
   const syncAvailable = useMemo(() => folderSyncAvailable(), []);
@@ -168,10 +170,6 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
     sharedFiles.start();
     return () => sharedFiles.stop();
   }, [sharedFiles, terminalActive]);
-  useEffect(() => {
-    if (terminalActive && chat) conversation.start(); else conversation.stop();
-    return () => conversation.stop();
-  }, [conversation, terminalActive, chat]);
 
   // Battery: read on focus, then every minute until the tab loses focus.
   useFocusEffect(
@@ -257,17 +255,38 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
 
   const siblings = target ? (surfaces[target.workspaceId] ?? known.surfaces[target.workspaceId] ?? []) : [];
   const surface = siblings.find((s) => s.id === target?.surfaceId);
+  const nonTerminal = Boolean(surface && !isTerminalSurface(surface));
+  const fallbackSurfaceId = nonTerminal ? siblings.find(isTerminalSurface)?.id ?? target?.surfaceId ?? null : target?.surfaceId ?? null;
+  useEffect(() => {
+    if (nonTerminal) session.cancelNonTerminalSubscription();
+  }, [nonTerminal, session]);
+  useEffect(() => {
+    if (terminalActive && chat && !nonTerminal) conversation.start(); else conversation.stop();
+    return () => conversation.stop();
+  }, [conversation, terminalActive, chat, nonTerminal]);
+  const defaultSnapshotLabel = surface?.title ?? workspace?.title ?? '电脑画面';
+  const imageContext: TerminalImageContextValue = {
+    channel,
+    target: target ?? null,
+    fallbackSurfaceId,
+    windowId: selectedWindowId,
+    shared,
+    connected: isOpen,
+    openPath: (path, label) => setLightbox({ kind: 'path', path, label: label ?? fileName(path) }),
+    openUri: (uri, label) => setLightbox({ kind: 'uri', uri, label: label ?? '图片' }),
+    openSnapshot: (label) => setLightbox({ kind: 'snapshot', label: label ?? defaultSnapshotLabel }),
+  };
   const placeholder = terminalPlaceholder({ status, hasTarget: Boolean(target), subscription: state.subscription, subscriptionError: state.subscriptionError, targetError, guest: isGuest(machine) });
   // With nothing on screen the message and its button sit in the middle of
   // the terminal; the banner would only repeat them.
-  const emptyTerminal = !chat && state.screen.rows.length === 0 && !state.browse;
+  const emptyTerminal = !nonTerminal && !chat && state.screen.rows.length === 0 && !state.browse;
   const guest = isGuest(machine);
   const statusProblem = statusBanner(status, guest);
   // Disconnected with a screen showing: say how old it is, so it is not taken
   // for live output (after a moment, so a brief reconnect does not flash it).
   const offlineSettled = useOfflineFor(status.state === 'open');
-  const stale = machine.mode === 'demo' ? null : staleScreenNotice({ status, hasScreen: !chat && state.screen.rows.length > 0, screenAt: state.screenAt, settled: offlineSettled });
-  const banner = stale?.text ?? statusProblem ?? (emptyTerminal ? null : state.subscriptionError ?? targetError);
+  const stale = machine.mode === 'demo' || nonTerminal ? null : staleScreenNotice({ status, hasScreen: !chat && state.screen.rows.length > 0, screenAt: state.screenAt, settled: offlineSettled });
+  const banner = stale?.text ?? statusProblem ?? (emptyTerminal || nonTerminal ? null : state.subscriptionError ?? targetError);
   const fix = stale ? stale.action : banner ? bannerAction({ status, subscription: state.subscription, subscriptionError: state.subscriptionError, targetError }) : null;
   // One button for one fix: an empty terminal already shows it in the middle.
   const bannerFix = fix && !(emptyTerminal && placeholder.action === fix) ? fix : null;
@@ -335,6 +354,7 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
         accessibilityHint={closable ? '长按可以关闭这个终端' : undefined}
       >
         <TerminalActivityBadge activity={itemActivity} attention={selected ? undefined : itemMark} color={selected ? colors.green : colors.muted} />
+        {surfaceKindBadge(item) ? <Text style={[styles.fileTabKind, { color: colors.magenta }]} numberOfLines={1}>{surfaceKindBadge(item)}</Text> : null}
         <Text style={[styles.chipText, selected && styles.chipTextSelected]} numberOfLines={1}>
           {item.title}
         </Text>
@@ -433,7 +453,19 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
         </Pressable> : null}
       </View> : null}
       <View style={[styles.terminal, side]}>
-        {clean ? <TerminalCleanView store={conversation} session={session} connected={isOpen} readOnly={readOnly} active={terminalActive} onShowTerminal={() => setTerminalPresentation('terminal')} />
+        {nonTerminal && surface && target ? (
+          <CmuxSurfacePreview
+            key={`${machine.computer?.id ?? 'demo'}:${target.workspaceId}:${surface.id}`}
+            surface={surface}
+            channel={channel}
+            target={target}
+            fallbackSurfaceId={fallbackSurfaceId}
+            windowId={selectedWindowId}
+            shared={shared}
+            connected={isOpen}
+            onOpenLightbox={setLightbox}
+          />
+        ) : clean ? <TerminalCleanView store={conversation} session={session} connected={isOpen} readOnly={readOnly} active={terminalActive} onShowTerminal={() => setTerminalPresentation('terminal')} />
         : chat ? <TerminalChatView store={conversation} session={session} connected={isOpen} readOnly={readOnly} active={terminalActive} onShowTerminal={() => setTerminalPresentation('terminal')} /> : <TerminalView
           ref={terminalView}
           compact={compact}
@@ -454,12 +486,12 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
           }}
         />}
       </View>
-      <View style={[styles.bottom, side, { paddingBottom: keyboardVisible ? 0 : Math.max(insets.bottom - 10, 0) }]}>
+      {nonTerminal ? null : <View style={[styles.bottom, side, { paddingBottom: keyboardVisible ? 0 : Math.max(insets.bottom - 10, 0) }]}>
         {readOnly ? <Text style={[styles.readOnly, landscape && styles.landscapeReadOnly]}>这个来源只允许读取</Text> : null}
         {sharedFiles && target ? <SharedFilesBar store={sharedFiles} onShowAll={() => desktopShell ? setPrefs({ desktopFilesPanel: true }) : setFilesOpen(true)} /> : null}
         <InputBar key={`${machine.computer?.id ?? 'demo'}:${target?.workspaceId}:${target?.surfaceId}:${terminalPresentation}:${desktop ? desktopInputMode : inputMode}`} session={session} disabled={!target || readOnly} error={state.input.error} inputRef={inputRef}
           presentation={chat ? 'chat' : 'terminal'} onSubmitLine={chat ? text => conversation.send(text) : undefined} compactHeight={landscape} />
-      </View>
+      </View>}
   </>;
 
   return (
@@ -493,7 +525,7 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
               </Text>
             </View>
           </View>}
-          {compact ? <View style={styles.segment} accessibilityRole="tablist">{presentationTabs}</View> : null}
+          {compact && !nonTerminal ? <View style={styles.segment} accessibilityRole="tablist">{presentationTabs}</View> : null}
           {!compact && target ? <Pressable onPress={showFiles} style={styles.back} accessibilityRole="button" accessibilityLabel={shared ? '查看分享目录里的文件' : '查看项目文件与 Git 改动'}><Text style={{ color: colors.blue, fontSize: 13 }}>文件</Text></Pressable> : null}
           {showBattery || machine.mode === 'demo' ? (
             <View style={[styles.badges, compact && styles.compactBadges]}>
@@ -519,10 +551,11 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
         ) : null}
         {target && workspaceActionState.error?.workspaceId === target.workspaceId ? <Text style={styles.actionError}>{actionErrorText(workspaceActionState.error)}</Text> : null}
       </View>}
-      {!compact && !desktopShell ? <View style={[styles.presentation, side]} accessibilityRole="tablist">
+      {!compact && !desktopShell && !nonTerminal ? <View style={[styles.presentation, side]} accessibilityRole="tablist">
         {presentationTabs}
         {chat ? <Text style={styles.chatHint} numberOfLines={1}>直接发送到当前终端</Text> : null}
       </View> : null}
+      <TerminalImageContext.Provider value={imageContext}>
       {desktopShell ? <View style={styles.desktopBody}>
         <View style={styles.desktopMain}>
           {/* Drops go to the terminal only: a file tab on screen covers it. */}
@@ -535,9 +568,19 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
           onPreview={(file) => { if (fileTabs && files) fileTabs.open(file, files.tree.source); }}
           onKeep={(file) => { if (fileTabs && files) fileTabs.open(file, files.tree.source, { pin: true }); }} /> : null}
       </View> : mainColumn}
+      </TerminalImageContext.Provider>
+      <ImageLightboxModal
+        request={lightbox}
+        channel={channel}
+        target={target ?? null}
+        fallbackSurfaceId={fallbackSurfaceId}
+        windowId={selectedWindowId}
+        shared={shared}
+        onClose={() => setLightbox(null)}
+      />
       {sharedFiles ? <SharedFilesSheet store={sharedFiles} visible={filesOpen} onClose={() => setFilesOpen(false)} /> : null}
       {syncOpen && machine.computer ? <FolderSyncPanel computer={machine.computer} channel={channel} target={target ?? null} onClose={() => { setSyncOpen(false); refocusSoon(); }} /> : null}
-      {projectOpen && target ? <ProjectBrowser key={`${machine.computer?.id}:${target.surfaceId}`} target={target} channel={channel} onClose={() => setProjectOpen(false)} /> : null}
+      {projectOpen && target ? <ProjectBrowser key={`${machine.computer?.id}:${fallbackSurfaceId ?? target.surfaceId}`} target={{ workspaceId: target.workspaceId, surfaceId: fallbackSurfaceId ?? target.surfaceId }} channel={channel} onClose={() => setProjectOpen(false)} /> : null}
       {tabMenu.element}
       {terminalRename.element}
       {compact ? <Sheet visible={menu.visible} title="终端" onClose={() => menu.close()} onClosed={menu.onClosed}>
@@ -546,8 +589,9 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
             accessibilityLabel={`切换到终端 ${item.title}`}
             onPress={() => menu.close(() => { actions.clearError(); session.setTarget({ workspaceId: target.workspaceId, surfaceId: item.id }); })} />
         )) : null}
-        {target ? <SheetRow title={shared ? '分享目录里的文件' : '项目文件与 Git 改动'} detail={shared ? '只含分享目录，点文件取回到手机' : '终端所在目录，点文件取回到手机；Git 改动'} divided={landscape && siblings.length > 1} onPress={() => menu.close(showFiles)} /> : null}
-        {!chat ? <>
+        {target ? <SheetRow title={shared ? '分享目录里的文件' : '项目文件与 Git 改动'} detail={shared ? '只含分享目录，点文件取回到手机' : '终端所在目录，点图片或文本直接预览；Git 改动'} divided={landscape && siblings.length > 1} onPress={() => menu.close(showFiles)} /> : null}
+        {target && !shared ? <SheetRow title="查看电脑画面（终端图片）" detail="截取当前 cmux 窗口，查看 imgcat / Kitty 内联图片" divided onPress={() => menu.close(() => setLightbox({ kind: 'snapshot', label: surface?.title ?? workspace?.title ?? '电脑画面' }))} /> : null}
+        {!chat && !nonTerminal ? <>
           <SheetRow icon="search" title="搜索 · 复制输出" divided={Boolean(target)} accessibilityLabel="搜索和复制终端输出" onPress={() => menu.close(() => terminalView.current?.openTools())} />
           <SheetRow title="自动折行" detail={terminalWrap ? '按手机宽度折行，续行与上一行的正文对齐' : '保留电脑上的原始列宽，左右滑动查看'}
             accessibilityLabel={`自动折行：${terminalWrap ? '开' : '关'}`} selected={terminalWrap} onPress={() => setPrefs({ terminalWrap: !terminalWrap })}

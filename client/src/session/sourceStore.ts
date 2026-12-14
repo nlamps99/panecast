@@ -13,7 +13,9 @@ export type SourceInfo = {
 export type AgentProject = { id: string; name: string; cwd: string };
 export type AgentThread = { id: string; name: string; cwd: string; status?: { type: string }; updatedAt?: number; live?: boolean;
   writerState?: 'other_process'; originalTerminal?: { workspaceId: string; surfaceId: string; sourceName: string } };
+export type AgentImage = { path?: string; uri?: string; mimeType?: string };
 export type AgentItem = { id: string; type: string; clientId?: string; text?: string; content?: { type: string; text?: string }[];
+  images?: AgentImage[];
   command?: string; aggregatedOutput?: string; status?: string; changes?: { path: string; diff?: string }[]; server?: string; tool?: string; truncated?: boolean;
   sequence?: number; updatedSequence?: number; timestamp?: number };
 export type AgentTurn = { id: string; status: string; items: AgentItem[]; error?: { message?: string }; omittedItems?: number };

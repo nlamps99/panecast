@@ -21,7 +21,23 @@ export function canCloseTerminal(workspace: { access?: Access } | null | undefin
 }
 
 export type WorkspaceInfo = { id: string; title: string; index: number; selected: boolean; sourceId?: string; access?: Access };
-export type SurfaceInfo = { id: string; title: string; index: number; focused: boolean; type: string };
+export type SurfaceInfo = { id: string; title: string; index: number; focused: boolean; type: string; filePath?: string };
+
+export function isTerminalSurface(surface: { type?: string } | null | undefined): boolean {
+  return !surface?.type || surface.type === 'terminal';
+}
+
+const IMAGE_PREVIEW_EXT = /\.(png|jpe?g|gif|webp|heic|heif|bmp|ico|avif)$/i;
+
+/** Short badge for non-terminal cmux panels (`filepreview`, `markdown`). */
+export function surfaceKindBadge(surface: { type?: string; title?: string; filePath?: string } | null | undefined): string | null {
+  if (!surface || isTerminalSurface(surface)) return null;
+  if (surface.type === 'markdown') return '文档';
+  if (surface.type === 'filepreview') {
+    return IMAGE_PREVIEW_EXT.test(surface.filePath ?? surface.title ?? '') ? '图片' : '预览';
+  }
+  return '面板';
+}
 /** A cmux window. `key` is cmux's key (frontmost) window. */
 export type WindowInfo = { id: string; ref: string; index: number; workspaceCount: number | null; key: boolean; sourceId?: string; access?: Access };
 /** One window's workspaces; `windowId` is the window cmux says it listed, when it says. */
@@ -110,15 +126,19 @@ export async function listSurfaces(channel: RpcChannel, workspaceId: string, win
       if (!isObject(item)) return null;
       const id = stringField(item, 'id') ?? stringField(item, 'surface_id');
       if (!id) return null;
+      const rawType = (stringField(item, 'type') ?? 'terminal').toLowerCase();
+      const type = rawType === 'file_preview' || rawType === 'filepreview' ? 'filepreview' : rawType;
+      const filePath = stringField(item, 'file_path');
       return {
         id,
         title: stringField(item, 'title') ?? id,
         index: numberField(item, 'index') ?? position,
         focused: item.focused === true,
-        type: stringField(item, 'type') ?? 'terminal',
+        type,
+        ...(filePath ? { filePath } : {}),
       };
     })
-    .filter((s): s is SurfaceInfo => s !== null && s.type === 'terminal')
+    .filter((s): s is SurfaceInfo => s !== null && (s.type === 'terminal' || s.type === 'filepreview' || s.type === 'markdown'))
     .sort((a, b) => a.index - b.index);
 }
 
@@ -128,7 +148,10 @@ export async function pickDefaultTarget(channel: RpcChannel): Promise<SurfaceTar
   const ordered = [...workspaces.filter((w) => w.selected), ...workspaces.filter((w) => !w.selected)];
   for (const workspace of ordered) {
     const surfaces = await listSurfaces(channel, workspace.id);
-    const surface = surfaces.find((s) => s.focused) ?? surfaces[0];
+    const surface = surfaces.find((s) => s.focused && isTerminalSurface(s))
+      ?? surfaces.find((s) => s.focused)
+      ?? surfaces.find(isTerminalSurface)
+      ?? surfaces[0];
     if (surface) return { workspaceId: workspace.id, surfaceId: surface.id };
   }
   return null;

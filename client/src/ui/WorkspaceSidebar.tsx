@@ -5,7 +5,7 @@ import { useAppState, useConnectionStatus, useMachine, useStore, useWatchedInbox
 import { confirmClose } from '../platform/confirm';
 import { desktopBridge } from '../platform/desktop';
 import { requestTerminalClose, requestWorkspaceClose } from '../session/closeRequests';
-import { canCloseTerminal, canManage, windowLabel, type WorkspaceInfo } from '../session/surfaces';
+import { canCloseTerminal, canManage, surfaceKindBadge, windowLabel, type WorkspaceInfo } from '../session/surfaces';
 import { SurfaceActions } from '../session/surfaceActions';
 import { actionErrorText, workspaceActionsFor } from '../session/workspaceActions';
 import { describeError } from '../session/terminalSession';
@@ -163,6 +163,7 @@ export function WorkspaceSidebar() {
                 accessibilityRole="button" accessibilityLabel={surface.title} accessibilityState={{ selected }}
                 accessibilityValue={attentionText(mark, surfaceActivity?.status === 'running') ? { text: attentionText(mark, surfaceActivity?.status === 'running') } : undefined}>
                 <TerminalActivityBadge activity={surfaceActivity} attention={mark} />
+                {surfaceKindBadge(surface) ? <Text style={{ color: colors.magenta, fontSize: 10, fontWeight: '700' }}>{surfaceKindBadge(surface)}</Text> : null}
                 <Text numberOfLines={2} style={styles.surfaceText}>{surface.title}</Text>
               </Pressable>
               <CloseButton label={`关闭终端 ${surface.title}`} disabled={!connected || !canCloseTerminal(workspace, list.length) || busy(workspace.id)}

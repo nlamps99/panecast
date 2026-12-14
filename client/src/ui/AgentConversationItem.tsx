@@ -6,6 +6,7 @@ import { useAppearance } from '../state/appearance';
 import { itemText, type AgentItem } from '../session/sourceStore';
 import { colors, fonts } from './theme';
 import { PATH_TEXT_DATA } from '../input/terminalCopy';
+import { ConversationImages, useTerminalImages } from './RemoteImage';
 
 const RUNNING = new Set(['inProgress', 'in_progress', 'running']);
 const FAILED = new Set(['failed', 'error']);
@@ -41,17 +42,21 @@ export const AgentToolsSummary = memo(function AgentToolsSummary({ group, onTogg
 export const AgentMessage = memo(function AgentMessage({ item, agentLabel = 'Codex', bubble = false }: { item: AgentItem; agentLabel?: string; bubble?: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const { chatScale } = useAppearance();
+  const imageCtx = useTerminalImages();
   const content = itemText(item);
-  if (!content) return null;
+  const hasImages = Boolean(item.images?.length);
+  if (!content && !hasImages) return null;
   const code = ['commandExecution', 'fileChange', 'toolExecution'].includes(item.type);
   const limit = code ? 1200 : 4000;
   const label = item.type === 'userMessage' ? '你' : item.type === 'agentMessage' ? agentLabel : item.type === 'fileChange' ? '文件修改' : item.type === 'commandExecution' ? '命令' : item.type === 'toolExecution' ? item.tool || '工具' : item.type === 'mcpToolCall' ? '外部工具' : '计划';
+  const hidePlaceholderText = Boolean(imageCtx && hasImages && content.trim() === '[图片]');
   return <View style={[styles.message, item.type === 'userMessage' && styles.userMessage, bubble && styles.bubble, bubble && item.type === 'userMessage' && styles.userBubble]}>
     <View style={styles.summaryRow}>
       <Text style={styles.meta}>{label}</Text>
       {FAILED.has(item.status ?? '') ? <Text style={[styles.meta, styles.failed]}>失败</Text> : RUNNING.has(item.status ?? '') ? <Text style={[styles.meta, styles.running]}>进行中</Text> : null}
     </View>
-    <Text testID={`codex-item-${item.id}`} selectable style={[styles.messageText, code && styles.code, scaled(chatScale, code)]} {...PATH_TEXT_DATA}>{expanded ? content : content.slice(0, limit)}</Text>
+    {!hidePlaceholderText && content ? <Text testID={`codex-item-${item.id}`} selectable style={[styles.messageText, code && styles.code, scaled(chatScale, code)]} {...PATH_TEXT_DATA}>{expanded ? content : content.slice(0, limit)}</Text> : null}
+    <View testID={hidePlaceholderText ? `codex-item-${item.id}` : undefined}><ConversationImages text={content} images={item.images} /></View>
     {content.length > limit ? <Pressable onPress={() => setExpanded(!expanded)} style={styles.contentToggle} accessibilityRole="button" accessibilityState={{ expanded }}><Text style={styles.toggle}>{expanded ? '收起内容' : '展开内容'}</Text></Pressable> : null}
     {item.truncated ? <Text style={styles.meta}>内容过长，已保留片段；完整记录可在电脑查看。</Text> : null}
   </View>;

@@ -22,7 +22,7 @@ import { createComputerChannel, PairingError, registerComputer, sharedWindow, ty
 import { loadComputers, saveComputers, storageSupported } from './pairingStorage';
 import { getPrefs } from './prefs';
 import { sessionMemory, surfaceMemoryKey } from './sessionMemory';
-import { listSurfaces } from '../session/surfaces';
+import { isTerminalSurface, listSurfaces } from '../session/surfaces';
 import { RpcCallError } from '../protocol/connection';
 import { AccountError, accountRequest, accountServer, type AccountComputer, type AccountSession } from '../account/api';
 import { loadAccount, saveAccount, signIn } from '../account/store';
@@ -571,16 +571,21 @@ export class AppStore {
     const desktop = desktopBridge() !== null;
     const cached = computer ? terminalCaches(computer.id, desktop ? undefined : PHONE_CACHE_LIMITS) : undefined;
     const terminalRepository = cached ? new TerminalRepository(channel, cached.heads) : undefined;
+    const workspaces = new WorkspaceStore(channel, memory?.windowId ?? null, terminalRepository && computer ? {
+      computerId: computer.id, background: (method, params) => terminalRepository.background(method, params),
+    } : {});
     const session = new TerminalSession(channel, { liveLines: getPrefs().historyLines, log,
       screenCache: cached?.screens,
+      canSubscribe: (t) => {
+        const s = workspaces.getState();
+        const found = (s.surfaces[t.workspaceId] ?? s.known.surfaces[t.workspaceId] ?? []).find((item) => item.id === t.surfaceId);
+        return !found || isTerminalSurface(found);
+      },
       ...(computer ? { readingForTarget: (target) => sessionMemory.computer(computer.id).reading[surfaceMemoryKey(target)] ?? null,
         saveReading: (target, position) => sessionMemory.rememberReading(computer.id, target, position) } : {}),
     });
     const first = target ?? memory?.lastTarget;
     if (first) session.setTarget(first);
-    const workspaces = new WorkspaceStore(channel, memory?.windowId ?? null, terminalRepository && computer ? {
-      computerId: computer.id, background: (method, params) => terminalRepository.background(method, params),
-    } : {});
     const inbox = new InboxStore(channel, computer ? { storageKey: inboxStorageKey(computer.id) } : {});
     // A finished turn moves its whole workspace to the top of the sidebar (workspaceOrder.ts).
     if (computer) raiseOnResult(inbox, (workspaceId) => sessionMemory.raise(computer.id, workspaceId, workspaces.getState().workspaces));
@@ -752,6 +757,10 @@ export class AppStore {
       lastTarget = target;
       const workspace = state.workspaces.find((w) => w.id === target.workspaceId) ?? state.known.workspaces[target.workspaceId];
       const surface = (state.surfaces[target.workspaceId] ?? state.known.surfaces[target.workspaceId] ?? []).find((s) => s.id === target.surfaceId);
+      if (surface && !isTerminalSurface(surface)) {
+        machine.session.cancelNonTerminalSubscription();
+        return;
+      }
       const previous = sessionMemory.computer(computerId).recent.find((r) => surfaceMemoryKey(r) === surfaceMemoryKey(target));
       sessionMemory.visit(computerId, { ...target, title: surface?.title ?? previous?.title ?? '终端', workspaceTitle: workspace?.title ?? previous?.workspaceTitle ?? '工作区', windowId: state.workspaces.some((w) => w.id === target.workspaceId) ? state.selectedWindowId : previous?.windowId ?? null }, changed);
     };

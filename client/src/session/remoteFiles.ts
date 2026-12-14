@@ -138,9 +138,27 @@ export class ShareFileSource implements RemoteFileSource {
 }
 
 const TEXT = /\.(txt|md|markdown|tex|bib|csv|tsv|json|ya?ml|toml|xml|log|ini|cfg|conf|env\.example|py|js|mjs|cjs|ts|tsx|jsx|sh|zsh|bash|r|m|c|h|cc|cpp|hpp|java|go|rs|rb|swift|kt|sql|css|scss|html?|vue|svelte|lua|php|pl|diff|patch|gitignore|dockerfile|makefile)$/i;
+const IMAGE = /\.(png|jpe?g|gif|webp|heic|heif|bmp|ico|avif)$/i;
+const IMAGE_PREVIEW_MAX_BYTES = 50 * 1024 * 1024;
 /** Read and shown as text here (with 复制文件内容); everything else goes to the system viewer. */
 export function previewsAsText(entry: RemoteEntry): boolean {
   return !entry.directory && entry.size <= 512 * 1024 && (TEXT.test(entry.name) || /^(readme|license|makefile|dockerfile)$/i.test(entry.name));
+}
+
+/** Raster images shown directly inside the file sheet (with 取回到手机 to save or share). */
+export function previewsAsImage(entry: RemoteEntry): boolean {
+  return !entry.directory && entry.size > 0 && entry.size <= IMAGE_PREVIEW_MAX_BYTES && IMAGE.test(entry.name);
+}
+
+const IMAGE_MIME_BY_EXT: Record<string, string> = {
+  png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp',
+  heic: 'image/heic', heif: 'image/heif', bmp: 'image/bmp', ico: 'image/x-icon', avif: 'image/avif',
+};
+
+function imageMimeFor(name: string, reported?: string): string {
+  if (reported && reported.startsWith('image/')) return reported;
+  const ext = name.split('.').pop()?.toLowerCase() ?? '';
+  return IMAGE_MIME_BY_EXT[ext] ?? 'image/png';
 }
 
 export type PullProgress = { path: string; name: string; received: number; total: number; phase: 'link' | 'download' };
@@ -152,8 +170,8 @@ export type RemoteFilesState = {
   pulling: PullProgress | null;
   /** The file whose download link is being made for 链接. */
   linking: string | null;
-  /** A text file shown in place of the listing. */
-  preview: { entry: RemoteEntry; file: ProjectFile } | null;
+  /** A text or image file shown in place of the listing. */
+  preview: { entry: RemoteEntry; file: ProjectFile; imageUri?: string } | null;
   message: { text: string; error: boolean } | null;
 };
 
@@ -220,6 +238,43 @@ export class RemoteFilesStore {
     try {
       const file = await this.source.read(entry.path);
       if (token === this.generation) this.set({ loading: false, preview: { entry, file } });
+    } catch (error) {
+      if (token === this.generation) this.set({ loading: false, error: `读取失败：${describeError(error)}` });
+    }
+  }
+
+  /** Shows an image inside the panel: reads up to 4 MB whole, or uses a temporary download link when larger or in a guest share. */
+  async showImage(entry: RemoteEntry): Promise<void> {
+    const token = ++this.generation;
+    this.set({ loading: true, error: null });
+    try {
+      if (this.source.canRead && entry.size <= READ_MAX_BYTES) {
+        try {
+          const file = await this.source.read(entry.path);
+          const mime = imageMimeFor(entry.name, file.mime_type);
+          if (token === this.generation) {
+            this.set({
+              loading: false,
+              preview: { entry, file: { ...file, mime_type: mime }, imageUri: `data:${mime};base64,${file.data_base64}` },
+            });
+          }
+          return;
+        } catch (error) {
+          if (errorCode(error) !== 'too_large') throw error;
+        }
+      }
+      const link = await this.source.link(entry.path);
+      const mime = imageMimeFor(entry.name, link.type);
+      if (token === this.generation) {
+        this.set({
+          loading: false,
+          preview: {
+            entry,
+            file: { name: link.name || entry.name, mime_type: mime, size: link.size || entry.size, data_base64: '' },
+            imageUri: link.url,
+          },
+        });
+      }
     } catch (error) {
       if (token === this.generation) this.set({ loading: false, error: `读取失败：${describeError(error)}` });
     }

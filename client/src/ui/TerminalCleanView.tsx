@@ -9,6 +9,8 @@ import { terminalDecision, terminalPrompt } from '../session/terminalPrompt';
 import { useStore } from '../state/hooks';
 import { plainTerminalRows } from '../terminal/textTools';
 import { MarkdownLite } from './MarkdownLite';
+import { ConversationImages, useTerminalImages } from './RemoteImage';
+import type { AgentImage } from '../session/sourceStore';
 import { PATH_TEXT_DATA } from '../input/terminalCopy';
 import { TerminalDecisionCard } from './TerminalDecisionCard';
 import { colors, fonts } from './theme';
@@ -67,8 +69,8 @@ export function TerminalCleanView({ store, session, connected, onShowTerminal, r
       keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
       onScroll={(event) => { const next = event.nativeEvent.contentOffset.y > 250; if (next !== isAway) setAway({ identity, value: next }); }} scrollEventThrottle={100}
       onEndReached={() => { if (!state.historyError) void store.loadOlder(); }} onEndReachedThreshold={2}
-      renderItem={({ item: row }) => row.kind === 'user' ? <UserLine text={row.text} />
-        : row.kind === 'text' ? <AgentText text={row.text} />
+      renderItem={({ item: row }) => row.kind === 'user' ? <UserLine text={row.text} images={row.images} />
+        : row.kind === 'text' ? <AgentText text={row.text} images={row.images} />
         : <ToolRun row={row} open={opened.has(row.key)} openCalls={opened} onToggle={toggle} />}
       ListHeaderComponent={<View style={styles.latest}>
         {state.submissions.map((submission) => <View key={submission.id}>
@@ -145,38 +147,51 @@ function CleanFooter({ footer, connected, reading, choosing, working }: {
   return <View style={styles.footer} testID="terminal-clean-footer" accessibilityLiveRegion="polite">{body}</View>;
 }
 
-const UserLine = memo(function UserLine({ text }: { text: string }) {
+const UserLine = memo(function UserLine({ text, images }: { text: string; images?: readonly AgentImage[] }) {
+  const imageCtx = useTerminalImages();
+  const hidePlaceholder = Boolean(imageCtx && images?.length && text.trim() === '[图片]');
   return <View style={styles.user} accessibilityLabel={`你：${text}`}>
     <Text style={styles.userMark}>›</Text>
-    <Text selectable style={styles.userText} {...PATH_TEXT_DATA}>{text}</Text>
+    <View style={styles.messageCol}>
+      {!hidePlaceholder && text ? <Text selectable style={styles.userText} {...PATH_TEXT_DATA}>{text}</Text> : null}
+      <ConversationImages text={text} images={images} />
+    </View>
   </View>;
 });
 
-const AgentText = memo(function AgentText({ text }: { text: string }) {
+const AgentText = memo(function AgentText({ text, images }: { text: string; images?: readonly AgentImage[] }) {
   return <View style={styles.agent}>
     <Text style={styles.agentMark}>⏺</Text>
-    <MarkdownLite text={text} />
+    <View style={styles.messageCol}>
+      <MarkdownLite text={text} />
+      <ConversationImages text={text} images={images} />
+    </View>
   </View>;
 });
 
 function ToolRun({ row, open, openCalls, onToggle }: { row: Extract<CleanRow, { kind: 'tools' }>; open: boolean; openCalls: ReadonlySet<string>; onToggle(key: string): void }) {
+  const imageCount = row.tools.reduce((n, t) => n + (t.item.images?.length ?? 0), 0);
   return <View style={styles.tools}>
     <Pressable onPress={() => onToggle(row.key)} accessibilityRole="button" accessibilityState={{ expanded: open }}
       accessibilityLabel={`${open ? '收起' : '展开'}工具调用：${row.summary}`} style={({ pressed }) => [styles.toolsLine, pressed && styles.pressed]}>
-      <Text style={styles.toolsText} numberOfLines={1}>{open ? '▾' : '▸'} {row.summary}{row.running ? ' · 进行中' : ''}{row.failed ? ' · 有失败' : ''}</Text>
+      <Text style={styles.toolsText} numberOfLines={1}>{open ? '▾' : '▸'} {row.summary}{imageCount > 0 ? ` · ${imageCount} 张图` : ''}{row.running ? ' · 进行中' : ''}{row.failed ? ' · 有失败' : ''}</Text>
     </Pressable>
     {open ? row.tools.map((tool) => <ToolCall key={tool.item.id} tool={tool} open={openCalls.has(`call:${tool.item.id}`)} onToggle={() => onToggle(`call:${tool.item.id}`)} />) : null}
   </View>;
 }
 
 function ToolCall({ tool, open, onToggle }: { tool: CleanTool; open: boolean; onToggle(): void }) {
-  const output = open ? toolOutput(tool.item).split('\n') : [];
+  const rawOutput = open ? toolOutput(tool.item) : '';
+  const output = open ? rawOutput.split('\n') : [];
   return <View style={styles.call}>
     <Pressable onPress={onToggle} accessibilityRole="button" accessibilityState={{ expanded: open }} accessibilityLabel={`${open ? '收起' : '展开'}：${tool.summary}`}
       style={({ pressed }) => [styles.callLine, pressed && styles.pressed]}>
       <Text style={[styles.callText, tool.failed && styles.error, tool.running && styles.running]} numberOfLines={1}>{tool.summary}</Text>
     </Pressable>
-    {open ? <Text selectable style={styles.output} {...PATH_TEXT_DATA}>{output.slice(0, OUTPUT_LINES).join('\n')}{output.length > OUTPUT_LINES ? `\n… 还有 ${output.length - OUTPUT_LINES} 行` : ''}</Text> : null}
+    {open ? <>
+      {!(tool.item.images?.length && rawOutput.trim() === '[图片]') ? <Text selectable style={styles.output} {...PATH_TEXT_DATA}>{output.slice(0, OUTPUT_LINES).join('\n')}{output.length > OUTPUT_LINES ? `\n… 还有 ${output.length - OUTPUT_LINES} 行` : ''}</Text> : null}
+      <ConversationImages text={rawOutput} images={tool.item.images} />
+    </> : null}
   </View>;
 }
 
@@ -187,7 +202,8 @@ const styles = StyleSheet.create({
   latest: { gap: 10 },
   user: { flexDirection: 'row', gap: 8, paddingVertical: 6, paddingHorizontal: 8, borderRadius: 6, backgroundColor: colors.surfaceSunken },
   userMark: { color: colors.green, fontFamily: fonts.mono, fontSize: 13, lineHeight: 20 },
-  userText: { flex: 1, color: colors.ink, fontFamily: fonts.mono, fontSize: 13, lineHeight: 20 },
+  userText: { color: colors.ink, fontFamily: fonts.mono, fontSize: 13, lineHeight: 20 },
+  messageCol: { flex: 1, minWidth: 0 },
   agent: { flexDirection: 'row', gap: 8 },
   agentMark: { color: colors.inkDim, fontSize: 10, lineHeight: 20, width: 12 },
   tools: { paddingLeft: 20, gap: 2 },

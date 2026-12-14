@@ -29,7 +29,11 @@ import { makeReadingPosition, PositionedLineCache, positionedLineKey, restoredLi
 import { styleForAttr, terminalColors, type TerminalColors } from '../terminal/palette';
 import { useAppearance } from '../state/appearance';
 import { clampFontSize, setPrefs, usePrefs } from '../state/prefs';
-import { colors, MONO_ADVANCE_EM } from './theme';
+import { colors, fonts, MONO_ADVANCE_EM } from './theme';
+import { fileName } from '../session/filePreview';
+import { extractScreenImagePaths, hasTerminalInlineGraphics, isImagePath } from '../terminal/imagePaths';
+import { asPath } from '../terminal/paths';
+import { useTerminalImages } from './terminalImageContext';
 import { TerminalTools } from './TerminalTools';
 import { TerminalFindBar } from './TerminalFindBar';
 import { desktopFontSize, showDesktopFontSize } from './terminalZoom';
@@ -805,6 +809,29 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
       .then((ok) => flashCopyNotice(ok ? (count > 1 ? `已复制 ${count} 行` : '已复制') : '复制失败'))
       .catch(() => flashCopyNotice('复制失败'));
   };
+  const imageCtx = useTerminalImages();
+  const selectedImagePath = useMemo(() => {
+    if (!selection || !imageCtx) return null;
+    const raw = selectionText(lines, allRows, selection).trim().replace(/^(['"`])(.*)\1$/, '$2');
+    if (!raw || raw.includes('\n')) return null;
+    if ((raw.startsWith('/') || raw.startsWith('~/') || raw.startsWith('./') || raw.startsWith('../')) && isImagePath(raw)) return raw;
+    const parsed = asPath(raw);
+    return parsed && isImagePath(parsed) ? parsed : null;
+  }, [selection, imageCtx, lines, allRows]);
+  const previewSelectedImage = () => {
+    if (!selectedImagePath || !imageCtx) return;
+    const path = selectedImagePath;
+    endSelection();
+    imageCtx.openPath(path, fileName(path));
+  };
+  const screenImages = useMemo(
+    () => (compact && !desktop && imageCtx ? extractScreenImagePaths(rows, 3) : []),
+    [compact, desktop, imageCtx, rows],
+  );
+  const hasInlineGraphics = useMemo(
+    () => Boolean(compact && !desktop && imageCtx && hasTerminalInlineGraphics(rows)),
+    [compact, desktop, imageCtx, rows],
+  );
   useEffect(() => () => {
     if (autoScroll.current) clearInterval(autoScroll.current);
     if (copyNoticeTimer.current) clearTimeout(copyNoticeTimer.current);
@@ -1144,7 +1171,7 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
     </GestureDetector>
         {nativeSelect ? <TerminalSelectionLayer ref={selectionLayer} geometry={geometry} lineWidth={lineWidth} lineHeight={lineHeight}
           inset={SIDE_PADDING} bottomInset={LIST_BOTTOM_PADDING} viewportHeight={viewportHeight}
-          onDrag={dragHandle} onDragEnd={dragEnded} onCopy={copySelection} onSelectAll={selectAll} onCancel={endSelection} /> : null}
+          onDrag={dragHandle} onDragEnd={dragEnded} onCopy={copySelection} onPreviewImage={selectedImagePath ? previewSelectedImage : undefined} onSelectAll={selectAll} onCancel={endSelection} /> : null}
         {copyNotice ? <View style={styles.copyNotice} pointerEvents="none"><Text testID="terminal-copy-notice" style={styles.copyNoticeText}>{copyNotice}</Text></View> : null}
     </View>
   );
@@ -1182,6 +1209,38 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
             accessibilityRole="button" accessibilityLabel="向上滚动程序" accessibilityHint="也可以在终端上下滑动"><Text style={styles.programButtonText}>↑</Text></Pressable>
           <Pressable testID="terminal-application-newer" style={({ pressed }) => [styles.programButton, pressed && styles.programButtonPressed]} hitSlop={4} onPress={() => moveApplication(-3)}
             accessibilityRole="button" accessibilityLabel="向下滚动程序" accessibilityHint="也可以在终端上下滑动"><Text style={styles.programButtonText}>↓</Text></Pressable>
+        </View>
+      ) : null}
+      {imageCtx && !selection && !toolsOpen && !findOpen && (hasInlineGraphics || screenImages.length > 0) ? (
+        <View testID="terminal-image-chips" style={styles.imageChips} pointerEvents="box-none">
+          {hasInlineGraphics ? (
+            <Pressable
+              onPress={() => imageCtx.openSnapshot('终端内联图片')}
+              style={({ pressed }) => [styles.imageChip, pressed && styles.programButtonPressed]}
+              hitSlop={4}
+              accessibilityRole="button"
+              accessibilityLabel="查看终端内联图片画面"
+            >
+              <Text style={styles.imageChipBadge}>画面</Text>
+              <Text style={styles.imageChipText}>查看终端图片</Text>
+            </Pressable>
+          ) : null}
+          {screenImages.map((path) => {
+            const label = fileName(path);
+            return (
+              <Pressable
+                key={path}
+                onPress={() => imageCtx.openPath(path, label)}
+                style={({ pressed }) => [styles.imageChip, pressed && styles.programButtonPressed]}
+                hitSlop={4}
+                accessibilityRole="button"
+                accessibilityLabel={`查看图片 ${label}`}
+              >
+                <Text style={styles.imageChipBadge}>IMG</Text>
+                <Text style={styles.imageChipText} numberOfLines={1}>{label}</Text>
+              </Pressable>
+            );
+          })}
         </View>
       ) : null}
       {pinchSize !== null ? (
@@ -1436,6 +1495,30 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surfaceRaised,
   },
   sizeBadgeText: { color: colors.ink, fontSize: 12 },
+  imageChips: {
+    position: 'absolute',
+    top: 8,
+    right: 8,
+    left: 8,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'flex-end',
+    gap: 6,
+  },
+  imageChip: {
+    maxWidth: 190,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 14,
+    backgroundColor: colors.surfaceRaised,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+  },
+  imageChipBadge: { color: colors.magenta, fontSize: 10, fontWeight: '700', fontFamily: fonts.mono },
+  imageChipText: { flexShrink: 1, color: colors.ink, fontSize: 12 },
   jump: {
     position: 'absolute',
     bottom: 10,
