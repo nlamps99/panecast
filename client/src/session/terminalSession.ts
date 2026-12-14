@@ -107,6 +107,8 @@ export type TerminalSessionOptions = {
   readingForTarget?: (target: SurfaceTarget) => ReadingPosition | null;
   saveReading?: (target: SurfaceTarget, position: ReadingPosition | null) => void;
   screenCache?: SnapshotCache<ScreenState>;
+  /** False for non-terminal cmux panels (`filepreview`, `markdown`) that have no PTY stream. */
+  canSubscribe?: (target: SurfaceTarget) => boolean;
 };
 
 const SUBSCRIBE_ATTEMPTS = 4;
@@ -322,10 +324,18 @@ export class TerminalSession {
     void this.subscribeCurrent();
   }
 
+  /** Stops any terminal stream attempt once the target is known to be a non-terminal panel. */
+  cancelNonTerminalSubscription(): void {
+    this.subscribeToken++;
+    if (this.state.subscription !== 'none' || this.state.subscriptionError !== null) {
+      this.update({ subscription: 'none', subscriptionError: null });
+    }
+  }
+
   /** Subscribes to the current target, retrying while the relay attaches the session. */
   private async subscribeCurrent(): Promise<void> {
     const target = this.state.target;
-    if (!target || !this.channel.isOpen) return;
+    if (!target || !this.channel.isOpen || this.options.canSubscribe?.(target) === false) return;
     const token = ++this.subscribeToken;
     this.update({ subscription: 'subscribing', subscriptionError: null });
     for (let attempt = 0; attempt < SUBSCRIBE_ATTEMPTS; attempt++) {

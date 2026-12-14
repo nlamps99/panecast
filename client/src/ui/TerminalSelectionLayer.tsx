@@ -27,6 +27,7 @@ type Props = {
   onDrag(handle: SelectionHandle, x: number, y: number): void;
   onDragEnd(): void;
   onCopy(): void;
+  onPreviewImage?: () => void;
   onSelectAll(): void;
   onCancel(): void;
   ref?: Ref<SelectionLayerHandle>;
@@ -43,7 +44,7 @@ const BAR_GAP = 8;
  * the selection (below it, or at the top, when there is no room). The bar
  * hides while a handle moves, like the system's edit menu.
  */
-export function TerminalSelectionLayer({ geometry, lineWidth, lineHeight, inset, bottomInset, viewportHeight, onDrag, onDragEnd, onCopy, onSelectAll, onCancel, ref }: Props) {
+export function TerminalSelectionLayer({ geometry, lineWidth, lineHeight, inset, bottomInset, viewportHeight, onDrag, onDragEnd, onCopy, onPreviewImage, onSelectAll, onCancel, ref }: Props) {
   const [scroll, setScroll] = useState({ offset: 0, horizontal: 0 });
   const [moving, setMoving] = useState(false);
   useImperativeHandle(ref, () => ({
@@ -123,7 +124,11 @@ export function TerminalSelectionLayer({ geometry, lineWidth, lineHeight, inset,
       </GestureDetector>
       {!moving ? (
         <View style={[styles.menu, { top: barTop }]} testID="terminal-selection-menu">
-          <MenuButton label="复制" onPress={onCopy} strong />
+          {onPreviewImage ? <>
+            <MenuButton label="看图" onPress={onPreviewImage} strong />
+            <View style={styles.divider} />
+          </> : null}
+          <MenuButton label="复制" onPress={onCopy} strong={!onPreviewImage} />
           <View style={styles.divider} />
           <MenuButton label="全选" onPress={onSelectAll} />
           <View style={styles.divider} />
@@ -136,7 +141,7 @@ export function TerminalSelectionLayer({ geometry, lineWidth, lineHeight, inset,
 
 function MenuButton({ label, onPress, strong = false }: { label: string; onPress: () => void; strong?: boolean }) {
   return (
-    <Pressable onPress={onPress} hitSlop={4} accessibilityRole="button" accessibilityLabel={label === '复制' ? '复制选中的文字' : label === '全选' ? '选择全部已加载的输出' : '取消选择'}
+    <Pressable onPress={onPress} hitSlop={4} accessibilityRole="button" accessibilityLabel={label === '看图' ? '查看选中的图片路径' : label === '复制' ? '复制选中的文字' : label === '全选' ? '选择全部已加载的输出' : '取消选择'}
       style={({ pressed }) => [styles.menuButton, pressed && styles.menuButtonPressed]}>
       <Text style={[styles.menuText, strong && styles.menuTextStrong]}>{label}</Text>
     </Pressable>

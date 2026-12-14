@@ -2,10 +2,10 @@ import { RelaySession, inputItems, sendInputItems } from '../server.mjs';
 import { RpcError } from '../tmux.mjs';
 import { RpcPeer, localEndpoint } from './rpc.mjs';
 import { scopeResult, scoped, targetParams } from './ids.mjs';
-import { realpath } from 'node:fs/promises';
+import { realpath, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { readShareFile } from './share-files.mjs';
+import { dirname, join, resolve } from 'node:path';
+import { listShareDirectory, readShareFile } from './share-files.mjs';
 import { SyncFolder, ownerSyncRoot, syncDirectories, syncDispatch, syncInfo } from './folder-sync.mjs';
 import { TERMINAL_TYPES, terminalBackend } from './registry.mjs';
 import { TerminalConversationReader, localConversationSource, recentFolders } from './terminal-conversation.mjs';
@@ -13,7 +13,7 @@ import { shareConversationBinding } from './share-binding.mjs';
 import { AntigravityProcesses } from './antigravity.mjs';
 import { ClaudeProcesses } from './claude-processes.mjs';
 
-const READS = new Set(['window.list', 'workspace.list', 'surface.list', 'surface.subscribe', 'surface.unsubscribe', 'surface.history', 'surface.read_text', 'terminal.replay', 'terminal.conversation', 'project.list', 'project.read', 'project.diff', 'relay.diagnostics', 'host.battery']);
+const READS = new Set(['window.list', 'workspace.list', 'surface.list', 'surface.subscribe', 'surface.unsubscribe', 'surface.history', 'surface.read_text', 'surface.snapshot', 'terminal.replay', 'terminal.conversation', 'project.list', 'project.read', 'project.diff', 'relay.diagnostics', 'host.battery']);
 const WRITES = new Set(['workspace.create', 'workspace.rename', 'workspace.close', 'workspace.select', 'surface.create', 'surface.close', 'surface.focus', 'surface.send_key', 'surface.send_text', 'surface.input', 'terminal.scroll', 'terminal.paste', 'surface.action', 'notification.create']);
 const MAX_BATCH = 64, BATCH_PARALLEL = 4;
 /** Codex events that only a view of that thread uses: streamed items, deltas, progress. */
@@ -269,7 +269,8 @@ export class HubSession extends RelaySession {
       }
       catch (error) { if (error instanceof RpcError) throw error; throw new RpcError('conversation_unavailable', '对话记录暂时不可用，请稍后重试'); }
     }
-    if (['terminal.replay', 'terminal.scroll', 'terminal.paste', 'surface.action'].includes(method) && source.config.type !== 'cmux') throw new RpcError('method_not_found', '这个终端来源不支持此操作');
+    if (['terminal.replay', 'terminal.scroll', 'terminal.paste', 'surface.action', 'surface.snapshot'].includes(method) && source.config.type !== 'cmux') throw new RpcError('method_not_found', '这个终端来源不支持此操作');
+    if (method === 'surface.snapshot') return this.surfaceSnapshot(source, id, params);
     if (method === 'surface.action') {
       // Only naming a terminal: cmux's other tab actions close, move or create tabs.
       const rename = params.action === 'rename';
@@ -302,7 +303,27 @@ export class HubSession extends RelaySession {
       const full = await this.client(id).call(method, request);
       return scopeResult(id, fields === 'mode' ? replayMode(full) : full);
     }
-    const result = scopeResult(id, await this.client(id).call(method, params));
+    if (method === 'project.list' && source.config.type === 'cmux' && localConversationSource(source.config.url)) {
+      try { return scopeResult(id, await this.client(id).call(method, params)); }
+      catch (error) {
+        const panelFile = await this.cmuxPanelFilePath(source, id, params.workspace_id, params.surface_id);
+        if (!panelFile) throw error;
+        const root = dirname(panelFile);
+        return { root, ...(await listShareDirectory(root, params.path ?? '')) };
+      }
+    }
+    const rawResult = await this.client(id).call(method, params);
+    if (source.config.type === 'cmux' && method === 'surface.list' && Array.isArray(rawResult?.surfaces)
+      && rawResult.surfaces.some((s) => ['filepreview', 'file_preview', 'markdown'].includes(String(s?.type ?? '').toLowerCase()) && !s.file_path)) {
+      const files = await this.cmuxMobileFiles(source, id);
+      if (files.size) {
+        rawResult.surfaces = rawResult.surfaces.map((s) => {
+          const filePath = files.get(`${params.workspace_id}\n${s?.id}`) ?? files.get(String(s?.id ?? ''));
+          return filePath && !s.file_path ? { ...s, file_path: filePath } : s;
+        });
+      }
+    }
+    const result = scopeResult(id, rawResult);
     if (source.config.type === 'cmux' && method === 'surface.subscribe') {
       if (!this.savedSubscriptions.has(id)) this.savedSubscriptions.set(id, new Map());
       this.savedSubscriptions.get(id).set(params.surface_id, params);
@@ -425,6 +446,79 @@ export class HubSession extends RelaySession {
     for (const [other, old] of cache) if (now - old.at >= RESUME_BINDING_TTL_MS) cache.delete(other);
     cache.set(key, { at: now, info });
     return info;
+  }
+
+  /**
+   * File paths of open cmux `filePreview` and `markdown` panels, read from
+   * `mobile.workspace.list` (which includes `file_path` where `surface.list`
+   * omits it). Cached briefly so concurrent `surface.list` calls share one read.
+   */
+  async cmuxMobileFiles(source, id) {
+    if (!localConversationSource(source.config.url)) return new Map();
+    const now = Date.now();
+    if (source.mobileFilesCache && now - source.mobileFilesCache.at < 1500) return source.mobileFilesCache.files;
+    if (source.mobileFilesInFlight) return source.mobileFilesInFlight;
+    const task = this.client(id).call('mobile.workspace.list', {}).then((res) => {
+      const files = new Map();
+      for (const ws of res?.workspaces ?? []) {
+        for (const s of ws?.surfaces ?? []) {
+          if (typeof s?.surface_id === 'string' && typeof s?.file_path === 'string' && s.file_path.startsWith('/')) {
+            if (typeof ws.id === 'string') files.set(`${ws.id}\n${s.surface_id}`, s.file_path);
+            files.set(s.surface_id, s.file_path);
+          }
+        }
+      }
+      source.mobileFilesCache = { at: Date.now(), files };
+      return files;
+    }).catch(() => new Map()).finally(() => { if (source.mobileFilesInFlight === task) source.mobileFilesInFlight = null; });
+    source.mobileFilesInFlight = task;
+    return task;
+  }
+
+  async cmuxPanelFilePath(source, id, workspaceId, surfaceId) {
+    if (!workspaceId || !surfaceId) return null;
+    const files = await this.cmuxMobileFiles(source, id);
+    return files.get(`${workspaceId}\n${surfaceId}`) ?? files.get(surfaceId) ?? null;
+  }
+
+  /**
+   * Renders a still image of a cmux panel or window:
+   * - `browser`: `browser.screenshot` (renders even if the tab is unfocused)
+   * - `filepreview` / `markdown`: reads the underlying file directly
+   * - `terminal` / other: `window.screenshot` (captures composited Metal/Kitty inline graphics without Screen Recording prompts)
+   */
+  async surfaceSnapshot(source, id, params) {
+    if (!localConversationSource(source.config.url)) throw new RpcError('method_not_found', '远端 cmux 来源不支持截取面板画面');
+    if (source.config.access !== 'control') throw new RpcError('forbidden', '只读来源不支持截取面板画面');
+    if (!params.workspace_id || !params.surface_id) throw new RpcError('invalid_target', '请选择要查看的面板');
+    const client = this.client(id);
+    const listed = await client.call('surface.list', { workspace_id: params.workspace_id }).catch(() => ({ surfaces: [] }));
+    const surface = (listed.surfaces ?? []).find((s) => s?.id === params.surface_id);
+    const type = String(surface?.type ?? '').toLowerCase();
+    if (type === 'browser') {
+      const shot = await client.call('browser.screenshot', { workspace_id: params.workspace_id, surface_id: params.surface_id });
+      if (typeof shot?.path === 'string' && shot.path.startsWith('/')) void unlink(shot.path).catch(() => {});
+      if (typeof shot?.png_base64 !== 'string' || !shot.png_base64) throw new RpcError('snapshot_failed', '未能截取浏览器面板画面');
+      return {
+        name: `${String(surface?.title || 'browser').replace(/[/\\\0]/g, '_')}.png`,
+        mime_type: 'image/png',
+        size: Buffer.byteLength(shot.png_base64, 'base64'),
+        data_base64: shot.png_base64,
+      };
+    }
+    if (['filepreview', 'file_preview', 'markdown'].includes(type)) {
+      const filePath = await this.cmuxPanelFilePath(source, id, params.workspace_id, params.surface_id);
+      if (filePath) return readShareFile('/', filePath, { owner: true });
+    }
+    const windowArg = typeof params.window_id === 'string' && params.window_id && params.window_id !== 'default' ? { window: params.window_id } : {};
+    const shot = await client.call('window.screenshot', { format: 'jpeg', quality: 0.82, max_width: 1440, ...windowArg });
+    if (typeof shot?.path !== 'string' || !shot.path.startsWith('/')) throw new RpcError('snapshot_failed', '未能截取 cmux 窗口画面');
+    try {
+      const file = await readShareFile('/', shot.path, { owner: true });
+      return { ...file, name: 'cmux-screen.jpg', ...(typeof shot.width === 'number' ? { width: shot.width } : {}), ...(typeof shot.height === 'number' ? { height: shot.height } : {}) };
+    } finally {
+      await unlink(shot.path).catch(() => {});
+    }
   }
 
   terminals() { return [...this.registry.sources.values()].filter((s) => s.config.type !== 'codex'); }

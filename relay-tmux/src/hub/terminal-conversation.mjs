@@ -4,7 +4,8 @@ import { homedir } from 'node:os';
 import { join, sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { RpcError } from '../tmux.mjs';
-import { conversationUserText, visibleUserText } from './conversation-visibility.mjs';
+import { conversationUserImages, conversationUserText, visibleUserText } from './conversation-visibility.mjs';
+import { isImageFilePath, normalizeConversationImages } from './conversation-images.mjs';
 
 const FOLDER_TAIL_BYTES = 512 * 1024;
 
@@ -59,6 +60,18 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const clipped = (value, limit = 16000) => typeof value === 'string' ? value.slice(0, limit) : '';
 const blocks = value => Array.isArray(value) ? value : typeof value === 'string' ? [{ type: 'text', text: value }] : [];
 const body = value => clipped(blocks(value).filter(p => ['text', 'input_text', 'output_text'].includes(String(p?.type).toLowerCase())).map(p => clipped(p.text)).join('\n'));
+const blockImages = value => normalizeConversationImages(blocks(value).flatMap(p => {
+  if (!p || typeof p !== 'object') return [];
+  const type = String(p.type ?? '');
+  if (!['image', 'localImage', 'input_image', 'output_image'].includes(type)) return [];
+  const src = p.source && typeof p.source === 'object' ? p.source : {};
+  const path = typeof p.path === 'string' ? p.path : typeof p.file_path === 'string' ? p.file_path : typeof src.path === 'string' ? src.path : null;
+  if (path) return [{ path }];
+  const dataUrl = typeof p.image_url === 'string' ? p.image_url : typeof p.url === 'string' ? p.url : p.image_url?.url;
+  if (typeof dataUrl === 'string' && /^data:image\//i.test(dataUrl)) return [{ dataUrl }];
+  if (src.type === 'base64' && typeof src.data === 'string') return [{ base64: src.data, mime_type: src.media_type }];
+  return [];
+}));
 const display = value => value == null ? '' : typeof value === 'string' ? value : JSON.stringify(value);
 const command = value => Array.isArray(value) ? value.length >= 3 && ['-lc', '-c'].includes(value[1]) ? clipped(value.slice(2).join(' '), 2000) : clipped(value.join(' '), 2000) : clipped(value, 2000);
 const state = value => /fail|error|denied/i.test(value ?? '') ? 'failed' : /progress|running/i.test(value ?? '') ? 'inProgress' : 'completed';
@@ -136,14 +149,19 @@ export function parseConversation(records, provider, sessionId, options = {}) {
         const item = p.item ?? {}, type = String(item.type).toLowerCase();
         const id = `${p.turn_id ?? 'turn'}:${typeof item.id === 'string' ? item.id : record.offset}`;
         if (type === 'usermessage') {
-          const text = conversationUserText(rawUsers.get(item.id) ?? item);
-          if (text) put(id, 'userMessage', { content: [{ type: 'text', text: clipped(text) }], ...(item.client_id ? { clientId: item.client_id } : {}) }, record);
+          const rawUser = rawUsers.get(item.id) ?? item;
+          const text = conversationUserText(rawUser);
+          const images = normalizeConversationImages(conversationUserImages(rawUser));
+          if (text) put(id, 'userMessage', { content: [{ type: 'text', text: clipped(text) }], ...(images.length ? { images } : {}), ...(item.client_id ? { clientId: item.client_id } : {}) }, record);
         } else if (type === 'agentmessage' && item.phase !== 'analysis') {
           const text = body(item.content); if (text) put(id, 'agentMessage', { text, phase: ['final', 'final_answer'].includes(item.phase) ? 'final' : 'commentary' }, record);
           if (['final', 'final_answer'].includes(item.phase)) active = false;
         } else if (type === 'commandexecution') put(id, 'commandExecution', { command: command(item.command), aggregatedOutput: clipped(item.aggregated_output, 6000), status: item.exit_code ? 'failed' : state(item.status) }, record);
         else if (type === 'filechange') put(id, 'fileChange', { status: state(item.status), changes: Object.entries(item.changes ?? {}).slice(0, 20).map(([path, change]) => ({ path: clipped(path, 500), diff: clipped(change?.unified_diff, 2000) })) }, record);
-        else if (/tool|websearch|collab|imagegeneration/.test(type) && type !== 'reasoning') put(id, 'toolExecution', { tool: clipped(item.tool ?? item.name ?? item.type, 100), text: clipped(display(item.output ?? item.result), 4000), status: state(item.status) }, record);
+        else if (/tool|websearch|collab|imagegeneration/.test(type) && type !== 'reasoning') {
+          const images = blockImages(item.output ?? item.result ?? item.images);
+          put(id, 'toolExecution', { tool: clipped(item.tool ?? item.name ?? item.type, 100), text: clipped(display(item.output ?? item.result), 4000), ...(images.length ? { images } : {}), status: state(item.status) }, record);
+        }
       }
       const asksUser = /(?:^|[./])request_user_input(?:_async)?$/.test(p.name ?? '');
       if (r.type === 'response_item' && ['function_call', 'custom_tool_call'].includes(p.type) && asksUser) {
@@ -158,16 +176,21 @@ export function parseConversation(records, provider, sessionId, options = {}) {
         if (p.role === 'assistant' && p.channel !== 'analysis' && (!p.recipient || p.recipient === 'all') && text) put(id, 'agentMessage', { text, phase: ['final', 'final_answer'].includes(p.phase ?? p.channel) ? 'final' : 'commentary' }, record);
         else if (p.role === 'user' && !eventUsers) {
           const userText = conversationUserText(p);
-          if (userText) put(id, 'userMessage', { content: [{ type: 'text', text: clipped(userText) }] }, record);
+          const images = normalizeConversationImages(conversationUserImages(p));
+          if (userText) put(id, 'userMessage', { content: [{ type: 'text', text: clipped(userText) }], ...(images.length ? { images } : {}) }, record);
         }
       } else if (r.type === 'response_item' && ['function_call', 'custom_tool_call'].includes(p.type) && !asksUser) {
         let input; try { input = JSON.parse(p.arguments ?? p.input); } catch { input = {}; }
+        const filePath = input?.path ?? input?.file_path ?? input?.Path;
+        const images = isImageFilePath(filePath) ? [{ path: filePath }] : [];
         put(p.call_id ?? p.id, /exec|shell/.test(p.name) ? 'commandExecution' : 'toolExecution', {
-          command: command(input.cmd ?? input.command), tool: clipped(p.name, 100), text: clipped(display(input), 2000), status: 'inProgress',
+          command: command(input.cmd ?? input.command), tool: clipped(p.name, 100), text: clipped(display(input), 2000), ...(images.length ? { images } : {}), status: 'inProgress',
         }, record);
       } else if (r.type === 'response_item' && ['function_call_output', 'custom_tool_call_output'].includes(p.type)) {
         const id = p.call_id, old = result.get(id);
-        put(id, old?.type ?? 'toolExecution', { aggregatedOutput: clipped(display(p.output), 6000), text: clipped(display(p.output), 6000), status: /(?:exited with code|exit_code["\s:]+)[1-9]/i.test(display(p.output)) ? 'failed' : 'completed' }, record);
+        const images = old?.images?.length ? old.images : blockImages(p.output);
+        const outText = Array.isArray(p.output) ? (body(p.output) || (images.length ? '[图片]' : '')) : display(p.output);
+        put(id, old?.type ?? 'toolExecution', { aggregatedOutput: clipped(outText, 6000), text: clipped(outText, 6000), ...(images.length ? { images } : {}), status: /(?:exited with code|exit_code["\s:]+)[1-9]/i.test(outText) ? 'failed' : 'completed' }, record);
       }
     }
   } else if (provider === 'antigravity') {
@@ -196,8 +219,10 @@ export function parseConversation(records, provider, sessionId, options = {}) {
         calls.forEach((call, index) => {
           const args = antigravityArgs(call?.args), name = clipped(String(call?.name ?? 'tool'), 100);
           const shell = /command|shell|bash|terminal/i.test(name), line = args.CommandLine ?? args.command ?? args.Command ?? args.cmd;
+          const filePath = args.Path ?? args.path ?? args.file_path;
+          const images = isImageFilePath(filePath) ? [{ path: filePath }] : [];
           const callId = `${id}:call:${index}`;
-          put(callId, shell ? 'commandExecution' : 'toolExecution', { tool: name, command: shell ? command(line) : clipped(display(args), 2000), text: clipped(display(args), 2000), status: 'inProgress' }, at, index + 1);
+          put(callId, shell ? 'commandExecution' : 'toolExecution', { tool: name, command: shell ? command(line) : clipped(display(args), 2000), text: clipped(display(args), 2000), ...(images.length ? { images } : {}), status: 'inProgress' }, at, index + 1);
           pending.push(callId);
         });
         if (r.status === 'RUNNING' || calls.length) active = true;
@@ -239,22 +264,29 @@ export function parseConversation(records, provider, sessionId, options = {}) {
         if (b.type === 'text' && r.type === 'user' && !r.isMeta && !r.isCompactSummary) {
           const text = visibleUserText(b.text ?? ''); if (text) put(id, 'userMessage', { content: [{ type: 'text', text: clipped(text) }] }, record, i);
         } else if (b.type === 'text' && r.type === 'assistant' && b.text) put(id, 'agentMessage', { text: clipped(b.text), phase: message.stop_reason === 'end_turn' ? 'final' : 'commentary' }, record, i);
-        else if (b.type === 'image' && r.type === 'user') put(id, 'userMessage', { content: [{ type: 'text', text: '[图片]' }] }, record, i);
-        else if (b.type === 'tool_use') {
+        else if (b.type === 'image' && r.type === 'user') {
+          const images = blockImages([b]);
+          put(id, 'userMessage', { content: [{ type: 'text', text: '[图片]' }], ...(images.length ? { images } : {}) }, record, i);
+        } else if (b.type === 'tool_use') {
           const text = b.name === 'AskUserQuestion' ? question(b.input) : '';
           if (text) put(`${b.id}:question`, 'agentMessage', { text, needsInput: true }, record, i);
           const type = b.name === 'Bash' ? 'commandExecution' : ['Edit', 'Write', 'MultiEdit'].includes(b.name) ? 'fileChange' : 'toolExecution';
-          put(b.id, type, { command: type === 'toolExecution' ? clipped(display(b.input), 2000) : command(b.input?.command), tool: clipped(b.name, 100), text: clipped(display(b.input), 2000), status: 'inProgress',
+          const filePath = b.input?.file_path ?? b.input?.path;
+          const images = ['Read', 'View'].includes(b.name) && isImageFilePath(filePath) ? [{ path: filePath }] : [];
+          put(b.id, type, { command: type === 'toolExecution' ? clipped(display(b.input), 2000) : command(b.input?.command), tool: clipped(b.name, 100), text: clipped(display(b.input), 2000), ...(images.length ? { images } : {}), status: 'inProgress',
             ...(type === 'fileChange' ? { changes: [{ path: clipped(b.input?.file_path, 500), diff: clipped([b.input?.old_string, b.input?.new_string ?? b.input?.content].filter(Boolean).join('\n'), 2000) }] } : {}) }, record, i);
           active = true;
         } else if (b.type === 'tool_result') {
-          const old = result.get(b.tool_use_id), output = typeof b.content === 'string' ? b.content : body(b.content);
-          put(b.tool_use_id, old?.type ?? 'toolExecution', { aggregatedOutput: clipped(output, 6000), text: clipped(output, 6000), status: b.is_error ? 'failed' : 'completed' }, record, i);
+          const old = result.get(b.tool_use_id);
+          const images = old?.images?.length ? old.images : blockImages(b.content);
+          const rawOutput = typeof b.content === 'string' ? b.content : body(b.content);
+          const output = rawOutput || (images.length ? '[图片]' : '');
+          put(b.tool_use_id, old?.type ?? 'toolExecution', { aggregatedOutput: clipped(output, 6000), text: clipped(output, 6000), ...(images.length ? { images } : {}), status: b.is_error ? 'failed' : 'completed' }, record, i);
         }
       }
       // Claude stores compaction context as a user record even while idle.
       // Only an actual user turn can start work; metadata and summaries cannot.
-      if (r.type === 'user' && !r.isMeta && !r.isCompactSummary && content.some(c => c.type === 'text')) active = true;
+      if (r.type === 'user' && !r.isMeta && !r.isCompactSummary && content.some(c => c.type === 'text' || c.type === 'image')) active = true;
       // A local command (/model, /compact) answers itself without a model turn,
       // and an interrupted turn ends with a marker written as the user's.
       if (r.type === 'user' && content.some(c => c.type === 'text' && TURN_ENDED.test(c.text ?? ''))) active = false;

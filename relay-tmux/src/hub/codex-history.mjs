@@ -1,4 +1,5 @@
-import { conversationUserText } from './conversation-visibility.mjs';
+import { conversationUserImages, conversationUserText } from './conversation-visibility.mjs';
+import { normalizeConversationImages } from './conversation-images.mjs';
 const text = (value, limit) => typeof value === 'string' && limit > 0 ? value.slice(-limit) : '';
 const visibleTypes = new Set(['userMessage', 'agentMessage', 'plan', 'commandExecution', 'fileChange', 'mcpToolCall']);
 const messages = new Set(['userMessage', 'agentMessage', 'plan']);
@@ -16,6 +17,8 @@ export function mobileItem(item) {
     const parts = (Array.isArray(item.content) ? item.content : []).filter((c) => c?.type === 'text');
     if (parts.length > 8) truncated = true;
     result.content = [{ type: 'text', text: take(visible, 16_000) }];
+    const images = normalizeConversationImages(conversationUserImages(item));
+    if (images.length) result.images = images;
   } else if (messages.has(item.type)) result.text = take(item.text, 16_000);
   else if (item.type === 'commandExecution') { result.command = take(item.command, 2000); result.aggregatedOutput = take(item.aggregatedOutput, 6000); }
   else if (item.type === 'fileChange') {

@@ -1,9 +1,9 @@
-import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import * as Clipboard from '../platform/clipboard';
 import { desktopBridge } from '../platform/desktop';
 import { pullData, pullLink } from '../platform/pullFile';
-import { previewsAsText, type Puller, type RemoteEntry, type RemoteFilesStore } from '../session/remoteFiles';
+import { previewsAsImage, previewsAsText, type Puller, type RemoteEntry, type RemoteFilesStore } from '../session/remoteFiles';
 import { formatSize } from '../session/sharedFiles';
 import { useStore } from '../state/hooks';
 import { fileKind, fileTime } from './fileKind';
@@ -45,23 +45,35 @@ export function RemoteFileList({ store }: { store: RemoteFilesStore }) {
   const crumbs = path ? path.split('/') : [];
 
   if (preview) {
-    const { entry, file } = preview;
+    const { entry, file, imageUri } = preview;
     return <View style={s.body}>
       <View style={s.row}>
         <Button label="返回" accessibilityLabel="返回文件列表" onPress={() => store.closePreview()} />
         <Button label="取回到手机" strong onPress={() => pull(store, entry)} disabled={pulling !== null} />
+        {imageUri ? <Button label="复制链接" onPress={() => void copyLink(store, entry)} disabled={pulling !== null || linking !== null} /> : null}
         {file.text !== undefined ? <Button label="复制内容" onPress={() => void Clipboard.setStringAsync(file.text!).then((ok) => store.say(ok ? '已复制文件内容' : '复制失败', !ok), () => store.say('复制失败', true))} /> : null}
       </View>
       <Text style={s.title} numberOfLines={2}>{entry.name} · {formatSize(file.size)}</Text>
       <Status store={store} />
-      {file.text !== undefined
+      {imageUri ? (
+        <View style={s.imageBox}>
+          <Image
+            testID="remote-file-image-preview"
+            source={{ uri: imageUri }}
+            resizeMode="contain"
+            style={s.previewImage}
+            onError={() => store.say('这台设备暂不支持直接预览该图片格式，请点「取回到手机」打开', true)}
+          />
+        </View>
+      ) : file.text !== undefined
         ? <><Text selectable style={s.code}>{file.text.slice(0, 80_000)}</Text>{file.text.length > 80_000 ? <Text style={s.note}>这里只显示前 80,000 个字符，取回到手机可以看完整文件。</Text> : null}</>
         : <Text style={s.note}>这个文件不是文本，取回到手机后用对应的应用打开。</Text>}
     </View>;
   }
 
   const tapFile = (entry: RemoteEntry) => {
-    if (source.canRead && previewsAsText(entry)) void store.showText(entry);
+    if (previewsAsImage(entry)) void store.showImage(entry);
+    else if (source.canRead && previewsAsText(entry)) void store.showText(entry);
     else pull(store, entry);
   };
 
@@ -188,6 +200,8 @@ const s = StyleSheet.create({
   title: { color: colors.ink, fontSize: 14, fontWeight: '600', paddingHorizontal: 14 },
   note: { color: colors.muted, fontSize: 12, paddingHorizontal: 14, paddingVertical: 8 },
   code: { color: colors.inkDim, fontFamily: fonts.mono, fontSize: 12, lineHeight: 18, paddingHorizontal: 14 },
+  imageBox: { marginHorizontal: 14, borderRadius: 10, overflow: 'hidden', backgroundColor: colors.canvas, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.divider },
+  previewImage: { width: '100%', height: 320 },
   button: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, backgroundColor: colors.surfaceRaised },
   buttonStrong: { backgroundColor: colors.green },
   buttonText: { color: colors.ink, fontSize: 13 },

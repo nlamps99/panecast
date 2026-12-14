@@ -1,4 +1,4 @@
-import type { AgentItem } from './sourceStore';
+import type { AgentImage, AgentItem } from './sourceStore';
 import { itemText } from './sourceStore';
 
 /**
@@ -9,8 +9,8 @@ import { itemText } from './sourceStore';
  */
 export type CleanTool = { item: AgentItem; verb: string; summary: string; running: boolean; failed: boolean };
 export type CleanRow =
-  | { kind: 'user'; key: string; text: string }
-  | { kind: 'text'; key: string; text: string }
+  | { kind: 'user'; key: string; text: string; images?: readonly AgentImage[] }
+  | { kind: 'text'; key: string; text: string; images?: readonly AgentImage[] }
   | { kind: 'tools'; key: string; tools: CleanTool[]; summary: string; running: boolean; failed: boolean };
 
 const RUNNING = new Set(['inProgress', 'in_progress', 'running', 'pending']);
@@ -68,9 +68,12 @@ export function cleanTimeline(items: readonly AgentItem[]): CleanRow[] {
   for (const item of items) {
     if (item.type === 'userMessage' || item.type === 'agentMessage' || item.type === 'plan') {
       const text = itemText(item).trim();
-      if (!text) continue;
+      if (!text && !item.images?.length) continue;
       flush();
-      rows.push(item.type === 'userMessage' ? { kind: 'user', key: item.id, text } : { kind: 'text', key: item.id, text });
+      const images = item.images?.length ? item.images : undefined;
+      rows.push(item.type === 'userMessage'
+        ? { kind: 'user', key: item.id, text, ...(images ? { images } : {}) }
+        : { kind: 'text', key: item.id, text, ...(images ? { images } : {}) });
       anchor = item.id;
     } else tools.push(describeTool(item));
   }

@@ -4,7 +4,7 @@ import { ActivityIndicator, Pressable, RefreshControl, ScrollView, StyleSheet, T
 import Swipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { canManage, windowLabel, type SurfaceInfo, type WorkspaceInfo } from '../../session/surfaces';
+import { canManage, isTerminalSurface, surfaceKindBadge, windowLabel, type SurfaceInfo, type WorkspaceInfo } from '../../session/surfaces';
 import { actionErrorText, workspaceActionsFor } from '../../session/workspaceActions';
 import type { CloseReason, ConnectionStatus } from '../../protocol/connection';
 import { useAppState, useConnectionStatus, useMachine, useStore, useWatchedActivity, useWatchedInboxes } from '../../state/hooks';
@@ -349,7 +349,15 @@ function WorkspaceCard({ workspace, surfaces, surfacesUnread, activity, connecte
   const isCurrent = currentSurfaceId !== null;
   const surfaceActivity = (surface: SurfaceInfo) => activity[activityKey({ workspaceId: workspace.id, surfaceId: surface.id })];
   const running = surfaces.filter((surface) => surfaceActivity(surface)?.status === 'running');
-  const count = surfacesUnread ? '终端暂未读到' : `${surfaces.length} 个终端`;
+  const terminalCount = surfaces.filter(isTerminalSurface).length;
+  const panelCount = surfaces.length - terminalCount;
+  const count = surfacesUnread
+    ? '终端暂未读到'
+    : panelCount === 0
+    ? `${surfaces.length} 个终端`
+    : terminalCount === 0
+    ? `${panelCount} 个预览面板`
+    : `${terminalCount} 个终端 · ${panelCount} 个预览`;
   const meta = busy === 'rename' ? '正在重命名…' : busy === 'close' ? '正在关闭…' : `${count}${workspace.access === 'read' ? ' · 只读' : workspace.access === 'shared' ? ' · 别人分享的窗口' : ''}${workspace.selected ? ' · 电脑上正在用' : ''}`;
   const card = (
     <View style={[styles.card, isCurrent && styles.cardCurrent, busy && styles.cardBusy]}>
@@ -411,10 +419,11 @@ function WorkspaceCard({ workspace, surfaces, surfacesUnread, activity, connecte
           <ErrorRow text={error} onDismiss={onDismissError} />
         </View>
       ) : null}
-      {surfaces.length > 1 || (surfaces.length === 1 && surfaces[0].title !== workspace.title)
+      {surfaces.length > 1 || (surfaces.length === 1 && (surfaces[0].title !== workspace.title || !isTerminalSurface(surfaces[0])))
         ? surfaces.map((surface) => {
             const current = surface.id === currentSurfaceId;
             const runningHere = surfaceActivity(surface)?.status === 'running';
+            const kindBadge = surfaceKindBadge(surface);
             return (
               <Pressable
                 key={surface.id}
@@ -428,6 +437,7 @@ function WorkspaceCard({ workspace, surfaces, surfacesUnread, activity, connecte
               >
                 {runningHere ? <View style={styles.surfaceMarkBox}><TerminalActivityBadge activity={surfaceActivity(surface)} /></View>
                   : <Text style={[styles.surfaceMark, current && styles.surfaceMarkCurrent]}>{current ? '›' : '·'}</Text>}
+                {kindBadge ? <Text style={styles.surfaceKindBadge}>{kindBadge}</Text> : null}
                 <Text style={[styles.surfaceTitle, current && styles.surfaceTitleCurrent]} numberOfLines={1}>
                   {surface.title}
                 </Text>
@@ -582,6 +592,7 @@ const styles = StyleSheet.create({
   surfaceMarkCurrent: { color: colors.green },
   surfaceTitle: { flex: 1, color: colors.inkDim, fontSize: 14 },
   surfaceTitleCurrent: { color: colors.ink },
+  surfaceKindBadge: { color: colors.magenta, fontSize: 10, fontWeight: '700', fontFamily: fonts.mono },
   surfaceBadge: { color: colors.muted, fontSize: 11 },
   empty: { alignItems: 'center', gap: 6, paddingVertical: 40 },
   emptyTitle: { color: colors.inkDim, fontSize: 15 },
