@@ -42,6 +42,7 @@ import { TerminalChatView } from './TerminalChatView';
 import { TerminalCleanView } from './TerminalCleanView';
 import { CmuxSurfacePreview, ImageLightboxModal, TerminalImageContext, type LightboxTarget, type TerminalImageContextValue } from './RemoteImage';
 import { colors, fonts } from './theme';
+import { useConversationImages } from './useConversationImages';
 import { useKeyboardVisible } from './useKeyboardVisible';
 import { WorkspaceSidebar } from './WorkspaceSidebar';
 import { hideDesktopWindow, onDesktopCommand, shortcutLabel, useDesktopShell } from './desktopShell';
@@ -265,6 +266,8 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
     return () => conversation.stop();
   }, [conversation, terminalActive, chat, nonTerminal]);
   const defaultSnapshotLabel = surface?.title ?? workspace?.title ?? '电脑画面';
+  // The terminal view on a phone: the agent's images, which its TUI cannot show.
+  const agentImages = useConversationImages(machine, target ?? null, terminalActive && compact && !chat && !nonTerminal);
   const imageContext: TerminalImageContextValue = {
     channel,
     target: target ?? null,
@@ -471,6 +474,7 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
           compact={compact}
           toolsInHeader={desktopShell}
           onFindClosed={refocusSoon}
+          agentImages={agentImages}
           active={terminalActive}
           readOnly={readOnly}
           key={`${machine.computer?.id ?? 'demo'}:${target?.workspaceId}:${target?.surfaceId}`}

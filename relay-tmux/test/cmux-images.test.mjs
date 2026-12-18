@@ -153,6 +153,31 @@ test('Codex and Antigravity records preserve localImage paths and data-URL image
   assert.deepEqual(call.images, [{ path: '/Users/me/diagram.png' }]);
 });
 
+test('Codex\'s own image tool output (exec, view_image) keeps its images, and a reused cache file is marked as just used', async () => {
+  const sessionId = 'aaaaaaaa-bbbb-cccc-dddd-ffffffffffff';
+  const image = { type: 'input_image', image_url: `data:image/png;base64,${ONE_BY_ONE_PNG}`, detail: 'original' };
+  const records = [
+    { offset: 0, value: { type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '看看截图' }] } } },
+    { offset: 1, value: { type: 'response_item', payload: { type: 'custom_tool_call', name: 'exec', call_id: 'c1', input: 'const i = await view_image({path: "/tmp/shot.png"}); image(i.image_url);' } } },
+    { offset: 2, value: { type: 'response_item', payload: { type: 'custom_tool_call_output', call_id: 'c1', output: [{ type: 'input_text', text: 'Script completed' }, image] } } },
+    { offset: 3, value: { type: 'response_item', payload: { type: 'function_call', name: 'view_image', call_id: 'c2', arguments: '{"path":"/tmp/other.png"}' } } },
+    { offset: 4, value: { type: 'response_item', payload: { type: 'function_call_output', call_id: 'c2', output: [image] } } },
+  ];
+  const parsed = parseConversation(records, 'codex', sessionId);
+  const exec = parsed.items.find((i) => i.tool === 'exec');
+  assert.equal(exec.type, 'commandExecution');
+  assert.equal(exec.images.length, 1);
+  assert.ok(existsSync(exec.images[0].path));
+  const view = parsed.items.find((i) => i.tool === 'view_image');
+  assert.deepEqual(view.images, [{ path: '/tmp/other.png' }]);
+  // Parsing again reuses the file and moves it to the front of the sweep.
+  const { utimes, stat } = await import('node:fs/promises');
+  await utimes(exec.images[0].path, new Date(0), new Date(0));
+  const again = parseConversation(records, 'codex', sessionId).items.find((i) => i.tool === 'exec');
+  assert.equal(again.images[0].path, exec.images[0].path);
+  assert.ok((await stat(exec.images[0].path)).mtimeMs > Date.now() - 60_000);
+});
+
 test('HubSession enriches cmux filePreview surfaces and serves surface.snapshot', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'panecast-cmux-images-'));
   t.after(() => rm(dir, { recursive: true, force: true }));

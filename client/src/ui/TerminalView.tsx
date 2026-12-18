@@ -34,6 +34,7 @@ import { fileName } from '../session/filePreview';
 import { extractScreenImagePaths, hasTerminalInlineGraphics, isImagePath } from '../terminal/imagePaths';
 import { asPath } from '../terminal/paths';
 import { useTerminalImages } from './terminalImageContext';
+import type { ConversationImages } from './useConversationImages';
 import { TerminalTools } from './TerminalTools';
 import { TerminalFindBar } from './TerminalFindBar';
 import { desktopFontSize, showDesktopFontSize } from './terminalZoom';
@@ -99,6 +100,12 @@ type Props = {
   toolsInHeader?: boolean;
   /** The find bar closed: the screen puts focus back in the terminal input. */
   onFindClosed?: () => void;
+  /**
+   * The latest turn's images of the conversation this terminal runs (Codex,
+   * Claude Code), offered beside the image paths found on screen: the
+   * agent's TUI prints only text (useConversationImages).
+   */
+  agentImages?: ConversationImages;
   ref?: Ref<TerminalViewHandle>;
 };
 
@@ -118,7 +125,7 @@ export type TerminalViewHandle = {
  * with `surface.history`. Back at the bottom the live screen resumes. Pinch
  * changes the font size.
  */
-export function TerminalView({ session, state, fontSize, onFontSizeChange, placeholder, placeholderAction = null, onTap, readOnly = false, active = true, compact = false, toolsInHeader = false, onFindClosed, ref }: Props) {
+export function TerminalView({ session, state, fontSize, onFontSizeChange, placeholder, placeholderAction = null, onTap, readOnly = false, active = true, compact = false, toolsInHeader = false, onFindClosed, agentImages, ref }: Props) {
   const [width, setWidth] = useState(() => lastViewport.width);
   const [viewportHeight, setViewportHeight] = useState(() => lastViewport.height);
   const [toolsOpen, setToolsOpen] = useState(false);
@@ -832,6 +839,9 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
     () => Boolean(compact && !desktop && imageCtx && hasTerminalInlineGraphics(rows)),
     [compact, desktop, imageCtx, rows],
   );
+  // The conversation's images, less any the screen already names.
+  const conversationImages = compact && !desktop && imageCtx && agentImages
+    ? agentImages.images.filter((image) => !image.path || !screenImages.includes(image.path)) : [];
   useEffect(() => () => {
     if (autoScroll.current) clearInterval(autoScroll.current);
     if (copyNoticeTimer.current) clearTimeout(copyNoticeTimer.current);
@@ -1211,7 +1221,7 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
             accessibilityRole="button" accessibilityLabel="向下滚动程序" accessibilityHint="也可以在终端上下滑动"><Text style={styles.programButtonText}>↓</Text></Pressable>
         </View>
       ) : null}
-      {imageCtx && !selection && !toolsOpen && !findOpen && (hasInlineGraphics || screenImages.length > 0) ? (
+      {imageCtx && !selection && !toolsOpen && !findOpen && (hasInlineGraphics || screenImages.length > 0 || conversationImages.length > 0) ? (
         <View testID="terminal-image-chips" style={styles.imageChips} pointerEvents="box-none">
           {hasInlineGraphics ? (
             <Pressable
@@ -1237,6 +1247,23 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
                 accessibilityLabel={`查看图片 ${label}`}
               >
                 <Text style={styles.imageChipBadge}>IMG</Text>
+                <Text style={styles.imageChipText} numberOfLines={1}>{label}</Text>
+              </Pressable>
+            );
+          })}
+          {conversationImages.map((image, index) => {
+            const label = `${agentImages?.label ?? '对话'} 图片${conversationImages.length > 1 ? ` ${index + 1}` : ''}`;
+            const open = () => { if (image.path) imageCtx.openPath(image.path, label); else if (image.uri) imageCtx.openUri(image.uri, label); };
+            return (
+              <Pressable
+                key={image.path ?? image.uri ?? index}
+                onPress={open}
+                style={({ pressed }) => [styles.imageChip, pressed && styles.programButtonPressed]}
+                hitSlop={4}
+                accessibilityRole="button"
+                accessibilityLabel={`查看${label}`}
+              >
+                <Text style={styles.imageChipBadge}>图</Text>
                 <Text style={styles.imageChipText} numberOfLines={1}>{label}</Text>
               </Pressable>
             );

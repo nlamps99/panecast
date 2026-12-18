@@ -1,0 +1,21 @@
+name: PanecastAgentImagesUITests
+options:
+  bundleIdPrefix: com.nzx.panecast.qa
+settings:
+  base:
+    CODE_SIGNING_ALLOWED: NO
+    GENERATE_INFOPLIST_FILE: YES
+    SWIFT_VERSION: 5.0
+targets:
+  PanecastAgentImagesUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: '16.4'
+    sources: [Tests]
+schemes:
+  PanecastAgentImagesUITests:
+    build:
+      targets:
+        PanecastAgentImagesUITests: [test]
+    test:
+      targets: [PanecastAgentImagesUITests]

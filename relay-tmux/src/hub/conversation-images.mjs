@@ -1,10 +1,15 @@
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, statSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
-const MAX_CACHED_FILES = 200;
+/**
+ * Files kept, newest use first. A Codex session that screenshots a lot holds
+ * a few hundred images in the stretch the phone reads, so 200 removed images
+ * the phone was still showing.
+ */
+const MAX_CACHED_FILES = 600;
 const EXT_BY_MIME = {
   'image/png': 'png',
   'image/jpeg': 'jpg',
@@ -29,6 +34,11 @@ function ensureDirectory() {
   if (directoryReady && existsSync(directory)) return;
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   directoryReady = true;
+}
+
+/** Marks a cached image as just used, so the sweep keeps it over ones nobody asks for. */
+function touch(path) {
+  try { const now = new Date(); utimesSync(path, now, now); } catch {}
 }
 
 function sweepOldFiles() {
@@ -59,7 +69,7 @@ export function materializeBase64Image(base64, mimeType = 'image/png') {
   if (!ext) return null;
   const memoKey = `${ext}:${base64.length}:${base64.slice(0, 48)}:${base64.slice(-48)}`;
   const hit = memo.get(memoKey);
-  if (hit && existsSync(hit.path)) return hit;
+  if (hit && existsSync(hit.path)) { touch(hit.path); return hit; }
   let data;
   try { data = Buffer.from(base64, 'base64'); } catch { return null; }
   if (!data.length || data.length > MAX_IMAGE_BYTES) return null;
@@ -68,7 +78,7 @@ export function materializeBase64Image(base64, mimeType = 'image/png') {
     ensureDirectory();
     const path = join(directory, `${hash}.${ext}`);
     try { writeFileSync(path, data, { mode: 0o600, flag: 'wx' }); }
-    catch (error) { if (error?.code !== 'EEXIST') return null; }
+    catch (error) { if (error?.code !== 'EEXIST') return null; touch(path); }
     if (++writesSinceSweep >= 32) { writesSinceSweep = 0; sweepOldFiles(); }
     const entry = { path, mime_type: normalizedMime === 'image/jpg' ? 'image/jpeg' : normalizedMime };
     memo.set(memoKey, entry);
