@@ -2,11 +2,14 @@
   "baseUrl": "https://ningzx.cn/panecast",
   "downloadBase": "https://drink-1304262565.cos.ap-guangzhou.myqcloud.com/panecast",
   "mac": {
-    "date": "2026-11-17",
+    "date": "2026-12-18",
     "notes": [
-      "分享窗口的 Claude 带会话编号启动，访客和本人都能从会话记录往上翻历史（旧的分享窗口重新打开一次后生效）",
-      "网关缓存会话记录的各页，反复翻看和搜索整段会话更快",
-      "包含 0.1.12 的全部改进：终端颜色与光标、附件分块上传、分享窗口、新服务器地址"
+      "手机上能看到 Codex、Claude Code 会话里的图片：Codex 看过的截图、粘贴进去的图片，以及 cmux 的文件预览面板",
+      "cmux 的通知可以推送到手机；人在电脑前时手机不打扰",
+      "分享窗口：访客可以按文件夹浏览分享目录、加开和关闭终端；任务也能交给 Codex CLI、Antigravity CLI；受限分享的 Claude 不再拿到本机的密钥，并固定使用 Opus",
+      "Mac 桌面版可以把本机文件夹和这台电脑上的文件夹双向同步",
+      "读取 Claude Code 正在运行的会话更准确，压缩后也能接上；新增读取 Antigravity CLI 的会话",
+      "输入立即显示，读取不再挡住输入；给 Mac 桌面版的数据更少，切换更快"
     ]
   },
   "android": {
@@ -31,6 +34,18 @@
     "darwin-x64": "efcc2b0db6f94bf53eddb038fe2b370277a042bd29e4f19b8f8e23598795b819"
   },
   "history": [
+    {
+      "platform": "macOS CLI",
+      "version": "0.1.13",
+      "file": "panecast-cli-0.1.13.tgz",
+      "sha256": "d44b723a1d996b5d9fb7f4b626ffa8ab79098df077cdd8ed4e23baaa5192c353",
+      "date": "2026-11-17",
+      "notes": [
+        "分享窗口的 Claude 带会话编号启动，访客和本人都能从会话记录往上翻历史（旧的分享窗口重新打开一次后生效）",
+        "网关缓存会话记录的各页，反复翻看和搜索整段会话更快",
+        "包含 0.1.12 的全部改进：终端颜色与光标、附件分块上传、分享窗口、新服务器地址"
+      ]
+    },
     {
       "platform": "macOS CLI",
       "version": "0.1.12",
