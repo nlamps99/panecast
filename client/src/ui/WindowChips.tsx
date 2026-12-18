@@ -4,6 +4,7 @@ import { windowLabel, type WindowInfo } from '../session/surfaces';
 import { colors, fonts } from './theme';
 import type { ActivityState } from '../session/terminalActivity';
 import { TerminalActivityBadge } from './TerminalActivityBadge';
+import { useSelectedInView } from './useSelectedInView';
 
 type Props = {
   windows: readonly WindowInfo[];
@@ -17,9 +18,11 @@ type Props = {
  * (and with older cmux, which reports none), where it would only be noise.
  */
 export function WindowChips({ windows, selectedId, onSelect, activity }: Props) {
+  // The selected window's chip stays in view, wherever the row was scrolled.
+  const row = useSelectedInView(selectedId);
   if (windows.length < 2) return null;
   return (
-    <ScrollView horizontal style={styles.scroller} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row} keyboardShouldPersistTaps="handled">
+    <ScrollView horizontal {...row.scrollProps} style={styles.scroller} showsHorizontalScrollIndicator={false} contentContainerStyle={styles.row} keyboardShouldPersistTaps="handled">
       {windows.map((window) => {
         const selected = window.id === selectedId;
         const label = windowLabel(window);
@@ -28,6 +31,7 @@ export function WindowChips({ windows, selectedId, onSelect, activity }: Props) 
         return (
           <Pressable
             key={window.id}
+            onLayout={row.itemLayout(window.id)}
             onPress={() => {
               if (!selected) onSelect(window.id);
             }}

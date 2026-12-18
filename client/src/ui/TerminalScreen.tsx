@@ -44,6 +44,7 @@ import { CmuxSurfacePreview, ImageLightboxModal, TerminalImageContext, type Ligh
 import { colors, fonts } from './theme';
 import { useConversationImages } from './useConversationImages';
 import { useKeyboardVisible } from './useKeyboardVisible';
+import { useSelectedInView } from './useSelectedInView';
 import { WorkspaceSidebar } from './WorkspaceSidebar';
 import { hideDesktopWindow, onDesktopCommand, shortcutLabel, useDesktopShell } from './desktopShell';
 import { CloseButton } from './CloseButton';
@@ -155,6 +156,8 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
   const [terminalActive, setTerminalActive] = useState(false);
   useTerminalPathClicks(desktopShell && terminalActive && Boolean(files) && !shownFile, previewPath);
   const target = state.target;
+  // The phone's tab row keeps the open terminal's tab in view.
+  const chipRow = useSelectedInView(target?.surfaceId);
   const isOpen = status.state === 'open';
   const actions = useMemo(() => new SurfaceActions(machine), [machine]);
   const { running, error: actionError } = useStore(actions);
@@ -336,7 +339,7 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
       deps: machine, actions, rename: terminalRename, workspace, surface: item, count: siblings.length, connected: isOpen, busy, onError: setTargetError,
     }))) : {};
     return (
-      <View key={item.id} style={[styles.terminalChip, selected && styles.chipSelected, busy && !selected && styles.chipBusy]} {...menuProps}>
+      <View key={item.id} onLayout={chipRow.itemLayout(item.id)} style={[styles.terminalChip, selected && styles.chipSelected, busy && !selected && styles.chipBusy]} {...menuProps}>
       <Pressable
         ref={desktop ? hoverTitle(item.title) : undefined}
         onPress={() => {
@@ -543,7 +546,7 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
           </Pressable> : null}
         </View>
         {chipsShown && target ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.chips, compact && styles.compactChips]}>
+            <ScrollView horizontal {...chipRow.scrollProps} showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.chips, compact && styles.compactChips]}>
               {siblings.map(terminalChip)}
               {newTerminalChip}
             </ScrollView>
