@@ -212,17 +212,17 @@ export class TerminalConversationStore {
       if (unsupported) this.terminalChanged();
     }
   }
-  async send(text: string): Promise<SendReceipt> {
+  async send(text: string, { cmuxChat = false } = {}): Promise<SendReceipt> {
     const target = this.state.target, current = this.terminal.getState().target;
     if (!text.trim()) return { status: 'not_sent', message: '请输入消息' };
-    if (/[\r\n]/.test(text) && this.state.inputMethod !== 'terminal.paste') {
+    if (!cmuxChat && /[\r\n]/.test(text) && this.state.inputMethod !== 'terminal.paste') {
       // Only a bound conversation on an older computer gains multi-line sends by updating.
       return { status: 'not_sent', message: this.state.available === true
         ? '电脑上的 Panecast 版本较旧，还不能发多行消息。可以合成一行发送，或更新电脑端；草稿已保留'
         : '这个终端一次只能发一行。请去掉换行后发送，或分几次发送；草稿已保留' };
     }
     const screen = this.terminal.getState();
-    if (!screen.fromCache && terminalDecision(plainTerminalRows(screen.screen.rows))) return { status: 'not_sent', message: '终端正在等待选择，请先使用上方的提问卡片；草稿已保留' };
+    if (!cmuxChat && !screen.fromCache && terminalDecision(plainTerminalRows(screen.screen.rows))) return { status: 'not_sent', message: '终端正在等待选择，请先使用上方的提问卡片；草稿已保留' };
     if (!target || !same(target, current) || this.state.blocked) return { status: 'not_sent', message: '终端已切换，草稿已保留' };
     const selection = this.terminal.selectionVersion;
     const id = `terminal-input:${Date.now()}:${++this.serial}`;
@@ -232,7 +232,7 @@ export class TerminalConversationStore {
     // A retry replaces the failed bubble; in a shell the new command starts fresh output.
     const kept = this.state.submissions.filter(item => item.status !== 'not_sent' && !(shell && item.status !== 'sending'));
     this.update({ submissions: [...kept, submission].slice(-40), ...(shell ? { output: '' } : {}) });
-    const receipt = await this.terminal.submitLine(text, { paste: this.state.inputMethod === 'terminal.paste' });
+    const receipt = await this.terminal.submitLine(text, { paste: this.state.inputMethod === 'terminal.paste', cmuxChat });
     this.repository?.invalidate(target);
     if (!this.disposed && selection === this.terminal.selectionVersion && same(target, this.state.target)) {
       this.update({ submissions: this.state.submissions.map(item => item.id === id ? { ...item, status: receipt.status, message: receipt.message } : item) });

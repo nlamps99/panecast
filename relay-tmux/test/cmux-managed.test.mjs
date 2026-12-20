@@ -93,7 +93,7 @@ test('each cmux app gets its own loopback relay, state and source', async (t) =>
   const path = join(root, 'config', 'hub-relay.json');
   await mkdir(join(root, 'config'));
   await writeFile(path, JSON.stringify({ sources: [{ id: 'tmux', type: 'tmux' }] }), { mode: 0o600 });
-  const options = { home: root, lanHost: undefined, tmux: () => true, managed: { binary: relay.binary, installations: async () => [STABLE, DR2] } };
+  const options = { home: root, lanHost: undefined, cmuxTui: async () => null, tmux: () => true, managed: { binary: relay.binary, installations: async () => [STABLE, DR2] } };
 
   assert.deepEqual(await discoverInto(path, options), ['cmux', 'cmux-dev-dr2-selfhost']);
   const [, stable, dr2] = JSON.parse(await readFile(path, 'utf8')).sources;
@@ -123,7 +123,7 @@ test('a relay from before variants is pinned to the official app, or to the only
     await writeFile(join(base, 'relay.json'), JSON.stringify({ listen: '127.0.0.1:4401', transport: 'direct' }));
     return [{ id: 'cmux', name: 'cmux', type: 'cmux', url: 'ws://127.0.0.1:4401/v1/ws', device_id: MANAGED_DEVICE_ID, token: 't', managed: true, state_dir: base }];
   };
-  const run = (installations, sources) => discoverSources(sources, { home: root, tmux: () => false, managed: { stateDirectory: base, binary: relay.binary, installations: async () => installations } });
+  const run = (installations, sources) => discoverSources(sources, { home: root, cmuxTui: async () => null, tmux: () => false, managed: { stateDirectory: base, binary: relay.binary, installations: async () => installations } });
 
   let { sources, added } = await run([DR2], await legacy());
   assert.deepEqual(added.map((s) => s.id), ['cmux'], 'only the pinned source changes');
@@ -139,7 +139,7 @@ test('a relay registered through LAN pairing serves the official app; other apps
   const root = await directory(t);
   const relay = await fakeRelay(t, root);
   const lan = { id: 'cmux', type: 'cmux', url: 'ws://127.0.0.1:4399/v1/ws', device_id: 'hub', token: 'x' };
-  const { sources, added } = await discoverSources([lan], { home: root, tmux: () => false,
+  const { sources, added } = await discoverSources([lan], { home: root, cmuxTui: async () => null, tmux: () => false,
     managed: { stateDirectory: join(root, 'cmux-gateway'), binary: relay.binary, installations: async () => [STABLE, DR2] } });
   assert.deepEqual(added.map((s) => s.id), ['cmux-dev-dr2-selfhost']);
   assert.deepEqual(sources[0], lan, 'the installed relay is untouched');
@@ -148,7 +148,7 @@ test('a relay registered through LAN pairing serves the official app; other apps
 test('no relay is provisioned without cmux, without a binary, or when the relay cannot issue a credential', async (t) => {
   const root = await directory(t);
   const relay = await fakeRelay(t, root);
-  const base = { home: root, lanHost: undefined, tmux: () => false };
+  const base = { home: root, lanHost: undefined, cmuxTui: async () => null, tmux: () => false };
   const managed = { stateDirectory: join(root, 'state'), binary: relay.binary };
   assert.deepEqual((await discoverSources([], { ...base, managed: { ...managed, installations: async () => [] } })).added, []);
   assert.deepEqual((await discoverSources([], { ...base, managed: { ...managed, binary: null, installations: async () => [DR2] } })).added, []);

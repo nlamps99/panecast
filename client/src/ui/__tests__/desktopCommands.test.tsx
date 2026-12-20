@@ -2,6 +2,7 @@ import { act, type ReactNode } from 'react';
 import { TerminalSession, type RpcChannel } from '../../session/terminalSession';
 import { WorkspaceStore } from '../../session/workspaceStore';
 import type { Machine } from '../../state/appStore';
+import { setWorkspaceGroupFold } from '../sidebarModel';
 
 const mockNavigate = jest.fn();
 const mockOpen = jest.fn();
@@ -32,7 +33,7 @@ beforeEach(async () => {
   jest.clearAllMocks();
   mockPinned = []; setSidebarQuery(''); setSidebarHidden(false);
   const channel: RpcChannel = { isOpen: true, onPush: () => () => {}, onStatus: () => () => {}, async call<T>(method: string, params?: Record<string, unknown>): Promise<T> {
-    if (method === 'workspace.list') return { workspaces: [{ id: 'a', title: 'alpha', index: 0 }, { id: 'b', title: 'beta', index: 1 }, { id: 'c', title: 'gamma', index: 2 }] } as T;
+    if (method === 'workspace.list') return { workspaces: [{ id: 'a', title: 'alpha', index: 0 }, { id: 'b', title: 'beta', index: 1, group_id: 'g', group_title: 'tools' }, { id: 'c', title: 'gamma', index: 2 }] } as T;
     if (method === 'surface.list') return { surfaces: params?.workspace_id === 'a' ? [surface('a1', 0), surface('a2', 1), surface('a3', 2)] : [surface(`${params?.workspace_id}1`, 0)] } as T;
     return {} as T;
   } };
@@ -51,6 +52,20 @@ describe('commands follow the sidebar', () => {
     machine.session.setTarget({ workspaceId: 'c', surfaceId: 'c1' });
     runDesktopCommand(machine, { kind: 'workspace', step: -1 });
     expect(mockOpen).toHaveBeenLastCalledWith(machine, 'b', 'b1');
+  });
+
+  it('skips folded cmux groups unless the sidebar search expands them', () => {
+    machine.session.setTarget({ workspaceId: 'a', surfaceId: 'a1' });
+    setWorkspaceGroupFold('mac', 'g', true);
+    try {
+      runDesktopCommand(machine, { kind: 'workspace', step: 1 });
+      expect(mockOpen).toHaveBeenLastCalledWith(machine, 'c', 'c1');
+      setSidebarQuery('tools');
+      runDesktopCommand(machine, { kind: 'workspace', step: 1 });
+      expect(mockOpen).toHaveBeenLastCalledWith(machine, 'b', 'b1');
+    } finally {
+      setWorkspaceGroupFold('mac', 'g', false);
+    }
   });
 
   it('skips workspaces the sidebar filter hides', () => {

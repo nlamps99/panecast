@@ -35,6 +35,14 @@ it('sends exact Chinese text and Enter through the selected terminal, then recon
   await store.refresh(); expect(store.getState().submissions).toHaveLength(0); expect(store.getState().items).toHaveLength(1);
 });
 
+it('submits a native cmux chat as one write, with no paste, batching or extra Enter', async () => {
+  const text = '第一行\n第二行';
+  expect((await store.send(text, { cmuxChat: true })).status).toBe('sent');
+  expect(channel.calls.filter(call => ['surface.input', 'surface.send_text', 'surface.send_key', 'terminal.paste'].includes(call.method))).toEqual([
+    { method: 'surface.send_text', params: { workspace_id: 'workspace', surface_id: 'surface', text } },
+  ]);
+});
+
 it('preserves a multi-line draft on older gateways instead of submitting each line separately', async () => {
   const receipt = await store.send('first line\nsecond line');
   expect(receipt.status).toBe('not_sent'); expect(receipt.message).toContain('版本较旧');

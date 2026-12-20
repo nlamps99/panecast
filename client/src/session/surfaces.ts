@@ -33,7 +33,16 @@ export type WorkspaceInfo = {
   groupColor?: string;
   groupCollapsed?: boolean;
 };
-export type SurfaceInfo = { id: string; title: string; index: number; focused: boolean; type: string; filePath?: string };
+export type SurfaceInfo = {
+  id: string;
+  title: string;
+  index: number;
+  focused: boolean;
+  type: string;
+  filePath?: string;
+  /** cmux 2.0 exposes these chats as terminals, but each write submits a whole message. */
+  cmuxChat?: 'chief' | 'agent';
+};
 
 export function isTerminalSurface(surface: { type?: string } | null | undefined): boolean {
   return !surface?.type || surface.type === 'terminal';
@@ -41,8 +50,10 @@ export function isTerminalSurface(surface: { type?: string } | null | undefined)
 
 const IMAGE_PREVIEW_EXT = /\.(png|jpe?g|gif|webp|heic|heif|bmp|ico|avif)$/i;
 
-/** Short badge for non-terminal cmux panels (`filepreview`, `markdown`). */
-export function surfaceKindBadge(surface: { type?: string; title?: string; filePath?: string } | null | undefined): string | null {
+/** Short badge for native cmux chats and preview panels. */
+export function surfaceKindBadge(surface: Partial<SurfaceInfo> | null | undefined): string | null {
+  if (surface?.cmuxChat === 'chief') return 'Chief';
+  if (surface?.cmuxChat === 'agent') return 'Agent';
   if (!surface || isTerminalSurface(surface)) return null;
   if (surface.type === 'markdown') return '文档';
   if (surface.type === 'filepreview') {
@@ -154,6 +165,7 @@ export async function listSurfaces(channel: RpcChannel, workspaceId: string, win
       const rawType = (stringField(item, 'type') ?? 'terminal').toLowerCase();
       const type = rawType === 'file_preview' || rawType === 'filepreview' ? 'filepreview' : rawType;
       const filePath = stringField(item, 'file_path');
+      const chat = type === 'terminal' && isObject(item.cmux_chat) ? item.cmux_chat.kind : undefined;
       return {
         id,
         title: stringField(item, 'title') ?? id,
@@ -161,6 +173,7 @@ export async function listSurfaces(channel: RpcChannel, workspaceId: string, win
         focused: item.focused === true,
         type,
         ...(filePath ? { filePath } : {}),
+        ...(chat === 'chief' || chat === 'agent' ? { cmuxChat: chat } : {}),
       };
     })
     .filter((s): s is SurfaceInfo => s !== null && (s.type === 'terminal' || s.type === 'filepreview' || s.type === 'markdown'))

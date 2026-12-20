@@ -11,7 +11,7 @@ import { quickOpenState, setQuickOpen, showNotice } from './quickOpenState';
 import { sessionMemory } from '../state/sessionMemory';
 import { SurfaceActions } from '../session/surfaceActions';
 import { desktopCommand, emitDesktopCommand, hideDesktopWindow, menuCommand, menuShortcut, setSidebarHidden, sidebarState, type DesktopCommand } from './desktopShell';
-import { sidebarWorkspaces } from './sidebarModel';
+import { groupWorkspaceSections, sidebarWorkspaces, workspaceGroupFolds } from './sidebarModel';
 import { zoomDesktopTerminal } from './terminalZoom';
 
 /** Where the window is: the route on screen and whether the sidebar shell is up. */
@@ -21,8 +21,12 @@ export type DesktopContext = { pathname: string; shell: boolean };
 function terminalsAround(machine: Machine) {
   const state = machine.workspaces.getState();
   const target = machine.session.getState().target;
-  const { pinned, order } = sessionMemory.computer(machine.computer?.id ?? 'demo');
-  const workspaces = sidebarWorkspaces(state.workspaces, state.surfaces, pinned, order, sidebarState().query);
+  const computerId = machine.computer?.id ?? 'demo';
+  const { pinned, order } = sessionMemory.computer(computerId);
+  const { query } = sidebarState();
+  const shown = sidebarWorkspaces(state.workspaces, state.surfaces, pinned, order, query);
+  const workspaces = groupWorkspaceSections(shown, pinned, workspaceGroupFolds(computerId), Boolean(query.trim()))
+    .flatMap(section => section.workspaces);
   const workspaceIndex = target ? workspaces.findIndex((w) => w.id === target.workspaceId) : -1;
   // The sidebar and the tab row list a workspace's terminals in the computer's order.
   const surfaces = target ? state.surfaces[target.workspaceId] ?? state.known.surfaces[target.workspaceId] ?? [] : [];

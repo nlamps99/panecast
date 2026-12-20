@@ -101,8 +101,12 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
   const state = useStore(session);
   const { workspaces, surfaces, known, selectedWindowId } = useStore(machine.workspaces);
   const { fontSize, inputMode, desktopInputMode, terminalWrap, desktopTerminalWrap, desktopFilesPanel, desktopFilesWidth } = usePrefs();
-  // 对话/终端 is each terminal's own; one never switched shows the saved default.
-  const [terminalPresentation, setTerminalPresentation] = useTerminalPresentation(machine.computer?.id ?? 'demo', state.target?.surfaceId);
+  const target = state.target;
+  const siblings = target ? (surfaces[target.workspaceId] ?? known.surfaces[target.workspaceId] ?? []) : [];
+  const surface = siblings.find((s) => s.id === target?.surfaceId);
+  const cmuxChat = Boolean(surface?.cmuxChat);
+  // Start native chats in 对话, still respecting a view the user chose for this tab.
+  const [terminalPresentation, setTerminalPresentation] = useTerminalPresentation(machine.computer?.id ?? 'demo', target?.surfaceId, cmuxChat ? 'chat' : undefined);
   const desktop = desktopBridge() !== null;
   const compact = !desktop;
   // Phone landscape: about 390 pt of height, so every row of chrome costs terminal lines.
@@ -161,7 +165,6 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
   }, [files, fileTabs, filesHere]);
   const [terminalActive, setTerminalActive] = useState(false);
   useTerminalPathClicks(desktopShell && terminalActive && Boolean(files) && !shownFile, previewPath);
-  const target = state.target;
   // The phone's tab row keeps the open terminal's tab in view.
   const chipRow = useSelectedInView(target?.surfaceId);
   const isOpen = status.state === 'open';
@@ -267,8 +270,6 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
     if (command.kind === 'new' && !desktopShell && target && !readOnly) void actions.create(target.workspaceId);
   }), [chat, readOnly, machine, actions, fileTabs, shared, setTerminalPresentation, desktopShell, target]);
 
-  const siblings = target ? (surfaces[target.workspaceId] ?? known.surfaces[target.workspaceId] ?? []) : [];
-  const surface = siblings.find((s) => s.id === target?.surfaceId);
   const nonTerminal = Boolean(surface && !isTerminalSurface(surface));
   const fallbackSurfaceId = nonTerminal ? siblings.find(isTerminalSurface)?.id ?? target?.surfaceId ?? null : target?.surfaceId ?? null;
   useEffect(() => {
@@ -532,7 +533,9 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
         {readOnly ? <Text style={[styles.readOnly, landscape && styles.landscapeReadOnly]}>这个来源只允许读取</Text> : null}
         {sharedFiles && target ? <SharedFilesBar store={sharedFiles} onShowAll={() => desktopShell ? setPrefs({ desktopFilesPanel: true }) : setFilesOpen(true)} /> : null}
         <InputBar key={`${machine.computer?.id ?? 'demo'}:${target?.workspaceId}:${target?.surfaceId}:${terminalPresentation}:${desktop ? desktopInputMode : inputMode}`} session={session} disabled={!target || readOnly} error={state.input.error} inputRef={inputRef}
-          presentation={chat ? 'chat' : 'terminal'} onSubmitLine={chat ? text => conversation.send(text) : undefined} compactHeight={landscape} />
+          presentation={chat || cmuxChat ? 'chat' : 'terminal'}
+          onSubmitLine={chat ? text => conversation.send(text, { cmuxChat }) : cmuxChat ? text => session.submitLine(text, { cmuxChat }) : undefined}
+          compactHeight={landscape} />
       </View>}
   </>;
 

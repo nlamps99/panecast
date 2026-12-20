@@ -88,7 +88,7 @@ export function terminalPresentations(): TerminalPresentationStore {
  * The presentation of one terminal and a setter for it. Without a terminal
  * (none chosen yet) the setter changes the saved default instead.
  */
-export function useTerminalPresentation(computerId: string, surfaceId: string | null | undefined): [TerminalPresentation, (mode: TerminalPresentation) => void] {
+export function useTerminalPresentation(computerId: string, surfaceId: string | null | undefined, initialMode?: TerminalPresentation): [TerminalPresentation, (mode: TerminalPresentation) => void] {
   const store = terminalPresentations();
   const { terminalPresentation } = usePrefs();
   useEffect(() => { void store.load(); }, [store]);
@@ -98,5 +98,5 @@ export function useTerminalPresentation(computerId: string, surfaceId: string | 
     if (surfaceId) store.choose(computerId, surfaceId, mode);
     else setPrefs({ terminalPresentation: mode });
   };
-  return [choice ?? terminalPresentation, set];
+  return [choice ?? initialMode ?? terminalPresentation, set];
 }

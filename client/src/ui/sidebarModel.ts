@@ -154,10 +154,14 @@ const subscribeFolds = (listener: () => void) => {
   return () => { foldListeners.delete(listener); };
 };
 
+export function workspaceGroupFolds(computerId: string): Readonly<Record<string, boolean>> {
+  return groupFoldsByComputer[computerId] ?? EMPTY_FOLDS;
+}
+
 export function useWorkspaceGroupFolds(computerId: string): Readonly<Record<string, boolean>> {
   return useSyncExternalStore(
     subscribeFolds,
-    () => groupFoldsByComputer[computerId] ?? EMPTY_FOLDS,
+    () => workspaceGroupFolds(computerId),
     () => EMPTY_FOLDS,
   );
 }

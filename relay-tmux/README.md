@@ -25,6 +25,12 @@ Use `panecast status`, `panecast logs`, `panecast restart`, and `panecast stop`
 to manage the macOS background service. Stop the service before uninstalling.
 Configuration and paired devices stay under `~/.cmuxremote/` across upgrades.
 
+Starting with 0.1.15, the Mac gateway detects cmux 2.0.0 alongside classic
+cmux. It connects to the running 2.0 app through its bundled CLI. After
+upgrading, run `panecast restart` and select that cmux window in Panecast
+for Mac 0.2.39 or later to see workspace groups, native Chief and Agent chats,
+terminals and local file previews.
+
 To connect cmux, tmux, and Codex through one pairing, see the [unified hub guide](HUB.md).
 
 Connect Panecast to tmux on Linux or macOS. Requires Node.js 22+ and tmux 3.2+.

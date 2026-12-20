@@ -9,6 +9,8 @@ const mockCloseWindow = jest.fn();
 const mockOpenTools = jest.fn();
 const mockOpenOutput = jest.fn();
 const mockViewProps = jest.fn();
+const mockInputProps = jest.fn();
+const mockChatSend = jest.fn();
 const mockTreeProps = jest.fn();
 const mockInboxState = { items: [], pendingByWorkspace: {} };
 let mockFilesPanel = false;
@@ -39,14 +41,19 @@ jest.mock('../../state/navigation', () => ({ backToWorkspaces: jest.fn(), showWo
 jest.mock('../../state/prefs', () => ({ setPrefs: jest.fn(), clampFontSize: (size: number) => size, FONT_SIZE_MIN: 9, FONT_SIZE_MAX: 20,
   usePrefs: () => ({ fontSize: 13, inputMode: 'line', desktopInputMode: 'line', terminalPresentation: 'terminal', terminalWrap: true, desktopTerminalWrap: false, tabletSidebar: false,
     desktopFilesPanel: mockFilesPanel, desktopFilesWidth: 260 }) }));
-jest.mock('../../state/terminalPresentation', () => ({ useTerminalPresentation: () => ['terminal', jest.fn()] }));
+jest.mock('../../state/terminalPresentation', () => ({
+  useTerminalPresentation: (_computer: string, _surface: string, initialMode = 'terminal') => {
+    const React = jest.requireActual('react') as typeof import('react');
+    return React.useState(initialMode);
+  },
+}));
 jest.mock('../Sheet', () => ({ useSheet: () => ({ visible: false, open() {}, close() {}, onClosed() {} }), Sheet: () => null, SheetRow: () => null }));
 jest.mock('../../state/sessionMemory', () => ({ sessionMemory: { computer: () => ({ recent: [] }), visit: jest.fn() } }));
 jest.mock('../../session/hostStatus', () => ({ HostStatusStore: class {
   private state = { battery: null };
   getState = () => this.state; subscribe = () => () => {}; start() {} stop() {} refresh() {}
 } }));
-jest.mock('../../session/terminalConversation', () => ({ TerminalConversationStore: class { start() {} stop() {} dispose() {} } }));
+jest.mock('../../session/terminalConversation', () => ({ TerminalConversationStore: class { start() {} stop() {} dispose() {} send = mockChatSend; } }));
 jest.mock('../TerminalView', () => {
   const React = jest.requireActual('react') as typeof import('react');
   return {
@@ -55,7 +62,7 @@ jest.mock('../TerminalView', () => {
   };
 });
 jest.mock('../TerminalChatView', () => ({ TerminalChatView: () => null }));
-jest.mock('../InputBar', () => ({ InputBar: () => null }));
+jest.mock('../InputBar', () => ({ InputBar: (props: unknown) => { mockInputProps(props); return null; } }));
 jest.mock('../ProjectBrowser', () => ({ ProjectBrowser: () => 'PROJECT_BROWSER' }));
 jest.mock('../SharedFiles', () => ({ SharedFilesBar: () => null, SharedFilesSheet: () => null }));
 jest.mock('../FilePreview', () => ({ FilePreview: () => null }));
@@ -86,7 +93,9 @@ afterEach(async () => { await act(async () => root.unmount()); mockMachine?.sess
 afterAll(() => dom.window.close());
 
 async function mount(access = 'control') {
-  let surfaces = [0, 1].map((index) => ({ id: `s${index}`, title: `terminal ${index}`, index, type: 'terminal' }));
+  let surfaces = [0, 1].map((index) => ({ id: `s${index}`, title: `terminal ${index}`, index, type: 'terminal',
+    ...(index === 0 && mockChatKind ? { cmux_chat: { kind: mockChatKind } } : {}),
+  }));
   const channel: RpcChannel = { isOpen: true, onPush: () => () => {}, onStatus: () => () => {}, async call<T>(method: string, params?: Record<string, unknown>): Promise<T> {
     calls.push({ method, params });
     if (method === 'workspace.list') return { workspaces: [{ id: 'w', title: 'project', index: 0, access }] } as T;
@@ -101,8 +110,30 @@ async function mount(access = 'control') {
 }
 const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
 
+let mockChatKind: 'chief' | 'agent' | undefined;
+afterEach(() => { mockChatKind = undefined; });
+
+it.each(['chief', 'agent'] as const)('composes whole messages in cmux %s tabs even when viewing the terminal', async (kind) => {
+  mockChatKind = kind;
+  await mount();
+  expect(container.textContent).toContain(kind === 'chief' ? 'Chief' : 'Agent');
+  expect(mockViewProps).not.toHaveBeenCalled();
+  expect(mockInputProps.mock.lastCall![0].presentation).toBe('chat');
+  mockInputProps.mock.lastCall![0].onSubmitLine('你好');
+  expect(mockChatSend).toHaveBeenCalledWith('你好', { cmuxChat: true });
+
+  await act(async () => button('终端模式')!.click());
+  expect(mockViewProps).toHaveBeenCalled();
+  expect(mockInputProps.mock.lastCall![0].presentation).toBe('chat');
+  await act(async () => { await mockInputProps.mock.lastCall![0].onSubmitLine('第一行\n第二行'); });
+  expect(calls.filter(c => ['surface.send_text', 'surface.input', 'surface.send_key', 'terminal.paste'].includes(c.method))).toEqual([
+    { method: 'surface.send_text', params: { workspace_id: 'w', surface_id: 's0', text: '第一行\n第二行' } },
+  ]);
+});
+
 it('puts the tabs, the mode switch and the tools in one header row', async () => {
   await mount();
+  expect(mockInputProps.mock.lastCall![0].presentation).toBe('terminal');
   for (const label of ['terminal 0', 'terminal 1', '新建终端', '对话模式', '终端模式', '切换为自动折行', '在终端输出中搜索', '复制终端输出', '显示终端所在目录的文件']) expect(button(label)).not.toBeNull();
   // The sidebar names the workspace and has the pages; no back button, title or hint rows here.
   expect(button('返回')).toBeNull();

@@ -93,7 +93,7 @@ export type TerminalState = {
 export type SendReceipt = { status: 'sent' | 'not_sent' | 'unknown'; message: string };
 type KeystrokeItem = KeyAction;
 type InputItem = KeystrokeItem
-  | { kind: 'line'; text: string; target: SurfaceTarget; paste?: boolean; resolve: (result: SendReceipt) => void }
+  | { kind: 'line'; text: string; target: SurfaceTarget; paste?: boolean; cmuxChat?: boolean; resolve: (result: SendReceipt) => void }
   | { kind: 'paste'; text: string; target: SurfaceTarget; fallback: readonly KeystrokeItem[] | null; resolve: (result: SendReceipt) => void }
   | { kind: 'promptKeys'; keys: readonly Key[]; screen: ScreenState; target: SurfaceTarget; resolve: (result: SendReceipt) => void };
 /** The shapes of `terminal.paste` a gateway may take or refuse: older hubs require `submit_key` and visible text. */
@@ -1086,14 +1086,14 @@ export class TerminalSession {
    * paste it is typed as before. `paste`: always paste it (a bound
    * conversation), never type it.
    */
-  submitLine(line: string, options: { paste?: boolean } = {}): Promise<SendReceipt> {
+  submitLine(line: string, options: { paste?: boolean; cmuxChat?: boolean } = {}): Promise<SendReceipt> {
     const target = this.state.target;
     if (!target || !this.channel.isOpen || this.disposed) {
       return Promise.resolve({ status: 'not_sent', message: '尚未连接，草稿已保留' });
     }
     this.revealInputResult();
     return new Promise((resolve) => {
-      this.queue.push({ kind: 'line', text: line, target, paste: options.paste, resolve });
+      this.queue.push({ kind: 'line', text: line, target, paste: options.paste, cmuxChat: options.cmuxChat, resolve });
       void this.pump();
     });
   }
@@ -1289,6 +1289,11 @@ export class TerminalSession {
     }
     if (item.kind === 'line') {
       if (!sameTarget(target, item.target)) throw unsent('target_changed', '终端已切换');
+      if (item.cmuxChat) {
+        // One write is a complete Chief/Agent message, including any line breaks.
+        await this.channel.call('surface.send_text', { ...ids, text: item.text });
+        return;
+      }
       if (item.text && (item.paste || /[\r\n]/.test(item.text))) {
         const pasted = await this.paste(target, item.text, true);
         if (pasted) return pasted.note;
