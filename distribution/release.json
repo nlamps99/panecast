@@ -4,9 +4,9 @@
   "mac": {
     "date": "2026-12-20",
     "notes": [
-      "支持 cmux 2.0.0，可同时接入新版与经典版 cmux。升级后请运行 panecast restart，再在 Panecast 中选择正在使用的 cmux 窗口",
-      "同步工作区分组、置顶状态和终端历史，可打开 Chief、Agent 对话和本地文件预览标签",
-      "支持在 cmux 2.0 中重命名标签、成批发送按键和接收通知"
+      "修复同时安装经典版 cmux 和 cmux 2.0 时，手机上只显示新版窗口的问题。升级后会自动修正经典版的连接配置，保留原有配对",
+      "经典版 cmux 暂时限制刷新频率时，网关会稍后重试，减少工作区和终端从列表中消失的情况",
+      "安装完成后，在 Mac 上运行 panecast restart，再到手机的工作区列表下拉刷新"
     ]
   },
   "android": {
@@ -31,6 +31,18 @@
     "darwin-x64": "efcc2b0db6f94bf53eddb038fe2b370277a042bd29e4f19b8f8e23598795b819"
   },
   "history": [
+    {
+      "platform": "macOS CLI",
+      "version": "0.1.15",
+      "file": "panecast-cli-0.1.15.tgz",
+      "sha256": "f41e669e6bc69f01c00d9c813ca8132daafc0c3b593520632f79bd855800cb47",
+      "date": "2026-12-20",
+      "notes": [
+        "支持 cmux 2.0.0，可同时接入新版与经典版 cmux。升级后请运行 panecast restart，再在 Panecast 中选择正在使用的 cmux 窗口",
+        "同步工作区分组、置顶状态和终端历史，可打开 Chief、Agent 对话和本地文件预览标签",
+        "支持在 cmux 2.0 中重命名标签、成批发送按键和接收通知"
+      ]
+    },
     {
       "platform": "macOS CLI",
       "version": "0.1.14",
