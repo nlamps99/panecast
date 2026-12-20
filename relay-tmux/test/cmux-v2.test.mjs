@@ -371,3 +371,88 @@ test('ClaudeProcesses, AntigravityProcesses, and CmuxAlerts support cmux 2.0 ter
   assert.equal(events.length, 1);
   alerts.close();
 });
+
+test('cmux 2.0 exposes native Chief/Agent conversation tabs, file:// browser tabs, and hides offline apps from window.list', async (t) => {
+  const root = await tempDir(t);
+  const pdfPath = join(root, 'paper.pdf');
+  await writeFile(pdfPath, '%PDF-1.4');
+  const bChief = `browser_${'1'.repeat(32)}`;
+  const bAgent = `browser_${'2'.repeat(32)}`;
+  const bPdf = `browser_${'3'.repeat(32)}`;
+  const sessId = '01a29265-22f1-75c0-a6e7-7c48af286cd6';
+
+  const snapshot = {
+    workspaces: [{ id: W1, index: 0, name: 'Home & Chief', focused: true }],
+    screens: [{ id: 'screen_1', index: 0, workspace_id: W1, focused: true, name: null }],
+    panes: [{ id: 'pane_1', screen_id: 'screen_1', focused: true }],
+    tabs: [
+      { id: TAB1, pane_id: 'pane_1', content_kind: 'conversation', content_id: bChief, index: 0, focused: true, name: null, extra: { conversation: { page: 'home-dock' } } },
+      { id: `tab_${'a'.repeat(32)}`, pane_id: 'pane_1', content_kind: 'conversation', content_id: bAgent, index: 1, focused: false, name: null, extra: { agent: { harness: 'codex', session: sessId } } },
+      { id: `tab_${'b'.repeat(32)}`, pane_id: 'pane_1', content_kind: 'browser', content_id: bPdf, index: 2, focused: false, name: '论文稿' },
+    ],
+    terminals: [],
+    browsers: [
+      { id: bChief, url: 'about:blank', title: 'about:blank' },
+      { id: bAgent, url: 'about:blank', title: 'about:blank' },
+      { id: bPdf, url: `file://${pdfPath}`, title: 'paper.pdf' },
+    ],
+  };
+
+  const sentCommands = [];
+  const rcBackend = new CmuxTuiBackend({
+    binary: '/Applications/cmux RC.app/Contents/Resources/bin/cmux',
+    session: 'cmux-app-rc',
+    cmuxVersion: 2,
+    execute: async (_bin, args, input) => {
+      const cmd = args.slice(2, -1);
+      sentCommands.push({ cmd: cmd.join(' '), input });
+      if (cmd.join(' ') === 'session current snapshot') return { code: 0, stdout: JSON.stringify(snapshot), stderr: '' };
+      if (cmd.join(' ') === 'chats list') {
+        return { code: 0, stdout: JSON.stringify({ chats: [{ sessionId: sessId, harness: 'codex', title: 'Chief 舰队测试', cwd: root }] }), stderr: '' };
+      }
+      if (cmd.join(' ') === 'chat read --to chief --last 80') {
+        return { code: 0, stdout: JSON.stringify([{ id: 'msg_1', author: 'user_local', text: '汇报进度', seq: 1 }, { id: 'msg_2', author: 'chief', text: '已完成全部实验', seq: 2 }]), stderr: '' };
+      }
+      return { code: 0, stdout: '{}', stderr: '' };
+    },
+  });
+  const offlineNightly = new CmuxTuiBackend({
+    binary: '/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux',
+    session: 'cmux-app-nightly',
+    cmuxVersion: 2,
+    execute: async () => ({ code: 3, stdout: '', stderr: 'not running' }),
+  });
+
+  const registry = new SourceRegistry([
+    { id: 'cmux-nightly', name: 'cmux NIGHTLY', type: 'cmux-tui', cmux_version: 2, binary: '/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux', session: 'cmux-app-nightly' },
+    { id: 'cmux-rc', name: 'cmux RC', type: 'cmux-tui', cmux_version: 2, binary: '/Applications/cmux RC.app/Contents/Resources/bin/cmux', session: 'cmux-app-rc' },
+  ]);
+  registry.get('cmux-nightly').backend = offlineNightly;
+  registry.get('cmux-rc').backend = rcBackend;
+
+  const session = new HubSession(registry, { state_directory: root }, () => {}, () => {}, () => {});
+  await session.process(JSON.stringify({ protocolVersion: 1, deviceId: 'iphone' }));
+
+  // Offline cmux NIGHTLY is omitted from window.list; online cmux RC is front and center!
+  const winList = await session.dispatch('window.list', {});
+  assert.deepEqual(winList.windows.map((w) => [w.ref, w.workspace_count, w.key]), [['cmux RC', 1, true]]);
+
+  // surface.list returns Chief, Agent Chat, and local PDF filepreview!
+  const sfList = await session.dispatch('surface.list', { workspace_id: scoped('cmux-rc', W1) });
+  assert.deepEqual(sfList.surfaces.map((s) => [s.title, s.type, s.file_path ?? null]), [
+    ['Chief 总管', 'terminal', null],
+    ['Chief 舰队测试', 'terminal', null],
+    ['论文稿', 'filepreview', pdfPath],
+  ]);
+
+  // Chief conversation is readable via terminal.conversation and writable via surface.send_text!
+  const chiefConv = await session.dispatch('terminal.conversation', { workspace_id: scoped('cmux-rc', W1), surface_id: scoped('cmux-rc', bChief) });
+  assert.equal(chiefConv.available, true);
+  assert.equal(chiefConv.items.length, 2);
+
+  await session.dispatch('surface.send_text', { workspace_id: scoped('cmux-rc', W1), surface_id: scoped('cmux-rc', bChief), text: '继续下一轮\n' });
+  assert.ok(sentCommands.some((c) => c.cmd === 'chat send --to chief --text 继续下一轮'));
+
+  session.dispose();
+  registry.close();
+});

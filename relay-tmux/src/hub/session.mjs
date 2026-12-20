@@ -178,12 +178,13 @@ export class HubSession extends RelaySession {
     return { sources: await Promise.all([...this.registry.sources.values()].map(async (source) => {
       try {
         if (source.config.type === 'codex') await (await this.registry.codex(source.config.id).connection()).call('thread/loaded/list');
+        else if (source.config.type === 'cmux-tui') await this.client(source.config.id).call('window.list', {});
         else await this.client(source.config.id).call('workspace.list', {});
         source.status = 'online'; delete source.error;
       } catch (error) {
         source.status = 'offline'; source.error = source.config.type === 'codex'
           ? '未连接到 Codex 服务，请检查 Codex 是否已安装或桌面桥接是否启动'
-          : (source.config.type === 'cmux' && cmuxProblem(error)) || '无法连接，请检查终端是否在运行';
+          : (source.config.type === 'cmux' && cmuxProblem(error)) || error?.message || '无法连接，请检查终端是否在运行';
       }
       return this.registry.info(source);
     })) };
@@ -260,10 +261,12 @@ export class HubSession extends RelaySession {
           if (!windows.length) return [{ id: scoped(c.id, 'default'), ref: c.name, source_id: c.id, access: c.access, key: false }];
           return windows.map((w) => ({ ...scopeResult(c.id, w, true), ref: `${c.name}${windows.length > 1 ? ` · ${w.ref ?? w.index + 1}` : ''}`, source_id: c.id, access: c.access, key: false }));
         } catch {
+          if (c.type === 'cmux-tui') return [];
           try { await this.client(c.id).call('workspace.list', {}); return [{ id: scoped(c.id, 'default'), ref: c.name, source_id: c.id, access: c.access }]; } catch { return []; }
         }
       }));
-      return { windows: lists.flat().map((w, index) => ({ ...w, index, key: index === 0 })) };
+      const nonEmptyFirst = lists.flat().sort((a, b) => Number((b.workspace_count ?? 1) > 0) - Number((a.workspace_count ?? 1) > 0));
+      return { windows: nonEmptyFirst.map((w, index) => ({ ...w, index, key: index === 0 })) };
     }
     let { source: id, params } = targetParams(p);
     if (!id) {
@@ -304,7 +307,10 @@ export class HubSession extends RelaySession {
           ?? await source.antigravityProcesses.binding(params.workspace_id, params.surface_id) ?? binding;
       }
       try {
-        const result = await source.conversationReader.read(binding, params);
+        let result = await source.conversationReader.read(binding, params);
+        if (!result.available && source.config.type === 'cmux-tui') {
+          result = await this.client(id).call('terminal.conversation', params).catch(() => result);
+        }
         if (result.available && source.config.type === 'cmux' && source.config.access === 'control') {
           source.pasteCapability ??= this.client(id).call('system.capabilities', {}).then(r => (r.methods ?? []).includes('terminal.paste')).catch(() => false);
           if (await source.pasteCapability) result.input_method = 'terminal.paste';
