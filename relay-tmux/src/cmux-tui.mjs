@@ -1,23 +1,26 @@
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { access, constants } from 'node:fs/promises';
+import { access, constants, readdir, readFile } from 'node:fs/promises';
 import net from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { TerminalConversationReader, summaryItems } from './hub/terminal-conversation.mjs';
 import { RpcError, project } from './tmux.mjs';
 
 /**
  * cmux TUI (`cmux-tui` and macOS cmux 2.0 `CmuxNext` bundled `cmux` CLI)
  * as a terminal source. Every operation is a public CLI call with `--json`
- * against a named session (`main` or `cmux-app*`).
+ * against a named session (`main` or `cmux-app*`), or without `--session`
+ * for app-wide `chats` and Chief conversations.
  */
 const ID = {
   workspace: /^ws_[0-9a-f]{8,64}$/,
-  terminal: /^(?:term|browser)_[0-9a-f]{8,64}$/,
+  terminal: /^(?:term|browser|chief)_[0-9a-f]{8,64}$/,
   tab: /^tab_[0-9a-f]{8,64}$/,
 };
 const SESSION = /^[\w.-]{1,64}$/;
+const MUX_SESSION = /^[0-9a-fA-F-]{8,128}$/;
 const MAX_CAPTURE_LINES = 10_000;
 const GROUPS_CACHE_TTL_MS = 1500;
 const CHATS_CACHE_TTL_MS = 3000;
@@ -29,6 +32,117 @@ function cleanChatTitle(raw) {
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 80);
+}
+
+function messageBody(message) {
+  const direct = typeof message?.text === 'string' ? message.text.trim() : '';
+  if (direct) return direct;
+  if (!Array.isArray(message?.parts)) return '';
+  return message.parts
+    .filter((part) => typeof part?.text === 'string')
+    .map((part) => part.text)
+    .join('\n')
+    .trim();
+}
+
+function parseChiefMessages(raw) {
+  const messages = Array.isArray(raw) ? raw : Array.isArray(raw?.items) ? raw.items : [];
+  const items = messages.flatMap((m, idx) => {
+    const text = messageBody(m);
+    if (!text) return [];
+    const seq = Number.isFinite(Number(m?.seq)) ? Number(m.seq) : idx + 1;
+    const itemId = String(m?.id ?? `chief:${seq}`);
+    const clientMsgId = String(m?.client_msg_id ?? '');
+    const agentIdMatch = /^agent~([^~]+)~([^~]*)/.exec(clientMsgId);
+    const fromHeaderMatch = /^\[from ([^\]]+)\]\s+(?:From another agent\b|\d+\s+messages from other agents\b)/i.exec(text);
+    if (agentIdMatch || fromHeaderMatch) {
+      const sender = (agentIdMatch?.[1] || fromHeaderMatch?.[1] || 'agent').trim();
+      const cleaned = text
+        .replace(/^\[from [^\]]+\]\s+From another agent\s*\([^)]*\),?\s*not the person:\s*/i, '')
+        .trim() || text;
+      return [{
+        id: itemId,
+        type: 'toolExecution',
+        tool: 'Subagent',
+        command: `${sender} 汇报`,
+        aggregatedOutput: cleaned,
+        text: cleaned,
+        status: 'completed',
+        sequence: seq,
+        updatedSequence: seq,
+      }];
+    }
+    const isUser = String(m?.author ?? '').startsWith('user') || m?.author === 'me';
+    return [isUser
+      ? { id: itemId, type: 'userMessage', content: [{ type: 'text', text }], sequence: seq, updatedSequence: seq }
+      : { id: itemId, type: 'agentMessage', text, phase: 'final', sequence: seq, updatedSequence: seq }];
+  });
+  return { messages, items };
+}
+
+function parseSettledView(raw, sessionId) {
+  if (!raw || typeof raw !== 'object') return { items: [], active: false };
+  const items = [];
+  let seq = 0;
+  const openerText = String(
+    raw.turnOpener?.msg?._meta?._acpmuxMessage?.message?.text
+    ?? raw.turnOpener?.msg?.text
+    ?? '',
+  ).trim();
+  if (openerText) {
+    seq = Number.isFinite(Number(raw.turnOpener?.seq)) ? Number(raw.turnOpener.seq) : 1;
+    items.push({
+      id: `${sessionId}:opener:${seq}`,
+      type: 'userMessage',
+      content: [{ type: 'text', text: cleanChatTitle(openerText) === openerText ? openerText : openerText.replace(/^From another agent\s*\([^)]*\),?\s*not the person:\s*/i, '') }],
+      sequence: seq,
+      updatedSequence: seq,
+    });
+  }
+  const chunksBySegment = new Map();
+  for (const rec of Array.isArray(raw.records) ? raw.records : []) {
+    const rSeq = Number.isFinite(Number(rec?.seq)) ? Number(rec.seq) : ++seq;
+    seq = Math.max(seq, rSeq);
+    if (rec?.kind === 'tool_call') {
+      const update = rec?.msg?.params?.update ?? {};
+      const toolName = String(update.title ?? update.tool ?? update.name ?? 'tool');
+      items.push({
+        id: String(update.toolCallId ?? `${sessionId}:tool:${rSeq}`),
+        type: 'toolExecution',
+        tool: toolName,
+        command: toolName,
+        text: '',
+        status: 'completed',
+        sequence: rSeq,
+        updatedSequence: rSeq,
+      });
+    } else if (rec?.kind === 'agent_message_chunk') {
+      const chunk = rec?.msg?.params?.update?.content?.text;
+      if (typeof chunk === 'string' && chunk) {
+        const seg = String(rec?.msg?.params?._meta?.acpmux?.segment ?? 'default');
+        const prev = chunksBySegment.get(seg) ?? { text: '', seq: rSeq, endSeq: rSeq };
+        prev.text += chunk;
+        prev.endSeq = rSeq;
+        chunksBySegment.set(seg, prev);
+      }
+    }
+  }
+  for (const [seg, entry] of chunksBySegment) {
+    const trimmed = entry.text.trim();
+    if (trimmed) {
+      items.push({
+        id: `${sessionId}:msg:${seg}`,
+        type: 'agentMessage',
+        text: trimmed,
+        phase: 'final',
+        sequence: entry.seq,
+        updatedSequence: entry.endSeq,
+      });
+    }
+  }
+  items.sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0));
+  const active = /^(?:running|working)$/i.test(String(raw.status ?? ''));
+  return { items, active };
 }
 
 function buildCmuxEnv({ bundleId, bundledTag, appSocket }) {
@@ -145,6 +259,7 @@ export class CmuxTuiBackend {
     bundleId = null,
     bundledTag = null,
     appSocket = null,
+    home = homedir(),
     styledHistory = undefined,
     execute = invoke,
     spawnAttach = spawn,
@@ -152,31 +267,146 @@ export class CmuxTuiBackend {
   } = {}) {
     if (typeof binary !== 'string' || !isAbsolute(binary)) throw new Error('cmux TUI needs an absolute binary path');
     if (!SESSION.test(session)) throw new Error('invalid cmux session name');
-    Object.assign(this, { binary, session, cmuxVersion, bundleId, bundledTag, appSocket, execute, spawnAttach, controlCall });
+    Object.assign(this, { binary, session, cmuxVersion, bundleId, bundledTag, appSocket, home, execute, spawnAttach, controlCall });
     this.childEnv = buildCmuxEnv({ bundleId, bundledTag, appSocket });
     this.useStyledHistory = styledHistory ?? (Number(cmuxVersion) >= 2);
     this.styledHistorySupported = undefined;
     this.groupsUnsupported = false;
     this.groupsCache = null;
     this.chatsCache = null;
+    this.chiefChatsCache = null;
+    this.conversationReader = null;
     this.screens = new Map();
     this.viewportLeases = new Map();
+  }
+
+  parseCliOutcome(code, stdout, stderr) {
+    let value;
+    try { value = stdout.trim() ? JSON.parse(stdout) : null; } catch { value = null; }
+    if (code === 0) return value?.value !== undefined && value?.generation ? value.value : value;
+    let errObj = value;
+    if (!errObj && stderr.trim().startsWith('{')) {
+      try { errObj = JSON.parse(stderr.trim()); } catch { errObj = null; }
+    }
+    if (errObj?.code === 'not_found' || /not[_ ]found/i.test(errObj?.code ?? '')) {
+      throw new RpcError('not_found', '这个终端已经关闭');
+    }
+    // Exit 3: the session owner is not running (or not reachable).
+    if (code === 3) {
+      const label = Number(this.cmuxVersion) >= 2 ? 'cmux' : 'cmux DR2';
+      throw new RpcError('backend_unavailable', `${label} 没有运行，请在电脑上打开 ${label}`);
+    }
+    throw new RpcError('backend_error', errObj?.message ?? (stderr.trim() || 'cmux 命令失败'));
   }
 
   async cli(args, input) {
     const { code, stdout, stderr } = this.childEnv
       ? await this.execute(this.binary, ['--session', this.session, ...args, '--json'], input, undefined, { env: this.childEnv })
       : await this.execute(this.binary, ['--session', this.session, ...args, '--json'], input);
-    let value;
-    try { value = stdout.trim() ? JSON.parse(stdout) : null; } catch { value = null; }
-    if (code === 0) return value?.value !== undefined && value?.generation ? value.value : value;
-    // Exit 3: the session owner is not running (or not reachable).
-    if (code === 3) {
-      const label = Number(this.cmuxVersion) >= 2 ? 'cmux' : 'cmux DR2';
-      throw new RpcError('backend_unavailable', `${label} 没有运行，请在电脑上打开 ${label}`);
+    return this.parseCliOutcome(code, stdout, stderr);
+  }
+
+  /**
+   * Runs a `cmux` command without `--session`: `cmux chats` forbids global
+   * options before `chats`, and `cmux chat --to chief` discovers the app's
+   * Chief daemon via `CMUX_BUNDLE_ID` rather than the workspace TUI session.
+   */
+  async appCli(args, input) {
+    const { code, stdout, stderr } = this.childEnv
+      ? await this.execute(this.binary, [...args, '--json'], input, undefined, { env: this.childEnv })
+      : await this.execute(this.binary, [...args, '--json'], input);
+    return this.parseCliOutcome(code, stdout, stderr);
+  }
+
+  acpmuxRoots() {
+    const roots = [];
+    if (this.bundleId) {
+      roots.push({ dir: join(this.home, '.acpmux', 'builds', this.bundleId), chiefManaged: false });
+      roots.push({ dir: join(this.home, '.cmux', 'chief', this.bundleId, 'acpmux'), chiefManaged: true });
     }
-    if (value?.code === 'not_found' || /not[_ ]found/i.test(value?.code ?? '')) throw new RpcError('not_found', '这个终端已经关闭');
-    throw new RpcError('backend_error', value?.message ?? (stderr.trim() || 'cmux 命令失败'));
+    roots.push({ dir: join(this.home, '.acpmux'), chiefManaged: false });
+    roots.push({ dir: join(this.home, '.cmux', 'chief', 'default', 'acpmux'), chiefManaged: true });
+    return roots;
+  }
+
+  async resolveAcpmuxSession(muxSessionId) {
+    if (typeof muxSessionId !== 'string' || !MUX_SESSION.test(muxSessionId)) return null;
+    for (const root of this.acpmuxRoots()) {
+      try {
+        const raw = JSON.parse(await readFile(join(root.dir, 'sessions', muxSessionId, 'session.json'), 'utf8'));
+        return {
+          agentSessionId: typeof raw?.agentSessionId === 'string' && raw.agentSessionId ? raw.agentSessionId : null,
+          name: typeof raw?.name === 'string' && raw.name.trim() ? raw.name.trim() : null,
+          title: cleanChatTitle(raw?.title || ''),
+          cwd: typeof raw?.cwd === 'string' && raw.cwd ? raw.cwd : null,
+          harness: typeof raw?.harness === 'string' && raw.harness ? raw.harness.toLowerCase() : null,
+          status: typeof raw?.status === 'string' ? raw.status : null,
+          acpmuxHome: root.dir,
+          chiefManaged: root.chiefManaged,
+        };
+      } catch {}
+    }
+    return null;
+  }
+
+  async chiefRunning() {
+    const chiefDirs = this.bundleId
+      ? [join(this.home, '.cmux', 'chief', this.bundleId, 'acpmux')]
+      : [join(this.home, '.cmux', 'chief', 'default', 'acpmux')];
+    for (const dir of chiefDirs) {
+      try {
+        const entries = await readdir(join(dir, 'sessions'));
+        for (const entry of entries.slice(0, 32)) {
+          try {
+            const raw = JSON.parse(await readFile(join(dir, 'sessions', entry, 'session.json'), 'utf8'));
+            if ((raw?.harness === 'chief' || raw?.name === 'chief') && /^(?:running|working)$/i.test(String(raw?.status ?? ''))) {
+              return true;
+            }
+          } catch {}
+        }
+      } catch {}
+    }
+    return false;
+  }
+
+  async chiefConversations() {
+    if (!(Number(this.cmuxVersion) >= 2)) return [];
+    const now = Date.now();
+    if (this.chiefChatsCache && now - this.chiefChatsCache.at < CHATS_CACHE_TTL_MS) return this.chiefChatsCache.value;
+    let list = [];
+    try {
+      const raw = await this.appCli(['chat', 'list']);
+      const items = Array.isArray(raw) ? raw : Array.isArray(raw?.conversations) ? raw.conversations : [];
+      list = items
+        .filter((c) => c && typeof c.id === 'string' && c.id)
+        .map((c) => ({
+          id: c.id,
+          title: cleanChatTitle(c.title || ''),
+          chief: typeof c.chief === 'string' ? c.chief : null,
+          isDefault: c.default === true,
+        }));
+    } catch {}
+    this.chiefChatsCache = { at: now, value: list };
+    return list;
+  }
+
+  async acpmuxSend(acpmuxHome, sessionId, text) {
+    if (!acpmuxHome || !MUX_SESSION.test(String(sessionId ?? ''))) {
+      throw new RpcError('not_found', '找不到对应的智能体会话');
+    }
+    const candidate = join(dirname(this.binary), process.platform === 'win32' ? 'acpmux.exe' : 'acpmux');
+    let acpmuxBinary = candidate;
+    try { await access(candidate, process.platform === 'win32' ? constants.F_OK : constants.X_OK); }
+    catch { acpmuxBinary = null; }
+    const env = { ...(this.childEnv ?? process.env), ACPMUX_HOME: acpmuxHome, ACPMUX_SOCKET: join(acpmuxHome, 'acpmux.sock') };
+    delete env.CMUX_BUNDLE_ID;
+    delete env.CMUX_TAG;
+    delete env.CMUX_SOCKET_PATH;
+    const args = acpmuxBinary
+      ? ['send', '--no-wait', sessionId, '-', '--json']
+      : ['acp', 'send', '--no-wait', sessionId, '-', '--json'];
+    const { code, stdout, stderr } = await this.execute(acpmuxBinary ?? this.binary, args, text, undefined, { env });
+    return this.parseCliOutcome(code, stdout, stderr);
   }
 
   workspace(id) { if (typeof id !== 'string' || !ID.workspace.test(id)) throw new RpcError('invalid_params', '无效工作区'); return id; }
@@ -268,7 +498,7 @@ export class CmuxTuiBackend {
     if (this.chatsCache && now - this.chatsCache.at < CHATS_CACHE_TTL_MS) return this.chatsCache.value;
     const map = new Map();
     try {
-      const raw = await this.cli(['chats', 'list']);
+      const raw = await this.appCli(['chats', 'list']);
       const chats = Array.isArray(raw) ? raw : Array.isArray(raw?.chats) ? raw.chats : [];
       for (const chat of chats) {
         if (chat && typeof chat.sessionId === 'string' && chat.sessionId) {
@@ -292,9 +522,19 @@ export class CmuxTuiBackend {
     const byIndex = (a, b) => (a.index ?? 0) - (b.index ?? 0);
     const terminals = new Map((snapshot.terminals ?? []).map((t) => [t.id, t]));
     const browsers = new Map((snapshot.browsers ?? []).map((b) => [b.id, b]));
-    const hasConversationTabs = Number(this.cmuxVersion) >= 2
-      && (snapshot.tabs ?? []).some((t) => t?.content_kind === 'conversation');
-    const chats = hasConversationTabs ? await this.chatsBySession() : new Map();
+    const wsScreens = (snapshot.screens ?? []).filter((s) => s.workspace_id === workspaceId).sort(byIndex);
+    const wsPaneIds = new Set(
+      (snapshot.panes ?? []).filter((p) => wsScreens.some((s) => s.id === p.screen_id)).map((p) => p.id),
+    );
+    const wsTabs = (snapshot.tabs ?? []).filter((t) => wsPaneIds.has(t.pane_id));
+    const hasAgentTabs = Number(this.cmuxVersion) >= 2
+      && wsTabs.some((t) => t?.content_kind === 'conversation' && (t.extra?.agent ?? t.extra?.conversation?.agent_session)?.session);
+    const hasHomeDock = Number(this.cmuxVersion) >= 2
+      && wsTabs.some((t) => t?.content_kind === 'conversation' && t.extra?.conversation?.page === 'home-dock');
+    const [chats, chiefList] = await Promise.all([
+      hasAgentTabs ? this.chatsBySession() : Promise.resolve(new Map()),
+      hasHomeDock ? this.chiefConversations() : Promise.resolve([]),
+    ]);
     const agentByTerminal = new Map();
     for (const agent of snapshot.agents ?? []) {
       const termId = agent?.terminal_id;
@@ -305,7 +545,7 @@ export class CmuxTuiBackend {
       }
     }
     const surfaces = [];
-    for (const screen of (snapshot.screens ?? []).filter((s) => s.workspace_id === workspaceId).sort(byIndex)) {
+    for (const screen of wsScreens) {
       for (const pane of (snapshot.panes ?? []).filter((p) => p.screen_id === screen.id)) {
         for (const tab of (snapshot.tabs ?? []).filter((t) => t.pane_id === pane.id).sort(byIndex)) {
           if (tab.content_kind === 'terminal') {
@@ -337,10 +577,13 @@ export class CmuxTuiBackend {
             const page = tab.extra?.conversation?.page;
             if (page && page !== 'home-dock' && !agentSession?.session) continue;
             if (typeof agentSession?.session === 'string' && agentSession.session) {
-              const rawHarness = String(agentSession.harness ?? 'codex').toLowerCase();
+              const resolved = await this.resolveAcpmuxSession(agentSession.session);
+              const rawHarness = String(agentSession.harness || resolved?.harness || 'codex').toLowerCase();
               const kind = rawHarness.startsWith('claude') ? 'claude' : rawHarness.startsWith('antigravity') ? 'antigravity' : 'codex';
-              const meta = chats.get(agentSession.session);
+              const checkpointId = resolved?.agentSessionId || agentSession.session;
+              const meta = chats.get(checkpointId) ?? chats.get(agentSession.session);
               const fallbackLabel = kind === 'claude' ? 'Claude 对话' : kind === 'antigravity' ? 'Antigravity 对话' : 'Codex 对话';
+              const cwd = resolved?.cwd || meta?.cwd || null;
               surfaces.push({
                 id: tab.content_id,
                 ref: tab.content_id,
@@ -349,17 +592,27 @@ export class CmuxTuiBackend {
                 workspace_id: workspaceId,
                 index: surfaces.length,
                 type: 'terminal',
-                cmux_chat: { kind: 'agent', harness: kind, session_id: agentSession.session },
-                title: tab.name || meta?.title || `${fallbackLabel} ${surfaces.length + 1}`,
+                cmux_chat: {
+                  kind: 'agent',
+                  harness: kind,
+                  session_id: agentSession.session,
+                  ...(resolved?.agentSessionId ? { agent_session_id: resolved.agentSessionId } : {}),
+                  ...(resolved?.acpmuxHome ? { acpmux_home: resolved.acpmuxHome } : {}),
+                  ...(resolved?.chiefManaged ? { chief_managed: true } : {}),
+                },
+                title: tab.name || resolved?.title || meta?.title || resolved?.name || `${fallbackLabel} ${surfaces.length + 1}`,
                 focused: Boolean(screen.focused && pane.focused && tab.focused),
                 selected_in_pane: Boolean(tab.focused),
                 cols: 100,
                 height: 32,
                 cursor: { x: 0, y: 0 },
-                ...(meta?.cwd ? { cwd: meta.cwd } : {}),
-                resume_binding: { kind, checkpoint_id: agentSession.session, execution_location: 'local' },
+                ...(cwd ? { cwd } : {}),
+                resume_binding: { kind, checkpoint_id: checkpointId, execution_location: 'local' },
               });
             } else if (page === 'home-dock') {
+              const primary = chiefList.find((c) => c.isDefault) ?? chiefList[0] ?? null;
+              const primaryTitle = tab.name
+                || (primary?.title && primary.title !== 'Chief' ? `Chief 总管 · ${primary.title}` : 'Chief 总管');
               surfaces.push({
                 id: tab.content_id,
                 ref: tab.content_id,
@@ -369,14 +622,34 @@ export class CmuxTuiBackend {
                 index: surfaces.length,
                 type: 'terminal',
                 cmux_chat: { kind: 'chief', target: 'chief' },
-                title: tab.name || 'Chief 总管',
+                title: primaryTitle,
                 focused: Boolean(screen.focused && pane.focused && tab.focused),
                 selected_in_pane: Boolean(tab.focused),
                 cols: 100,
                 height: 32,
                 cursor: { x: 0, y: 0 },
-                cwd: homedir(),
+                cwd: this.home,
               });
+              for (const extraConv of chiefList) {
+                if (extraConv === primary) continue;
+                const syntheticId = `chief_${createHash('sha256').update(extraConv.id).digest('hex').slice(0, 32)}`;
+                surfaces.push({
+                  id: syntheticId,
+                  ref: syntheticId,
+                  pane_id: pane.id,
+                  workspace_id: workspaceId,
+                  index: surfaces.length,
+                  type: 'terminal',
+                  cmux_chat: { kind: 'chief', target: extraConv.id },
+                  title: extraConv.title || extraConv.chief || 'Chief 对话',
+                  focused: false,
+                  selected_in_pane: false,
+                  cols: 100,
+                  height: 32,
+                  cursor: { x: 0, y: 0 },
+                  cwd: this.home,
+                });
+              }
             }
             continue;
           }
@@ -422,35 +695,55 @@ export class CmuxTuiBackend {
     const chat = surface.cmux_chat;
     if (!chat) return { available: false, provider: 'terminal', conversation_id: null, items: [], next_cursor: null };
     if (chat.kind === 'chief') {
-      const raw = await this.cli(['chat', 'read', '--to', chat.target || 'chief', '--last', '80']).catch(() => []);
-      const messages = Array.isArray(raw) ? raw : Array.isArray(raw?.items) ? raw.items : [];
-      const items = messages.flatMap((m, idx) => {
-        const text = String(m?.text ?? '').trim();
-        if (!text) return [];
-        const seq = Number.isFinite(Number(m?.seq)) ? Number(m.seq) : idx + 1;
-        const isUser = String(m?.author ?? '').startsWith('user') || m?.author === 'me';
-        const itemId = String(m?.id ?? `chief:${seq}`);
-        return [isUser
-          ? { id: itemId, type: 'userMessage', content: [{ type: 'text', text }], sequence: seq, updatedSequence: seq }
-          : { id: itemId, type: 'agentMessage', text, phase: 'final', sequence: seq, updatedSequence: seq }];
-      });
-      const convId = String(messages[0]?.conversation ?? 'cmux-chief');
-      const revision = createHash('sha256').update(JSON.stringify([convId, items])).digest('hex').slice(0, 24);
+      const limit = Math.min(500, Math.max(80, Number.isFinite(Number(params?.limit)) ? Math.floor(Number(params.limit)) : 200));
+      const [raw, active] = await Promise.all([
+        this.appCli(['chat', 'read', '--to', chat.target || 'chief', '--last', String(limit)]).catch(() => []),
+        this.chiefRunning(),
+      ]);
+      const { messages, items } = parseChiefMessages(raw);
+      const convId = String(messages[0]?.conversation ?? (chat.target && chat.target !== 'chief' ? chat.target : 'cmux-chief'));
+      const headSequence = items.at(-1)?.sequence ?? 0;
+      const revision = createHash('sha256').update(JSON.stringify([convId, active, items])).digest('hex').slice(0, 24);
+      if (params?.revision && params.revision === revision) {
+        return {
+          available: true,
+          provider: 'codex',
+          name: 'Chief',
+          conversation_id: convId,
+          generation: '1',
+          revision,
+          unchanged: true,
+          active,
+          head_sequence: headSequence,
+          next_cursor: null,
+          ...(params?.summary === true ? { summary: true } : {}),
+        };
+      }
       return {
         available: true,
         provider: 'codex',
+        name: 'Chief',
         conversation_id: convId,
         generation: '1',
         revision,
-        active: false,
-        items,
+        active,
+        head_sequence: headSequence,
+        items: params?.summary === true ? summaryItems(items) : items,
         next_cursor: null,
+        ...(params?.summary === true ? { summary: true } : {}),
       };
     }
 
+    this.conversationReader ??= new TerminalConversationReader({ home: this.home });
+    const local = await this.conversationReader.read(
+      { kind: chat.harness || 'codex', checkpoint_id: chat.agent_session_id || chat.session_id, execution_location: 'local' },
+      params,
+    ).catch(() => ({ available: false }));
+    if (local?.available) return local;
+
     const raw = await this.cli(['chat', 'read', chat.session_id, '--limit', '120']).catch(() => null);
     const rawItems = Array.isArray(raw?.items) ? raw.items : [];
-    const items = rawItems.flatMap((entry, idx) => {
+    let items = rawItems.flatMap((entry, idx) => {
       const seq = Number.isFinite(Number(entry?.id)) ? Number(entry.id) : idx + 1;
       const itemId = `${chat.session_id}:${seq}`;
       const role = String(entry?.role ?? '');
@@ -476,17 +769,45 @@ export class CmuxTuiBackend {
       }
       return [];
     });
-    const active = items.some((i) => i.status === 'inProgress');
+    let active = items.some((i) => i.status === 'inProgress');
+    if (!items.length && chat.acpmux_home) {
+      try {
+        const settled = JSON.parse(await readFile(join(chat.acpmux_home, 'sessions', chat.session_id, 'settled-view.json'), 'utf8'));
+        const parsed = parseSettledView(settled, chat.session_id);
+        items = parsed.items;
+        active = parsed.active;
+      } catch {}
+    }
+    const agentName = chat.harness === 'claude' ? 'Claude' : chat.harness === 'antigravity' ? 'Antigravity' : 'Codex';
+    const headSequence = items.at(-1)?.sequence ?? 0;
     const revision = createHash('sha256').update(JSON.stringify([chat.session_id, active, items])).digest('hex').slice(0, 24);
+    if (params?.revision && params.revision === revision) {
+      return {
+        available: true,
+        provider: chat.harness || 'codex',
+        name: agentName,
+        conversation_id: chat.session_id,
+        generation: '1',
+        revision,
+        unchanged: true,
+        active,
+        head_sequence: headSequence,
+        next_cursor: null,
+        ...(params?.summary === true ? { summary: true } : {}),
+      };
+    }
     return {
       available: true,
       provider: chat.harness || 'codex',
+      name: agentName,
       conversation_id: chat.session_id,
       generation: '1',
       revision,
       active,
-      items,
+      head_sequence: headSequence,
+      items: params?.summary === true ? summaryItems(items) : items,
       next_cursor: null,
+      ...(params?.summary === true ? { summary: true } : {}),
     };
   }
 
@@ -498,21 +819,33 @@ export class CmuxTuiBackend {
   async capture(params, lines = 120) {
     const id = this.terminal(params.surface_id);
     const count = Math.min(MAX_CAPTURE_LINES, Math.max(1, Number.isFinite(lines) ? Math.floor(lines) : 120));
-    if (id.startsWith('browser_')) {
-      const conv = await this.chatConversation(params);
+    if (id.startsWith('browser_') || id.startsWith('chief_')) {
+      const conv = await this.chatConversation({ workspace_id: params.workspace_id, surface_id: params.surface_id, limit: 200 });
       const rendered = [];
+      let prevWasTool = false;
       for (const item of conv.items ?? []) {
         if (item.type === 'userMessage') {
+          if (prevWasTool) { rendered.push(''); prevWasTool = false; }
           const text = (item.content ?? []).map((c) => c.text ?? '').join('\n').trim();
           if (text) {
             for (const [i, line] of text.split('\n').entries()) rendered.push(`${i === 0 ? '\x1b[36m❯\x1b[0m ' : '  '}${line}`);
             rendered.push('');
           }
         } else if (item.type === 'agentMessage' && item.text) {
-          for (const line of String(item.text).split('\n')) rendered.push(line);
+          if (prevWasTool) { rendered.push(''); prevWasTool = false; }
+          for (const [i, line] of String(item.text).split('\n').entries()) {
+            rendered.push(i === 0 ? `\x1b[32m⏺\x1b[0m ${line}` : `  ${line}`);
+          }
           rendered.push('');
+        } else if (['toolExecution', 'commandExecution', 'fileChange', 'mcpToolCall'].includes(item.type)) {
+          const summary = String(item.command || item.tool || '工具调用').split('\n')[0].trim().slice(0, 96);
+          if (summary) {
+            rendered.push(`\x1b[2m  ↳ ${summary}\x1b[0m`);
+            prevWasTool = true;
+          }
         }
       }
+      if (!rendered.length) rendered.push('\x1b[2m（暂无对话消息，在下方输入即可发送）\x1b[0m');
       const height = 28;
       const padded = rendered.length >= height ? rendered : [...rendered, ...Array(height - rendered.length).fill('')];
       const surface = { id, ref: id, workspace_id: params.workspace_id, type: 'terminal', cols: 100, height, cursor: { x: 0, y: Math.min(height - 1, rendered.length) } };
@@ -565,7 +898,8 @@ export class CmuxTuiBackend {
   /** Sends several keys in order, batching consecutive key chords into one `terminal <id> keys` call. */
   async sendKeys(p, keys) {
     const parsed = keys.map(cmuxKey);
-    await this.surface(p);
+    const surface = await this.surface(p);
+    if (surface.cmux_chat) return {};
     let i = 0;
     while (i < parsed.length) {
       if (parsed[i].chord) {
@@ -594,6 +928,11 @@ export class CmuxTuiBackend {
       return { columns: Number(s.cols) || 80, rows: Number(s.height) || 24 };
     }
     const id = this.terminal(p.surface_id);
+    const surface = await this.surface(p);
+    if (surface.cmux_chat) {
+      if (p.clear === true) return { ok: true };
+      throw new RpcError('method_not_found', '原生对话标签不需要调整终端列宽');
+    }
     const clientId = typeof p.client_id === 'string' && p.client_id.trim() ? p.client_id.trim().slice(0, 80) : 'panecast-phone';
     const key = `${clientId}\n${id}`;
     const generation = Number.isFinite(p.viewport_generation) ? Number(p.viewport_generation) : Date.now();
@@ -609,7 +948,6 @@ export class CmuxTuiBackend {
     if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols < 20 || cols > 500 || rows < 5 || rows > 300) {
       throw new RpcError('invalid_params', '终端尺寸超出允许范围');
     }
-    await this.surface(p);
     if (existing && existing.cols === cols && existing.rows === rows && existing.child?.exitCode === null) {
       existing.generation = generation;
       return { ok: true, columns: cols, rows };
@@ -763,9 +1101,17 @@ export class CmuxTuiBackend {
           const trimmed = p.text.trim();
           if (!trimmed) return {};
           if (surface.cmux_chat.kind === 'chief') {
-            await this.cli(['chat', 'send', '--to', surface.cmux_chat.target || 'chief', '--text', trimmed]);
+            await this.appCli(['chat', 'send', '--to', surface.cmux_chat.target || 'chief', '--text', trimmed]);
+          } else if (surface.cmux_chat.chief_managed && surface.cmux_chat.acpmux_home) {
+            await this.acpmuxSend(surface.cmux_chat.acpmux_home, surface.cmux_chat.session_id, trimmed);
           } else {
-            await this.cli(['chat', 'send', surface.cmux_chat.session_id, '-'], trimmed);
+            try {
+              await this.cli(['chat', 'send', surface.cmux_chat.session_id, '-'], trimmed);
+            } catch (error) {
+              if (surface.cmux_chat.acpmux_home) {
+                await this.acpmuxSend(surface.cmux_chat.acpmux_home, surface.cmux_chat.session_id, trimmed);
+              } else throw error;
+            }
           }
           return {};
         }

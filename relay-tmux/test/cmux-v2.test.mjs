@@ -408,15 +408,36 @@ test('cmux 2.0 exposes native Chief/Agent conversation tabs, file:// browser tab
     binary: '/Applications/cmux RC.app/Contents/Resources/bin/cmux',
     session: 'cmux-app-rc',
     cmuxVersion: 2,
+    bundleId: 'com.cmuxterm.app.rc',
+    home: root,
     execute: async (_bin, args, input) => {
-      const cmd = args.slice(2, -1);
-      sentCommands.push({ cmd: cmd.join(' '), input });
-      if (cmd.join(' ') === 'session current snapshot') return { code: 0, stdout: JSON.stringify(snapshot), stderr: '' };
-      if (cmd.join(' ') === 'chats list') {
+      const hasSession = args[0] === '--session';
+      const cmd = (hasSession ? args.slice(2, -1) : args.slice(0, -1)).join(' ');
+      sentCommands.push({ hasSession, cmd, input });
+      // Real cmux 2.0 rejects `--session` before `chats`, and has no Chief inside `cmux-app-*`.
+      if (hasSession && cmd.startsWith('chats ')) {
+        return { code: 2, stdout: '', stderr: JSON.stringify({ code: 'usage.invalid', message: 'chats takes no global option before it' }) };
+      }
+      if (hasSession && (cmd === 'chat list' || cmd.includes('--to '))) {
+        return { code: 1, stdout: '', stderr: 'cmux: no Chief conversation on this session yet' };
+      }
+      if (hasSession && cmd === 'session current snapshot') return { code: 0, stdout: JSON.stringify(snapshot), stderr: '' };
+      if (!hasSession && cmd === 'chat list') {
+        return { code: 0, stdout: JSON.stringify([{ id: 'conv_chief_1', chief: 'agent_mux', default: true, title: '科研' }]), stderr: '' };
+      }
+      if (!hasSession && cmd === 'chats list') {
         return { code: 0, stdout: JSON.stringify({ chats: [{ sessionId: sessId, harness: 'codex', title: 'Chief 舰队测试', cwd: root }] }), stderr: '' };
       }
-      if (cmd.join(' ') === 'chat read --to chief --last 80') {
-        return { code: 0, stdout: JSON.stringify([{ id: 'msg_1', author: 'user_local', text: '汇报进度', seq: 1 }, { id: 'msg_2', author: 'chief', text: '已完成全部实验', seq: 2 }]), stderr: '' };
+      if (!hasSession && cmd.startsWith('chat read --to chief --last ')) {
+        return {
+          code: 0,
+          stdout: JSON.stringify([
+            { id: 'msg_1', conversation: 'conv_chief_1', author: 'user_local', client_msg_id: 'cmk_1', text: '汇报进度', seq: 1 },
+            { id: 'msg_2', conversation: 'conv_chief_1', author: 'user_local', client_msg_id: 'agent~nt-experiments~result~~cli1', text: '[from nt-experiments] From another agent (nt-experiments, codex), not the person:\n\n[nt-experiments] 复算完成 +7.49 点', seq: 2 },
+            { id: 'msg_3', conversation: 'conv_chief_1', author: 'agent_mux', client_msg_id: 'turn:optchat:1', text: '已完成全部实验', seq: 3 },
+          ]),
+          stderr: '',
+        };
       }
       return { code: 0, stdout: '{}', stderr: '' };
     },
@@ -425,6 +446,7 @@ test('cmux 2.0 exposes native Chief/Agent conversation tabs, file:// browser tab
     binary: '/Applications/cmux NIGHTLY.app/Contents/Resources/bin/cmux',
     session: 'cmux-app-nightly',
     cmuxVersion: 2,
+    home: root,
     execute: async () => ({ code: 3, stdout: '', stderr: 'not running' }),
   });
 
@@ -442,21 +464,174 @@ test('cmux 2.0 exposes native Chief/Agent conversation tabs, file:// browser tab
   const winList = await session.dispatch('window.list', {});
   assert.deepEqual(winList.windows.map((w) => [w.ref, w.workspace_count, w.key]), [['cmux RC', 1, true]]);
 
-  // surface.list returns Chief, Agent Chat, and local PDF filepreview!
+  // surface.list returns Chief (with its conversation title), Agent Chat, and local PDF filepreview!
   const sfList = await session.dispatch('surface.list', { workspace_id: scoped('cmux-rc', W1) });
   assert.deepEqual(sfList.surfaces.map((s) => [s.title, s.type, s.file_path ?? null]), [
-    ['Chief 总管', 'terminal', null],
+    ['Chief 总管 · 科研', 'terminal', null],
     ['Chief 舰队测试', 'terminal', null],
     ['论文稿', 'filepreview', pdfPath],
   ]);
 
-  // Chief conversation is readable via terminal.conversation and writable via surface.send_text!
+  // Chief conversation is readable via terminal.conversation, folds inter-agent reports as Subagent tools, and supports revision/summary!
   const chiefConv = await session.dispatch('terminal.conversation', { workspace_id: scoped('cmux-rc', W1), surface_id: scoped('cmux-rc', bChief) });
   assert.equal(chiefConv.available, true);
-  assert.equal(chiefConv.items.length, 2);
+  assert.equal(chiefConv.name, 'Chief');
+  assert.equal(chiefConv.head_sequence, 3);
+  assert.deepEqual(chiefConv.items.map((i) => [i.type, i.tool ?? null]), [
+    ['userMessage', null],
+    ['toolExecution', 'Subagent'],
+    ['agentMessage', null],
+  ]);
 
-  await session.dispatch('surface.send_text', { workspace_id: scoped('cmux-rc', W1), surface_id: scoped('cmux-rc', bChief), text: '继续下一轮\n' });
-  assert.ok(sentCommands.some((c) => c.cmd === 'chat send --to chief --text 继续下一轮'));
+  const unchanged = await session.dispatch('terminal.conversation', {
+    workspace_id: scoped('cmux-rc', W1),
+    surface_id: scoped('cmux-rc', bChief),
+    revision: chiefConv.revision,
+  });
+  assert.equal(unchanged.unchanged, true);
+
+  // Terminal mode (`capture` / `surface.read_text`) also renders Chief content cleanly for mobile build 30!
+  const chiefScreen = await session.dispatch('surface.read_text', { workspace_id: scoped('cmux-rc', W1), surface_id: scoped('cmux-rc', bChief), lines: 40 });
+  assert.match(chiefScreen.text, /汇报进度/);
+  assert.match(chiefScreen.text, /nt-experiments 汇报/);
+  assert.match(chiefScreen.text, /已完成全部实验/);
+
+  // Sending via surface.input (including consecutive trailing keys) submits Chief message without `--session` and ignores terminal keys!
+  await session.dispatch('surface.input', {
+    workspace_id: scoped('cmux-rc', W1),
+    surface_id: scoped('cmux-rc', bChief),
+    items: [{ text: '继续下一轮' }, { key: 'enter' }, { key: 'enter' }],
+  });
+  assert.ok(sentCommands.some((c) => !c.hasSession && c.cmd === 'chat send --to chief --text 继续下一轮'));
+
+  session.dispose();
+  registry.close();
+});
+
+test('cmux 2.0 resolves Chief-spawned sub-agent tabs from ~/.cmux/chief/<bundle_id>/acpmux and sends via acpmux', async (t) => {
+  const root = await tempDir(t);
+  const binDir = join(root, 'bin');
+  await mkdir(binDir, { recursive: true });
+  const cmuxBin = join(binDir, 'cmux');
+  const acpmuxBin = join(binDir, 'acpmux');
+  await writeFile(cmuxBin, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  await writeFile(acpmuxBin, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+
+  const muxClaudeId = '01a29345-c510-75c0-9ca4-e2588239a788';
+  const claudeSessionUuid = '01a29345-c530-710d-9b39-34e23d2e5535';
+  const muxCustomId = '01a29345-c510-75c0-9ca4-e25739900e0f';
+  const bClaude = `browser_${'4'.repeat(32)}`;
+  const bCustom = `browser_${'5'.repeat(32)}`;
+  const projectDir = join(root, 'paper-study');
+  await mkdir(projectDir, { recursive: true });
+
+  // Chief-spawned sessions live under ~/.cmux/chief/<bundle_id>/acpmux/sessions/<mux_id>/
+  const chiefAcpmux = join(root, '.cmux', 'chief', 'com.cmuxterm.app.rc', 'acpmux');
+  await mkdir(join(chiefAcpmux, 'sessions', muxClaudeId), { recursive: true });
+  await writeFile(join(chiefAcpmux, 'sessions', muxClaudeId, 'session.json'), JSON.stringify({
+    id: muxClaudeId,
+    name: 'nt-referee-full',
+    title: 'NT冲ACL复验登记独审',
+    harness: 'claude',
+    agentSessionId: claudeSessionUuid,
+    cwd: projectDir,
+    status: 'running',
+  }));
+  const claudeProjects = join(root, '.claude', 'projects', 'paper-study');
+  await mkdir(claudeProjects, { recursive: true });
+  await writeFile(join(claudeProjects, `${claudeSessionUuid}.jsonl`), [
+    JSON.stringify({ sessionId: claudeSessionUuid, uuid: 'u1', type: 'user', timestamp: '2026-12-20T05:00:00Z', message: { role: 'user', content: [{ type: 'text', text: '请独立核查复验方案' }] } }),
+    JSON.stringify({ sessionId: claudeSessionUuid, uuid: 'u2', parentUuid: 'u1', type: 'assistant', timestamp: '2026-12-20T05:00:10Z', message: { role: 'assistant', stop_reason: 'end_turn', content: [{ type: 'text', text: '核查完毕：样本量与统计功效一致。' }] } }),
+  ].join('\n') + '\n');
+
+  // Second Chief-spawned session with settled-view.json fallback (no local JSONL transcript).
+  await mkdir(join(chiefAcpmux, 'sessions', muxCustomId), { recursive: true });
+  await writeFile(join(chiefAcpmux, 'sessions', muxCustomId, 'session.json'), JSON.stringify({
+    id: muxCustomId,
+    name: 'nt-paper-full',
+    title: 'ACL Paper Wording Audit',
+    harness: 'antigravity',
+    agentSessionId: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+    cwd: projectDir,
+    status: 'idle',
+  }));
+  await writeFile(join(chiefAcpmux, 'sessions', muxCustomId, 'settled-view.json'), JSON.stringify({
+    sessionId: muxCustomId,
+    status: 'idle',
+    turnOpener: { seq: 1, msg: { _meta: { _acpmuxMessage: { message: { text: '审查文稿措辞' } } } } },
+    records: [
+      { seq: 2, kind: 'agent_message_chunk', msg: { params: { _meta: { acpmux: { segment: 's1' } }, update: { content: { text: '五处主张措辞已收窄。' } } } } },
+    ],
+  }));
+
+  const snapshot = {
+    workspaces: [{ id: W1, index: 0, name: '论文', focused: true }],
+    screens: [{ id: 'screen_1', index: 0, workspace_id: W1, focused: true, name: null }],
+    panes: [{ id: 'pane_1', screen_id: 'screen_1', focused: true }],
+    tabs: [
+      { id: TAB1, pane_id: 'pane_1', content_kind: 'conversation', content_id: bClaude, index: 0, focused: true, name: null, extra: { agent: { harness: 'claude', session: muxClaudeId } } },
+      { id: `tab_${'c'.repeat(32)}`, pane_id: 'pane_1', content_kind: 'conversation', content_id: bCustom, index: 1, focused: false, name: null, extra: { agent: { harness: 'antigravity', session: muxCustomId } } },
+    ],
+    terminals: [],
+    browsers: [
+      { id: bClaude, url: 'about:blank', title: 'about:blank' },
+      { id: bCustom, url: 'about:blank', title: 'about:blank' },
+    ],
+  };
+
+  const calls = [];
+  const backend = new CmuxTuiBackend({
+    binary: cmuxBin,
+    session: 'cmux-app-rc',
+    cmuxVersion: 2,
+    bundleId: 'com.cmuxterm.app.rc',
+    home: root,
+    execute: async (bin, args, input, _limit, options) => {
+      calls.push({ bin, args, input, env: options?.env });
+      if (args.includes('snapshot')) return { code: 0, stdout: JSON.stringify(snapshot), stderr: '' };
+      if (args[0] === 'chats') return { code: 0, stdout: JSON.stringify({ chats: [] }), stderr: '' };
+      // Real `cmux --session cmux-app-rc chat read <chief-mux-id>` exits 3 selector.not_found!
+      if (args.includes('chat') && args.includes('read')) {
+        return { code: 3, stdout: '', stderr: JSON.stringify({ code: 'selector.not_found', message: 'no agent chat matches' }) };
+      }
+      return { code: 0, stdout: JSON.stringify({ ok: true, state: 'queued', id: 'deliv_1' }), stderr: '' };
+    },
+  });
+
+  const registry = new SourceRegistry([
+    { id: 'cmux-rc', name: 'cmux RC', type: 'cmux-tui', cmux_version: 2, binary: cmuxBin, session: 'cmux-app-rc', claude_home: join(root, '.claude'), codex_home: join(root, '.codex') },
+  ]);
+  registry.get('cmux-rc').backend = backend;
+  const session = new HubSession(registry, { state_directory: root }, () => {}, () => {}, () => {});
+  await session.process(JSON.stringify({ protocolVersion: 1, deviceId: 'iphone' }));
+
+  const sfList = await session.dispatch('surface.list', { workspace_id: scoped('cmux-rc', W1) });
+  assert.deepEqual(sfList.surfaces.map((s) => [s.title, s.cwd]), [
+    ['NT冲ACL复验登记独审', projectDir],
+    ['ACL Paper Wording Audit', projectDir],
+  ]);
+
+  // 1. Chief-spawned Claude tab resolves to actual Claude JSONL via agentSessionId!
+  const claudeConv = await session.dispatch('terminal.conversation', { workspace_id: scoped('cmux-rc', W1), surface_id: scoped('cmux-rc', bClaude) });
+  assert.equal(claudeConv.available, true);
+  assert.equal(claudeConv.items.length, 2);
+  const claudeText = await session.dispatch('surface.read_text', { workspace_id: scoped('cmux-rc', W1), surface_id: scoped('cmux-rc', bClaude), lines: 30 });
+  assert.match(claudeText.text, /核查完毕：样本量与统计功效一致/);
+
+  // 2. Chief-spawned tab without local JSONL falls back cleanly to Chief acpmux settled-view.json!
+  const customConv = await session.dispatch('terminal.conversation', { workspace_id: scoped('cmux-rc', W1), surface_id: scoped('cmux-rc', bCustom) });
+  assert.equal(customConv.available, true);
+  assert.equal(customConv.items.length, 2);
+  assert.equal(customConv.items[1].text, '五处主张措辞已收窄。');
+
+  // 3. Sending a message to a Chief-spawned tab routes via acpmux against Chief's ACPMUX_HOME!
+  await session.dispatch('surface.send_text', { workspace_id: scoped('cmux-rc', W1), surface_id: scoped('cmux-rc', bClaude), text: '请补充盲评区间\n' });
+  const acpSend = calls.find((c) => c.bin === acpmuxBin);
+  assert.ok(acpSend, 'invoked bundled acpmux binary for Chief-managed session');
+  assert.deepEqual(acpSend.args, ['send', '--no-wait', muxClaudeId, '-', '--json']);
+  assert.equal(acpSend.input, '请补充盲评区间');
+  assert.equal(acpSend.env?.ACPMUX_HOME, chiefAcpmux);
+  assert.equal(acpSend.env?.CMUX_BUNDLE_ID, undefined);
 
   session.dispose();
   registry.close();
