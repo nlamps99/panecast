@@ -2,14 +2,11 @@
   "baseUrl": "https://ningzx.cn/panecast",
   "downloadBase": "https://drink-1304262565.cos.ap-guangzhou.myqcloud.com/panecast",
   "mac": {
-    "date": "2026-12-18",
+    "date": "2026-12-20",
     "notes": [
-      "手机上能看到 Codex、Claude Code 会话里的图片：Codex 看过的截图、粘贴进去的图片，以及 cmux 的文件预览面板",
-      "cmux 的通知可以推送到手机；人在电脑前时手机不打扰",
-      "分享窗口：访客可以按文件夹浏览分享目录、加开和关闭终端；任务也能交给 Codex CLI、Antigravity CLI；受限分享的 Claude 不再拿到本机的密钥，并固定使用 Opus",
-      "Mac 桌面版可以把本机文件夹和这台电脑上的文件夹双向同步",
-      "读取 Claude Code 正在运行的会话更准确，压缩后也能接上；新增读取 Antigravity CLI 的会话",
-      "输入立即显示，读取不再挡住输入；给 Mac 桌面版的数据更少，切换更快"
+      "支持 cmux 2.0.0，可同时接入新版与经典版 cmux。升级后请运行 panecast restart，再在 Panecast 中选择正在使用的 cmux 窗口",
+      "同步工作区分组、置顶状态和终端历史，可打开 Chief、Agent 对话和本地文件预览标签",
+      "支持在 cmux 2.0 中重命名标签、成批发送按键和接收通知"
     ]
   },
   "android": {
@@ -34,6 +31,21 @@
     "darwin-x64": "efcc2b0db6f94bf53eddb038fe2b370277a042bd29e4f19b8f8e23598795b819"
   },
   "history": [
+    {
+      "platform": "macOS CLI",
+      "version": "0.1.14",
+      "file": "panecast-cli-0.1.14.tgz",
+      "sha256": "ea7b0eeb24af56f97b46a28925e6c50da83bcd7e1b582521a02b09d7411058d6",
+      "date": "2026-12-18",
+      "notes": [
+        "手机上能看到 Codex、Claude Code 会话里的图片：Codex 看过的截图、粘贴进去的图片，以及 cmux 的文件预览面板",
+        "cmux 的通知可以推送到手机；人在电脑前时手机不打扰",
+        "分享窗口：访客可以按文件夹浏览分享目录、加开和关闭终端；任务也能交给 Codex CLI、Antigravity CLI；受限分享的 Claude 不再拿到本机的密钥，并固定使用 Opus",
+        "Mac 桌面版可以把本机文件夹和这台电脑上的文件夹双向同步",
+        "读取 Claude Code 正在运行的会话更准确，压缩后也能接上；新增读取 Antigravity CLI 的会话",
+        "输入立即显示，读取不再挡住输入；给 Mac 桌面版的数据更少，切换更快"
+      ]
+    },
     {
       "platform": "macOS CLI",
       "version": "0.1.13",
@@ -275,38 +287,37 @@
     }
   ],
   "desktop": {
-    "version": "0.2.38",
+    "version": "0.2.39",
     "platform": "macOS",
     "architecture": "arm64",
     "framework": "Tauri 2",
-    "file": "panecast-desktop-0.2.38-mac-arm64.dmg",
-    "size": 4840567,
-    "sha256": "a398ca05bbc0027177ca75423ef3d1e9f56e6a87bfd64e9f91bf40e8e9ef90bf",
+    "file": "panecast-desktop-0.2.39-mac-arm64.dmg",
+    "size": 4898633,
+    "sha256": "5004f2944ffeaebc9ba354147a8fe4ea9651e2661d620e288c683b6f1cd04690",
     "archive": {
-      "file": "panecast-desktop-0.2.38-mac-arm64.zip",
-      "size": 4566465,
-      "sha256": "72ecec6bb47d9a2d0b484194a89599f0d658272ada99374799d140ef0bea7c77"
+      "file": "panecast-desktop-0.2.39-mac-arm64.zip",
+      "size": 4621205,
+      "sha256": "b505f4b90a790ab7d7b026ff722604320b9b0306cadef2e129f47fd6dc4c6a2c"
     },
     "installer": {
-      "file": "install-desktop-0.2.38-mac-arm64.sh",
+      "file": "install-desktop-0.2.39-mac-arm64.sh",
       "size": 5632,
-      "sha256": "5454de856f64cd1525a55f37c81e3c0799c173ecc1896c9022ede3a9950eaf81"
+      "sha256": "8c7106ea787401288c35ace9f8e5bb249a3d91c4b21c3d5bf7e5fdbcc6ce65ce"
     },
     "update": {
-      "file": "panecast-desktop-0.2.38-mac-arm64.app.tar.gz",
-      "size": 4559790,
-      "sha256": "8e36ce1b185ebeadee39ca50b9ecf844129e6151348057d6e2365e767e164fbc",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaXBkTnBZNVRxQ2REYkJQOHRWOXV3RlBUVE1NYjIxT0NjamNVZEdyejlpNU8raEt0UWdGRFo3WThlZnNBY0plTjdnOWYzZ25kMVNzUldSM1pZRVNIWmpXRk9sWTRzeXdFPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3MjQ0NzY0CWZpbGU6cGFuZWNhc3QtZGVza3RvcC0wLjIuMzgtbWFjLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjIuMzgKaTU3K0lYQWVSRUF0aGFyU3Z2ZFZzL3N1NHV6ZWk2cWtYTlJmN0pDeGMxVHA1UVpkZnNRV2N0ejhzVU5VdkxyYUFyMmdoRnNlR3E2RWdvc3V1R0ZvRHc9PQo="
+      "file": "panecast-desktop-0.2.39-mac-arm64.app.tar.gz",
+      "size": 4615830,
+      "sha256": "45bd0e28c1161964b650210e4f79385aabf743f9fea4a854577bce9d556ea869",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaXBkTnBZNVRxQ2VxT0NiZUlxamgza3A5aXMrYW5YRGIrdFNjVHJieEQralQ4NlBoc2xzVHBreVIrVC91V3VGeDFoSHVSRFFtRklLR2psOUFLRXNUM3dGTE9ERjNSRXdNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NzY4NjY5CWZpbGU6cGFuZWNhc3QtZGVza3RvcC0wLjIuMzktbWFjLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjIuMzkKaTRYbWlEYnRkUU9NeVRhU3pPdHVFT2NqWTEyRHF4OEltVTBxNitHb21qWC9HbXBHV3d0MjE2UFQ5ODhFV0laZlRGV21YVXhUWE5qdDlqNXFlTnAvQ3c9PQo="
     },
     "minimumMacOS": "13.0",
-    "date": "2026-12-14",
+    "date": "2026-12-20",
     "notarized": false,
-    "sourceCommit": "1e0dace38984c918cbadd0fbcfe1a96f628061b4",
+    "sourceCommit": "11545c814a4321df05c743bf7bd46ed423306e16",
     "notes": [
-      "配了多台电脑时，侧栏里其他电脑的工作区也能右键重命名、置顶和关闭，不用先切换到那台电脑",
-      "配了多台电脑时，侧栏同时列出每台电脑的工作区和终端，不用再来回切换：点另一台电脑的终端直接打开，连接已经在线，不用重新连；每台电脑可以单独收起，筛选框同时搜所有电脑，正在运行的终端在各自电脑下转圈",
-      "Claude 终端往上翻时不再出现重复的内容：屏幕上已经显示的回复和消息不会在上方再画一遍；历史里不再出现 task-notification 这类内部消息，斜杠命令按输入的样子显示",
-      "终端里用鼠标跨行选中文字正常了：拖到哪选到哪，⌘C 按原来的行复制，双击选词、三击选整行；⌘+点击路径更可靠：折成两行的长路径、中文引号里的路径、纯净和对话模式里的路径都能打开"
+      "支持 cmux 2.0.0。请将运行 cmux 的 Mac 上的 Panecast 网关更新至 0.1.15，运行 panecast restart 后选择对应窗口",
+      "Chief 和 Agent 标签默认打开对话。按 Enter 整条发送，Shift+Enter 换行，切到终端视图也不会逐字发送",
+      "侧栏可折叠工作区分组，切换工作区的快捷键会跳过已收起的分组。可以打开 cmux 的本地文件预览标签"
     ]
   },
   "windows": {
