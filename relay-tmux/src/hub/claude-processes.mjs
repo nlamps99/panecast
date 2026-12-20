@@ -6,6 +6,7 @@ import { promisify } from 'node:util';
 
 const exec = promisify(execFile);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SURFACE_ID = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|term_[0-9a-f]{8,64}|%\d+)$/i;
 /** Session files are read again after this; /clear and /resume change them. */
 const LIST_TTL_MS = 2000;
 
@@ -31,8 +32,8 @@ export class ClaudeProcesses {
 
   /** The newest interactive Claude Code session in this terminal, or null. */
   async binding(surfaceId) {
-    // cmux names its terminals by UUID, as in CMUX_SURFACE_ID.
-    if (!['darwin', 'linux'].includes(this.platform) || !UUID.test(surfaceId ?? '')) return null;
+    // Classic cmux names terminals by UUID (CMUX_SURFACE_ID), cmux 2.0 by term_<hex> (CMUX_TUI_TERMINAL_ID), tmux by %N (TMUX_PANE).
+    if (!['darwin', 'linux'].includes(this.platform) || !SURFACE_ID.test(surfaceId ?? '')) return null;
     let best = null;
     for (const entry of await this.sessions()) {
       if (!same(entry.surfaceId, surfaceId)) continue;
@@ -98,7 +99,10 @@ export class ClaudeProcesses {
       const command = commands.get(entry.pid)?.trim() ?? '', full = environments.get(entry.pid)?.trimStart() ?? '';
       // A reused pid whose session file was left behind is not Claude Code.
       const variables = command && /claude/i.test(command) && full.startsWith(command) ? full.slice(command.length) : '';
-      const surfaceId = /(?:^|\s)CMUX_SURFACE_ID=([0-9A-Fa-f-]{36})(?:\s|$)/.exec(variables)?.[1] ?? null;
+      const surfaceId = /(?:^|\s)CMUX_TUI_TERMINAL_ID=(term_[0-9A-Fa-f]{8,64})(?:\s|$)/.exec(variables)?.[1]
+        ?? /(?:^|\s)CMUX_SURFACE_ID=([0-9A-Fa-f-]{36}|term_[0-9A-Fa-f]{8,64})(?:\s|$)/.exec(variables)?.[1]
+        ?? /(?:^|\s)TMUX_PANE=(%\d+)(?:\s|$)/.exec(variables)?.[1]
+        ?? null;
       this.processes.set(entry.pid, { started: entry.started, surfaceId });
     }
   }

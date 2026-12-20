@@ -4,10 +4,18 @@ import { CodexSource } from './codex.mjs';
 import { localEndpoint } from './rpc.mjs';
 import { targetParams } from './ids.mjs';
 
-/** Terminal sources served in this process: tmux, and cmux TUI (the Windows-capable cmux). */
+/** Terminal sources served in this process: tmux, and cmux TUI (cmux 2.0+ and Windows-capable cmux). */
 export const TERMINAL_TYPES = ['tmux', 'cmux-tui'];
 export function terminalBackend(config) {
-  return config.type === 'cmux-tui' ? new CmuxTuiBackend({ binary: config.binary, session: config.session })
+  return config.type === 'cmux-tui'
+    ? new CmuxTuiBackend({
+        binary: config.binary,
+        session: config.session,
+        cmuxVersion: config.cmux_version,
+        bundleId: config.bundle_id,
+        bundledTag: config.bundled_tag,
+        appSocket: config.app_socket,
+      })
     : new TmuxBackend({ socketName: config.tmux_socket });
 }
 
@@ -42,7 +50,7 @@ export class SourceRegistry {
       next.set(config.id, old && JSON.stringify(old.config) === JSON.stringify(config) ? old : { config, status: 'unknown' });
     }
     const changed = [];
-    for (const [id, source] of this.sources) if (next.get(id) !== source) { source.codex?.close(); changed.push(id); }
+    for (const [id, source] of this.sources) if (next.get(id) !== source) { source.codex?.close(); source.backend?.close?.(); changed.push(id); }
     for (const [id, source] of next) if (this.sources.get(id) !== source && !changed.includes(id)) changed.push(id);
     this.sources = next;
     if (changed.length) this.emit({ type: 'event', category: 'source', name: 'source.changed', payload: { source_ids: changed } });
@@ -52,6 +60,13 @@ export class SourceRegistry {
     const source = this.sources.get(id);
     if (!source) throw new RpcError('source_revoked', '来源不存在或已从电脑端配置中移除');
     return source;
+  }
+
+  backend(id) {
+    const source = this.get(id);
+    if (!TERMINAL_TYPES.includes(source.config.type)) throw new RpcError('invalid_source', '请选择终端来源');
+    source.backend ??= terminalBackend(source.config);
+    return source.backend;
   }
 
   codex(id) {
@@ -74,8 +89,8 @@ export class SourceRegistry {
     const { source: id, params } = targetParams(p);
     const source = this.get(id);
     if (!TERMINAL_TYPES.includes(source.config.type)) throw new RpcError('invalid_source', '本地通知 hook 只用于终端来源');
-    return terminalBackend(source.config).surface(params);
+    return this.backend(id).surface(params);
   }
 
-  close() { for (const source of this.sources.values()) source.codex?.close(); this.listeners.clear(); }
+  close() { for (const source of this.sources.values()) { source.codex?.close(); source.backend?.close?.(); } this.listeners.clear(); }
 }

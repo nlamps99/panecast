@@ -20,7 +20,19 @@ export function canCloseTerminal(workspace: { access?: Access } | null | undefin
   return workspace.access !== 'shared' || count > 1;
 }
 
-export type WorkspaceInfo = { id: string; title: string; index: number; selected: boolean; sourceId?: string; access?: Access };
+export type WorkspaceInfo = {
+  id: string;
+  title: string;
+  index: number;
+  selected: boolean;
+  sourceId?: string;
+  access?: Access;
+  pinned?: boolean;
+  groupId?: string;
+  groupTitle?: string;
+  groupColor?: string;
+  groupCollapsed?: boolean;
+};
 export type SurfaceInfo = { id: string; title: string; index: number; focused: boolean; type: string; filePath?: string };
 
 export function isTerminalSurface(surface: { type?: string } | null | undefined): boolean {
@@ -100,6 +112,14 @@ function parseWorkspaces(result: unknown): WorkspaceInfo[] {
       if (!isObject(item)) return null;
       const id = stringField(item, 'id') ?? stringField(item, 'workspace_id');
       if (!id) return null;
+      const groupId = stringField(item, 'group_id') ?? stringField(item, 'groupId');
+      const groupTitle = stringField(item, 'group_title') ?? stringField(item, 'groupTitle');
+      const groupColor = stringField(item, 'group_color') ?? stringField(item, 'groupColor');
+      const groupCollapsed = typeof item.group_collapsed === 'boolean'
+        ? item.group_collapsed
+        : typeof item.groupCollapsed === 'boolean'
+        ? item.groupCollapsed
+        : undefined;
       return {
         id,
         title: stringField(item, 'title') ?? stringField(item, 'name') ?? id,
@@ -107,6 +127,11 @@ function parseWorkspaces(result: unknown): WorkspaceInfo[] {
         selected: item.selected === true,
         ...(typeof item.source_id === 'string' ? { sourceId: item.source_id } : {}),
         ...(item.access === 'read' || item.access === 'control' || item.access === 'shared' ? { access: item.access } : {}),
+        ...(item.pinned === true ? { pinned: true } : {}),
+        ...(groupId ? { groupId } : {}),
+        ...(groupId && groupTitle ? { groupTitle } : {}),
+        ...(groupId && groupColor ? { groupColor } : {}),
+        ...(groupId && groupCollapsed !== undefined ? { groupCollapsed } : {}),
       };
     })
     .filter((w): w is WorkspaceInfo => w !== null)

@@ -8,6 +8,7 @@ import { usePrefs } from '../state/prefs';
 import { useMachine } from '../state/hooks';
 import { selectedKeyboardProfile, shortcutAction, shortcutsFor, useKeyboardProfiles } from '../input/keyboardProfiles';
 import { KeyboardProfileEditor } from './KeyboardProfileEditor';
+import { KeyJoystick } from './KeyJoystick';
 import { useSheet } from './Sheet';
 import { colors, fonts } from './theme';
 
@@ -84,7 +85,10 @@ export function KeyBar({ session, disabled = false }: { session: TerminalSession
   return (
     <View style={styles.bar}>
       {ctrlOn ? <View style={[styles.row, styles.rowDense]}>{row(CTRL_LETTERS)}</View> : null}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.scrollingKeys} keyboardShouldPersistTaps="always">{row(mainRow, true)}</ScrollView>
+      <View style={styles.mainRowWrap}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.mainScroll} contentContainerStyle={styles.scrollingKeys} keyboardShouldPersistTaps="always">{row(mainRow, true)}</ScrollView>
+        <KeyJoystick session={session} ctrlOn={ctrlOn} onConsumeCtrl={() => setCtrlOn(false)} haptics={keyHaptics} disabled={disabled} />
+      </View>
       {extraKeyRow ? (
         <View style={[styles.row, styles.rowDense]}>
           <Pressable
@@ -215,6 +219,8 @@ const PROFILE_SLOP = { top: 10, bottom: 8, left: 8, right: 8 };
 const styles = StyleSheet.create({
   profile: { flexShrink: 1, marginLeft: 'auto' },
   profileText: { color: colors.muted, fontSize: 12, paddingVertical: 4 },
+  mainRowWrap: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  mainScroll: { flex: 1 },
   scrollingKeys: { gap: 5, flexGrow: 1 },
   fixedKey: { flexGrow: 1, flexShrink: 0, flexBasis: 34, minWidth: 34 },
   fixedWideKey: { flexBasis: 45, minWidth: 45 },

@@ -2,19 +2,20 @@ import { RelaySession, inputItems, sendInputItems } from '../server.mjs';
 import { RpcError } from '../tmux.mjs';
 import { RpcPeer, localEndpoint } from './rpc.mjs';
 import { scopeResult, scoped, targetParams } from './ids.mjs';
+import { randomUUID } from 'node:crypto';
 import { realpath, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { listShareDirectory, readShareFile } from './share-files.mjs';
 import { SyncFolder, ownerSyncRoot, syncDirectories, syncDispatch, syncInfo } from './folder-sync.mjs';
-import { TERMINAL_TYPES, terminalBackend } from './registry.mjs';
+import { TERMINAL_TYPES } from './registry.mjs';
 import { TerminalConversationReader, localConversationSource, recentFolders } from './terminal-conversation.mjs';
 import { shareConversationBinding } from './share-binding.mjs';
 import { AntigravityProcesses } from './antigravity.mjs';
 import { ClaudeProcesses } from './claude-processes.mjs';
 
 const READS = new Set(['window.list', 'workspace.list', 'surface.list', 'surface.subscribe', 'surface.unsubscribe', 'surface.history', 'surface.read_text', 'surface.snapshot', 'terminal.replay', 'terminal.conversation', 'project.list', 'project.read', 'project.diff', 'relay.diagnostics', 'host.battery']);
-const WRITES = new Set(['workspace.create', 'workspace.rename', 'workspace.close', 'workspace.select', 'surface.create', 'surface.close', 'surface.focus', 'surface.send_key', 'surface.send_text', 'surface.input', 'terminal.scroll', 'terminal.paste', 'surface.action', 'notification.create']);
+const WRITES = new Set(['workspace.create', 'workspace.rename', 'workspace.close', 'workspace.select', 'surface.create', 'surface.close', 'surface.focus', 'surface.send_key', 'surface.send_text', 'surface.input', 'terminal.scroll', 'terminal.paste', 'terminal.viewport', 'surface.action', 'notification.create']);
 const MAX_BATCH = 64, BATCH_PARALLEL = 4;
 /** Codex events that only a view of that thread uses: streamed items, deltas, progress. */
 const STREAM_EVENT = /^(item[./]|tool[./]|message[./])|[./](delta|progress|started|updated)$/;
@@ -48,16 +49,58 @@ export class HubSession extends RelaySession {
     this.fileLinks = fileLinks; this.presence = presence;
     this.registry = registry; this.clients = new Map(); this.savedSubscriptions = new Map(); this.restoreNeeded = new Set(); this.restoring = new Set(); this.retryAt = new Map();
     this.watchedThreads = new Map();
+    this.phoneViewports = new Map();
+    this.viewportSessionId = randomUUID().slice(0, 8);
     this.unlisten = registry.onEvent((frame) => {
       if (frame.name === 'source.changed') {
-        for (const id of frame.payload.source_ids) { this.clients.get(id)?.close(); this.clients.delete(id); this.savedSubscriptions.delete(id); this.restoreNeeded.delete(id); }
+        for (const id of frame.payload.source_ids) {
+          this.clients.get(id)?.close(); this.clients.delete(id); this.savedSubscriptions.delete(id); this.restoreNeeded.delete(id);
+          for (const [key, entry] of this.phoneViewports) if (entry.id === id) this.phoneViewports.delete(key);
+        }
       }
       // The hub publishes registry events once and journals them independently
       // of phone sessions; this listener only invalidates local transports.
     });
   }
 
-  dispose() { this.unlisten?.(); for (const client of this.clients.values()) client.close(); this.clients.clear(); this.watchedThreads.clear(); super.dispose(); }
+  dispose() {
+    this.unlisten?.();
+    const pendingByClient = new Map();
+    for (const entry of this.phoneViewports.values()) {
+      const clearParams = {
+        workspace_id: entry.workspaceId,
+        surface_id: entry.surfaceId,
+        client_id: entry.clientId,
+        clear: true,
+        viewport_generation: Math.max(entry.generation + 1, Date.now()),
+      };
+      const source = this.registry.sources.get(entry.id);
+      if (source && TERMINAL_TYPES.includes(source.config.type)) {
+        void source.backend?.dispatch('terminal.viewport', clearParams).catch(() => {});
+      } else {
+        const client = this.clients.get(entry.id);
+        if (client && !client.closed) {
+          const list = pendingByClient.get(client) ?? [];
+          list.push(client.call('terminal.viewport', clearParams).catch(() => {}));
+          pendingByClient.set(client, list);
+        }
+      }
+    }
+    this.phoneViewports.clear();
+    for (const client of this.clients.values()) {
+      const pending = pendingByClient.get(client);
+      if (pending?.length) {
+        const timeout = setTimeout(() => client.close(), 1200);
+        timeout.unref?.();
+        void Promise.allSettled(pending).finally(() => { clearTimeout(timeout); client.close(); });
+      } else {
+        client.close();
+      }
+    }
+    this.clients.clear();
+    this.watchedThreads.clear();
+    super.dispose();
+  }
 
   /**
    * Whether this connection gets a hub event the journal does not keep. A
@@ -103,7 +146,7 @@ export class HubSession extends RelaySession {
     if (client?.closed) { client.close(); this.clients.delete(id); client = null; if (this.savedSubscriptions.get(id)?.size) this.restoreNeeded.add(id); }
     if (client) return client;
     if (TERMINAL_TYPES.includes(c.type)) {
-      const backend = terminalBackend(c);
+      const backend = this.registry.backend(id);
       const session = new RelaySession(backend, this.config, (frame) => this.forward(id, frame), () => {}, (payload) => this.notify(scopeResult(id, payload, true)));
       // Its screens go out on this connection's transport: wait while that is backed up.
       session.congested = () => this.congested?.() ?? false;
@@ -235,8 +278,9 @@ export class HubSession extends RelaySession {
       else throw new RpcError('invalid_target', '请先选择连接源');
     }
     const source = this.registry.get(id);
+    const localTerminalSource = TERMINAL_TYPES.includes(source.config.type) || (source.config.type === 'cmux' && localConversationSource(source.config.url));
     if (method === 'terminal.conversation') {
-      if (source.config.type !== 'cmux' || !localConversationSource(source.config.url)) return NO_CONVERSATION();
+      if (!localTerminalSource) return NO_CONVERSATION();
       if (!params.workspace_id || !params.surface_id) throw new RpcError('invalid_target', '请选择当前终端');
       source.conversationReader ??= new TerminalConversationReader({ codexHome: source.config.codex_home, claudeHome: source.config.claude_home });
       // The Claude Code running in the terminal names its own session; cmux's
@@ -247,8 +291,8 @@ export class HubSession extends RelaySession {
       if (!binding) {
         try { info = await this.resumeBinding(source, id, params.workspace_id, params.surface_id); }
         catch (error) {
-          if (['method_not_found', 'not_supported', '-32601'].includes(String(error.code))) return NO_CONVERSATION();
-          throw error;
+          if (['method_not_found', 'not_supported', '-32601'].includes(String(error.code))) info = null;
+          else throw error;
         }
         binding = info?.resume_binding;
       }
@@ -261,7 +305,7 @@ export class HubSession extends RelaySession {
       }
       try {
         const result = await source.conversationReader.read(binding, params);
-        if (result.available && source.config.access === 'control') {
+        if (result.available && source.config.type === 'cmux' && source.config.access === 'control') {
           source.pasteCapability ??= this.client(id).call('system.capabilities', {}).then(r => (r.methods ?? []).includes('terminal.paste')).catch(() => false);
           if (await source.pasteCapability) result.input_method = 'terminal.paste';
         }
@@ -269,7 +313,21 @@ export class HubSession extends RelaySession {
       }
       catch (error) { if (error instanceof RpcError) throw error; throw new RpcError('conversation_unavailable', '对话记录暂时不可用，请稍后重试'); }
     }
-    if (['terminal.replay', 'terminal.scroll', 'terminal.paste', 'surface.action', 'surface.snapshot'].includes(method) && source.config.type !== 'cmux') throw new RpcError('method_not_found', '这个终端来源不支持此操作');
+    if (['terminal.replay', 'terminal.scroll', 'terminal.paste'].includes(method) && source.config.type !== 'cmux') throw new RpcError('method_not_found', '这个终端来源不支持此操作');
+    if (['surface.action', 'surface.snapshot'].includes(method) && !['cmux', 'cmux-tui'].includes(source.config.type)) throw new RpcError('method_not_found', '这个终端来源不支持此操作');
+    if (method === 'terminal.viewport') {
+      if (!['cmux', ...TERMINAL_TYPES].includes(source.config.type)) throw new RpcError('method_not_found', '这个终端来源不支持此操作');
+      if (!params.workspace_id || !params.surface_id) throw new RpcError('invalid_target', '请选择当前终端');
+      if (params.clear === true || params.viewport_columns !== undefined || params.viewport_rows !== undefined) {
+        const baseClient = typeof params.client_id === 'string' && params.client_id.trim() ? params.client_id.trim().slice(0, 48) : 'panecast-phone';
+        const clientId = `${baseClient}:${this.viewportSessionId}`;
+        const generation = Number.isFinite(params.viewport_generation) ? Number(params.viewport_generation) : Date.now();
+        const key = `${id}\n${params.surface_id}`;
+        if (params.clear === true) this.phoneViewports.delete(key);
+        else this.phoneViewports.set(key, { id, workspaceId: params.workspace_id, surfaceId: params.surface_id, clientId, generation });
+        params = { ...params, client_id: clientId, viewport_generation: generation };
+      }
+    }
     if (method === 'surface.snapshot') return this.surfaceSnapshot(source, id, params);
     if (method === 'surface.action') {
       // Only naming a terminal: cmux's other tab actions close, move or create tabs.
@@ -355,7 +413,8 @@ export class HubSession extends RelaySession {
   async agentFolders(id, workspaceId, surfaceId) {
     try {
       const source = this.registry.get(id);
-      if (source.config.type !== 'cmux' || !localConversationSource(source.config.url) || !workspaceId || !surfaceId) return [];
+      const localTerminalSource = TERMINAL_TYPES.includes(source.config.type) || (source.config.type === 'cmux' && localConversationSource(source.config.url));
+      if (!localTerminalSource || !workspaceId || !surfaceId) return [];
       source.conversationReader ??= new TerminalConversationReader({ codexHome: source.config.codex_home, claudeHome: source.config.claude_home });
       source.claudeProcesses ??= new ClaudeProcesses({ claudeHome: source.config.claude_home });
       let binding = await source.claudeProcesses.binding(surfaceId).catch(() => null);
@@ -488,12 +547,26 @@ export class HubSession extends RelaySession {
    * - `terminal` / other: `window.screenshot` (captures composited Metal/Kitty inline graphics without Screen Recording prompts)
    */
   async surfaceSnapshot(source, id, params) {
-    if (!localConversationSource(source.config.url)) throw new RpcError('method_not_found', '远端 cmux 来源不支持截取面板画面');
+    if (source.config.type === 'cmux' && !localConversationSource(source.config.url)) throw new RpcError('method_not_found', '远端 cmux 来源不支持截取面板画面');
     if (source.config.access !== 'control') throw new RpcError('forbidden', '只读来源不支持截取面板画面');
     if (!params.workspace_id || !params.surface_id) throw new RpcError('invalid_target', '请选择要查看的面板');
     const client = this.client(id);
     const listed = await client.call('surface.list', { workspace_id: params.workspace_id }).catch(() => ({ surfaces: [] }));
     const surface = (listed.surfaces ?? []).find((s) => s?.id === params.surface_id);
+    if (source.config.type === 'cmux-tui') {
+      const shot = await client.call('pane.screenshot', {
+        workspace_id: params.workspace_id,
+        surface_id: params.surface_id,
+        ...(typeof surface?.pane_id === 'string' ? { pane_id: surface.pane_id } : {}),
+      });
+      if (typeof shot?.path !== 'string' || !shot.path.startsWith('/')) throw new RpcError('snapshot_failed', '未能截取 cmux 画面');
+      try {
+        const file = await readShareFile('/', shot.path, { owner: true });
+        return { ...file, name: file.name || 'cmux-screen.png' };
+      } finally {
+        await unlink(shot.path).catch(() => {});
+      }
+    }
     const type = String(surface?.type ?? '').toLowerCase();
     if (type === 'browser') {
       const shot = await client.call('browser.screenshot', { workspace_id: params.workspace_id, surface_id: params.surface_id });
@@ -532,7 +605,7 @@ export class HubSession extends RelaySession {
       try {
         let workspaceId = target.workspaceId, surfaceId = target.surfaceId;
         if (target.backend === 'tmux') {
-          const backend = terminalBackend(c);
+          const backend = this.registry.backend(c.id);
           const info = (await backend.tmux(['display-message', '-p', '-t', target.paneId, '#{socket_path}\t#{session_id}'])).trim().split('\t');
           const [actual, expected] = await Promise.all([realpath(info[0]), realpath(target.socketPath)]);
           if (actual !== expected) continue;

@@ -16,9 +16,12 @@ import { TerminalConversationStore } from '../session/terminalConversation';
 import { useConnectionStatus, useMachine, useStore } from '../state/hooks';
 import { backToWorkspaces, showWorkspaces } from '../state/navigation';
 import { clampFontSize, FONT_SIZE_MAX, FONT_SIZE_MIN, setPrefs, usePrefs } from '../state/prefs';
+import { useAppearance } from '../state/appearance';
 import { sessionMemory } from '../state/sessionMemory';
 import { useTerminalPresentation } from '../state/terminalPresentation';
+import { usePhoneViewport } from '../session/phoneViewport';
 import { useTerminalKeyFallback, useTerminalRefocus } from '../input/terminalFocus';
+import { setQuickOpen, showNotice } from './quickOpenState';
 import { BatteryBadge } from './BatteryBadge';
 import { Icon, type IconName } from './Icon';
 import { InputBar } from './InputBar';
@@ -119,6 +122,9 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
   const [pickAttempt, setPickAttempt] = useState(0);
   const [projectOpen, setProjectOpen] = useState(false);
   const [lightbox, setLightbox] = useState<LightboxTarget | null>(null);
+  const [paneSize, setPaneSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
+  const [fitTargetKey, setFitTargetKey] = useState<string | null>(null);
+  const appearance = useAppearance();
   // 文件夹同步 (Mac app): the button right of 文件 and its panel.
   const [syncOpen, setSyncOpen] = useState(false);
   const syncAvailable = useMemo(() => folderSyncAvailable(), []);
@@ -167,7 +173,8 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
   const { battery } = useStore(host);
   const activity = useTerminalActivity(machine);
   const { items: inboxItems } = useStore(machine.inbox);
-  const tabMarks = attentionMarks(attentionEntries({ computerId: machine.computer?.id ?? null, items: inboxItems, activity, terminals: [] }));
+  const localAttention = attentionEntries({ computerId: machine.computer?.id ?? null, items: inboxItems, activity, terminals: [] });
+  const tabMarks = attentionMarks(localAttention);
   useEffect(() => () => conversation.dispose(), [conversation]);
   useEffect(() => {
     if (!sharedFiles || !terminalActive) return;
@@ -255,7 +262,10 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
     if (command.kind === 'find' && !chat && !file) terminalView.current?.openTools();
     if (command.kind === 'focus') setTimeout(() => { if (!readOnly) void inputRef.current?.focus(); }, 0);
     if (command.kind === 'close') closeShownTerminal(machine, actions, setTargetError);
-  }), [chat, readOnly, machine, actions, fileTabs]);
+    if (command.kind === 'projectFiles') { if (shared) setFilesOpen(true); else setProjectOpen(true); }
+    if (command.kind === 'presentation') setTerminalPresentation(command.mode);
+    if (command.kind === 'new' && !desktopShell && target && !readOnly) void actions.create(target.workspaceId);
+  }), [chat, readOnly, machine, actions, fileTabs, shared, setTerminalPresentation, desktopShell, target]);
 
   const siblings = target ? (surfaces[target.workspaceId] ?? known.surfaces[target.workspaceId] ?? []) : [];
   const surface = siblings.find((s) => s.id === target?.surfaceId);
@@ -448,6 +458,25 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
 
   // The phone's terminal spans the window, less the safe area.
   const columns = sidebar ? null : terminalColumns(windowWidth - insets.left - insets.right, fontSize);
+  const currentTargetKey = target ? `${machine.computer?.id ?? 'demo'}:${target.workspaceId}:${target.surfaceId}` : null;
+  const fitToPhone = Boolean(compact && currentTargetKey && fitTargetKey === currentTargetKey);
+  const fittedGrid = usePhoneViewport({
+    enabled: fitToPhone && !chat && !nonTerminal,
+    onDisable: () => setFitTargetKey(null),
+    onUnsupported: (msg) => showNotice(msg),
+    channel,
+    target: target ?? null,
+    active: terminalActive,
+    connected: isOpen,
+    readOnly,
+    width: paneSize.width || Math.max(0, windowWidth - insets.left - insets.right),
+    height: paneSize.height,
+    fontSize,
+    lineHeightMultiplier: appearance.lineHeight,
+  });
+  const otherWaitingAttention = localAttention.filter(
+    (r) => r.kind !== 'running' && !(r.workspaceId === target?.workspaceId && r.surfaceId === target?.surfaceId),
+  ).length;
 
   // Below the header: the banner, the terminal and the input. The desktop puts the file tree beside them.
   const mainColumn = <>
@@ -458,7 +487,13 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
           <Text style={styles.bannerButtonText}>{placeholderLabel(bannerFix)}</Text>
         </Pressable> : null}
       </View> : null}
-      <View style={[styles.terminal, side]}>
+      <View
+        style={[styles.terminal, side]}
+        onLayout={(event) => {
+          const { width, height } = event.nativeEvent.layout;
+          setPaneSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
+        }}
+      >
         {nonTerminal && surface && target ? (
           <CmuxSurfacePreview
             key={`${machine.computer?.id ?? 'demo'}:${target.workspaceId}:${surface.id}`}
@@ -540,6 +575,18 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
               {machine.mode === 'demo' ? <Text style={styles.demoBadge}>演示</Text> : null}
             </View>
           ) : null}
+          {compact ? (
+            <Pressable
+              onPress={() => setQuickOpen(true)}
+              style={({ pressed }) => [styles.back, pressed && styles.pressed]}
+              hitSlop={4}
+              accessibilityRole="button"
+              accessibilityLabel={otherWaitingAttention > 0 ? `快速切换终端与命令面板，${otherWaitingAttention} 个其他终端待处理` : '快速切换终端与命令面板'}
+            >
+              <Icon name="search" size={16} color={otherWaitingAttention > 0 ? colors.yellow : colors.inkDim} />
+              {otherWaitingAttention > 0 ? <View style={styles.quickAttentionDot} /> : null}
+            </Pressable>
+          ) : null}
           {compact ? <Pressable onPress={menu.open} style={({ pressed }) => [styles.back, pressed && styles.pressed]} hitSlop={4}
             accessibilityRole="button" accessibilityLabel="更多：文件、搜索复制、折行、字号">
             <Text style={styles.moreText}>⋯</Text>
@@ -591,16 +638,40 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
       {tabMenu.element}
       {terminalRename.element}
       {compact ? <Sheet visible={menu.visible} title="终端" onClose={() => menu.close()} onClosed={menu.onClosed}>
-        {landscape && target && siblings.length > 1 ? siblings.map((item, index) => (
-          <SheetRow key={item.id} icon="terminal" title={item.title} divided={index > 0} selected={item.id === target.surfaceId}
+        <SheetRow icon="search" title="快速切换终端与命令" detail={otherWaitingAttention > 0 ? `${otherWaitingAttention} 个其他终端待处理，跨电脑搜索跳转` : '跨电脑搜索终端、待处理跳转或快捷操作'} onPress={() => menu.close(() => setQuickOpen(true))} />
+        {landscape && target && siblings.length > 1 ? siblings.map((item) => (
+          <SheetRow key={item.id} icon="terminal" title={item.title} divided selected={item.id === target.surfaceId}
             accessibilityLabel={`切换到终端 ${item.title}`}
             onPress={() => menu.close(() => { actions.clearError(); session.setTarget({ workspaceId: target.workspaceId, surfaceId: item.id }); })} />
         )) : null}
-        {target ? <SheetRow title={shared ? '分享目录里的文件' : '项目文件与 Git 改动'} detail={shared ? '只含分享目录，点文件取回到手机' : '终端所在目录，点图片或文本直接预览；Git 改动'} divided={landscape && siblings.length > 1} onPress={() => menu.close(showFiles)} /> : null}
+        {target ? <SheetRow title={shared ? '分享目录里的文件' : '项目文件与 Git 改动'} detail={shared ? '只含分享目录，点文件取回到手机' : '终端所在目录，点图片或文本直接预览；结构化 Git Diff'} divided onPress={() => menu.close(showFiles)} /> : null}
         {target && !shared ? <SheetRow title="查看电脑画面（终端图片）" detail="截取当前 cmux 窗口，查看 imgcat / Kitty 内联图片" divided onPress={() => menu.close(() => setLightbox({ kind: 'snapshot', label: surface?.title ?? workspace?.title ?? '电脑画面' }))} /> : null}
         {!chat && !nonTerminal ? <>
-          <SheetRow icon="search" title="搜索 · 复制输出" divided={Boolean(target)} accessibilityLabel="搜索和复制终端输出" onPress={() => menu.close(() => terminalView.current?.openTools())} />
+          <SheetRow icon="search" title="搜索 · 复制输出" divided accessibilityLabel="搜索和复制终端输出" onPress={() => menu.close(() => terminalView.current?.openTools())} />
+          {!readOnly && currentTargetKey ? (
+            <SheetRow
+              title="适配手机宽度"
+              detail={fitToPhone
+                ? `已临时调整为 ${fittedGrid ? `${fittedGrid.columns}×${fittedGrid.rows}` : '手机尺寸'}，切换终端或退到后台时自动恢复电脑原宽度`
+                : '临时把远端终端列宽与行数缩放到手机屏幕（适合全屏 TUI），离开自动恢复'}
+              divided
+              accessibilityLabel={`适配手机宽度：${fitToPhone ? '开' : '关'}`}
+              selected={fitToPhone}
+              onPress={() => setFitTargetKey(fitToPhone ? null : currentTargetKey)}
+              trailing={
+                <Switch
+                  value={fitToPhone}
+                  onValueChange={(value) => setFitTargetKey(value ? currentTargetKey : null)}
+                  trackColor={{ false: colors.divider, true: colors.green }}
+                  ios_backgroundColor={colors.divider}
+                  accessibilityElementsHidden
+                  importantForAccessibility="no-hide-descendants"
+                />
+              }
+            />
+          ) : null}
           <SheetRow title="自动折行" detail={terminalWrap ? '按手机宽度折行，续行与上一行的正文对齐' : '保留电脑上的原始列宽，左右滑动查看'}
+            divided
             accessibilityLabel={`自动折行：${terminalWrap ? '开' : '关'}`} selected={terminalWrap} onPress={() => setPrefs({ terminalWrap: !terminalWrap })}
             trailing={<Switch value={terminalWrap} onValueChange={value => setPrefs({ terminalWrap: value })} trackColor={{ false: colors.divider, true: colors.green }} ios_backgroundColor={colors.divider} accessibilityElementsHidden importantForAccessibility="no-hide-descendants" />} />
           <View style={styles.sizeRow}>
@@ -696,6 +767,7 @@ const CHIP_SLOP = { top: 4, bottom: 4 };
 
 const styles = StyleSheet.create({
   syncDot: { position: 'absolute', right: 4, top: 4, width: 7, height: 7, borderRadius: 4, borderWidth: 1, borderColor: colors.surface },
+  quickAttentionDot: { position: 'absolute', right: 7, top: 7, width: 6, height: 6, borderRadius: 3, backgroundColor: colors.yellow },
   layout: { flex: 1, flexDirection: 'row', backgroundColor: colors.canvas },
   presentation: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: colors.surfaceSunken },
   presentationTab: { borderRadius: 7, paddingHorizontal: 16, paddingVertical: 7 }, presentationSelected: { backgroundColor: colors.surfaceRaised },

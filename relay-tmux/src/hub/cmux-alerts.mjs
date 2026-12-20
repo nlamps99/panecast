@@ -60,39 +60,97 @@ export function alertPayload(sourceId, notification, alert, workspaceTitle) {
 export class CmuxAlerts {
   constructor({ push, presence, now = Date.now, setTimer = setTimeout, clearTimer = clearTimeout, checkMs = 30_000, holdMs = 30 * 60_000, completionMs = 30 * 60_000 }) {
     Object.assign(this, { push, presence, now, setTimer, clearTimer, checkMs, holdMs, completionMs });
-    this.held = new Map(); this.completed = new Map(); this.seen = new Set(); this.timer = null; this.closed = false;
+    this.held = new Map(); this.completed = new Map(); this.seen = new Set(); this.polledSources = new Set(); this.timer = null; this.closed = false;
   }
 
-  /** One frame from a cmux source; `peer.call` reads the notification back. */
+  rememberSeen(key) {
+    this.seen.add(key);
+    if (this.seen.size > 2000) this.seen.delete(this.seen.values().next().value);
+  }
+
+  async ingestNotification(sourceId, notification, peer, workspaceCache = null) {
+    const id = notification?.id;
+    if (typeof id !== 'string' || !id) return null;
+    const key = `${sourceId}\n${id}`;
+    // Read already: the person is looking at that terminal in cmux.
+    if (notification.is_read === true) return null;
+    const alert = cmuxAlert(notification);
+    if (!alert) return null;
+    const terminal = `${sourceId}\n${notification.workspace_id ?? ''}\n${notification.surface_id ?? ''}`;
+    for (const [other, at] of this.completed) if (this.now() - at >= this.completionMs) this.completed.delete(other);
+    if (alert.kind === 'completed') this.completed.set(terminal, this.now());
+    if (alert.kind === 'waiting' && this.completed.has(terminal)) return null;
+    let workspaceTitle = workspaceCache?.get(notification.workspace_id) ?? null;
+    if (!workspaceTitle && notification.workspace_id) {
+      try {
+        const { workspaces = [] } = await peer.call('workspace.list', {});
+        for (const w of workspaces) if (w?.id) workspaceCache?.set(w.id, w.title ?? null);
+        workspaceTitle = workspaces.find((w) => w?.id === notification.workspace_id)?.title ?? null;
+      } catch { /* The terminal's own name is enough. */ }
+    }
+    const payload = alertPayload(sourceId, notification, alert, workspaceTitle);
+    if (await this.presence.here()) {
+      if (alert.needsInput) { this.held.set(key, { id, peer, payload, until: this.now() + this.holdMs }); this.schedule(); }
+      return payload;
+    }
+    await this.push.notify(payload);
+    return payload;
+  }
+
+  /** One frame from a classic cmux source; `peer.call` reads the notification back. */
   async receive(sourceId, frame, peer) {
     if (this.closed || frame?.type !== 'event' || frame.name !== 'notification.created') return;
     const id = frame.payload?.notification_id;
     if (typeof id !== 'string' || !id) return;
     const key = `${sourceId}\n${id}`;
     if (this.seen.has(key)) return;
-    this.seen.add(key);
-    if (this.seen.size > 2000) this.seen.delete(this.seen.values().next().value);
+    this.rememberSeen(key);
     const list = (await peer.call('notification.list', {}))?.notifications ?? [];
     const notification = list.find((n) => n?.id === id);
-    // Read already: the person is looking at that terminal in cmux.
-    if (!notification || notification.is_read === true) return;
-    const alert = cmuxAlert(notification);
-    if (!alert) return;
-    const terminal = `${sourceId}\n${notification.workspace_id}\n${notification.surface_id ?? ''}`;
-    for (const [other, at] of this.completed) if (this.now() - at >= this.completionMs) this.completed.delete(other);
-    if (alert.kind === 'completed') this.completed.set(terminal, this.now());
-    if (alert.kind === 'waiting' && this.completed.has(terminal)) return;
-    let workspaceTitle = null;
-    try {
-      const { workspaces = [] } = await peer.call('workspace.list', {});
-      workspaceTitle = workspaces.find((w) => w?.id === notification.workspace_id)?.title ?? null;
-    } catch { /* The terminal's own name is enough. */ }
-    const payload = alertPayload(sourceId, notification, alert, workspaceTitle);
-    if (await this.presence.here()) {
-      if (alert.needsInput) { this.held.set(key, { id, peer, payload, until: this.now() + this.holdMs }); this.schedule(); }
-      return;
+    if (!notification) return;
+    await this.ingestNotification(sourceId, notification, peer);
+  }
+
+  /**
+   * Polls `notification.list` on a cmux 2.0 (`cmux-tui`) source. Historical
+   * notifications older than 60s are seeded silently on the first poll after
+   * gateway startup so a restart never re-pushes old banners.
+   */
+  async pollSource(sourceId, peer, onEvent = null) {
+    if (this.closed) return;
+    const firstPoll = !this.polledSources.has(sourceId);
+    let list;
+    try { list = (await peer.call('notification.list', {}))?.notifications ?? []; } catch { return; }
+    this.polledSources.add(sourceId);
+    const nowSec = this.now() / 1000;
+    const workspaceCache = new Map();
+    for (const notification of list) {
+      const id = notification?.id;
+      if (typeof id !== 'string' || !id) continue;
+      const key = `${sourceId}\n${id}`;
+      if (this.seen.has(key)) continue;
+      this.rememberSeen(key);
+      if (firstPoll && typeof notification.ts === 'number' && nowSec - notification.ts > 60) continue;
+      const payload = await this.ingestNotification(sourceId, notification, peer, workspaceCache);
+      if (payload && onEvent) {
+        await onEvent({
+          type: 'event',
+          category: 'notification',
+          name: 'notification.created',
+          payload: {
+            id: notification.id,
+            notification_id: notification.id,
+            ...(notification.workspace_id ? { workspace_id: notification.workspace_id } : {}),
+            ...(notification.surface_id ? { surface_id: notification.surface_id } : {}),
+            title: payload.title,
+            body: payload.body,
+            needs_input: payload.needs_input,
+            status: payload.status,
+            panecast_event_id: `cmux-v2:${notification.id}`,
+          },
+        });
+      }
     }
-    await this.push.notify(payload);
   }
 
   schedule() {

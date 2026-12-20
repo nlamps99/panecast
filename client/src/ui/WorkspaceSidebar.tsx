@@ -20,7 +20,7 @@ import { onDesktopCommand, setSidebarQuery, shortcutLabel, useSidebarState } fro
 import { terminalMenuItems, workspaceMenuItems } from './desktopMenus';
 import { Icon } from './Icon';
 import { NameDialog } from './NameDialog';
-import { sidebarEmptyText, sidebarWorkspaces } from './sidebarModel';
+import { groupWorkspaceSections, resolveGroupColor, setWorkspaceGroupFold, sidebarEmptyText, sidebarWorkspaces, useWorkspaceGroupFolds } from './sidebarModel';
 import { WindowChips } from './WindowChips';
 import { colors } from './theme';
 import { activityKey } from '../session/terminalActivity';
@@ -71,6 +71,8 @@ export function WorkspaceSidebar() {
   const allComputers = desktop && computers.computers.length > 1 && machine.computer ? computers.computers : null;
   const [currentFolded, toggleCurrent] = useFoldedComputer(id);
   const shown = sidebarWorkspaces(workspaces, surfaces, memory.pinned, memory.order, query);
+  const groupFolds = useWorkspaceGroupFolds(id);
+  const sections = groupWorkspaceSections(shown, memory.pinned, groupFolds, Boolean(query.trim()));
   const empty = sidebarEmptyText({ status, loaded, total: workspaces.length, shown: shown.length });
   const menu = useContextMenu();
   const terminalRename = useTerminalRename(machine);
@@ -130,8 +132,24 @@ export function WorkspaceSidebar() {
         : <View key={computer?.id ?? 'current'} style={styles.computer}>
       {computer ? <ComputerHeading computer={computer} color={statusColor(status)} folded={currentFolded} current onToggle={toggleCurrent}
         note={workspaces.length ? `${workspaces.length} 个工作区` : undefined} /> : null}
-      {computer && currentFolded ? null : shown.map((workspace) => {
-        const pinned = memory.pinned.includes(workspace.id);
+      {computer && currentFolded ? null : sections.map((section) => (
+        <View key={section.key} style={styles.sectionBlock}>
+          {section.kind === 'group' ? (
+            <Pressable
+              onPress={() => setWorkspaceGroupFold(id, section.groupId, !section.collapsed)}
+              style={({ pressed }) => [styles.groupHeading, pressed && styles.hovered]}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: !section.collapsed }}
+              accessibilityLabel={`工作区分组 ${section.title}`}
+            >
+              <View style={[styles.groupDot, { backgroundColor: resolveGroupColor(section.color) }]} />
+              <Text style={styles.groupChevron}>{section.collapsed ? '▸' : '▾'}</Text>
+              <Text numberOfLines={1} style={styles.groupHeadingText}>{section.title}</Text>
+              <Text style={styles.groupCount}>{section.totalCount}</Text>
+            </Pressable>
+          ) : null}
+          {section.workspaces.map((workspace) => {
+        const pinned = memory.pinned.includes(workspace.id) || workspace.pinned === true;
         const list = surfaces[workspace.id] ?? [];
         const common = { deps: machine, workspace, connected, busy: busy(workspace.id), onError: showError };
         const workspaceMenu = desktop ? contextMenuProps((point) => {
@@ -171,7 +189,9 @@ export function WorkspaceSidebar() {
             </View>;
           })}
         </View>;
-      })}
+          })}
+        </View>
+      ))}
       {empty && !(computer && currentFolded) ? <Text style={styles.hint}>{empty}</Text> : null}
         </View>)}
     </ScrollView>
@@ -199,5 +219,11 @@ const pointerDown = (handler: (event: PointerLike & { target?: unknown }) => voi
 const styles = StyleSheet.create({ sidebar: { flex: 1, minHeight: 0, width: 270, backgroundColor: colors.surfaceSunken, borderRightWidth: StyleSheet.hairlineWidth, borderRightColor: colors.border, padding: 12, gap: 12 }, controls: { flexShrink: 0, gap: 12 }, scroller: { flex: 1, minHeight: 0 }, header: { gap: 8 },
   titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, title: { color: colors.ink, fontSize: 21, fontWeight: '600' }, desktopTitle: { fontSize: 15 },
   add: { width: 28, height: 28, borderRadius: 6, alignItems: 'center', justifyContent: 'center' }, hovered: { backgroundColor: colors.surfaceRaised }, dimmed: { opacity: 0.4 },
-  search: { padding: 10, color: colors.ink, backgroundColor: colors.surface, borderRadius: 8 }, list: { gap: 14, paddingBottom: 20 }, computer: { gap: 14 }, group: { gap: 4 }, row: { flexDirection: 'row', alignItems: 'center', gap: 6 }, workspace: { flex: 1, color: colors.ink, fontSize: 14, fontWeight: '600' }, pin: { padding: 8 }, pinText: { color: colors.yellow, fontSize: 18 }, surfaceRow: { flexDirection: 'row', alignItems: 'center', borderRadius: 8 },
+  search: { padding: 10, color: colors.ink, backgroundColor: colors.surface, borderRadius: 8 }, list: { gap: 14, paddingBottom: 20 }, computer: { gap: 14 }, sectionBlock: { gap: 12 },
+  groupHeading: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 6, paddingVertical: 5, borderRadius: 6 },
+  groupDot: { width: 7, height: 7, borderRadius: 4 },
+  groupChevron: { color: colors.muted, fontSize: 11 },
+  groupHeadingText: { flex: 1, color: colors.muted, fontSize: 12, fontWeight: '600' },
+  groupCount: { color: colors.muted, fontSize: 11 },
+  group: { gap: 4 }, row: { flexDirection: 'row', alignItems: 'center', gap: 6 }, workspace: { flex: 1, color: colors.ink, fontSize: 14, fontWeight: '600' }, pin: { padding: 8 }, pinText: { color: colors.yellow, fontSize: 18 }, surfaceRow: { flexDirection: 'row', alignItems: 'center', borderRadius: 8 },
   surface: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 6, padding: 10, borderRadius: 8 }, selected: { backgroundColor: colors.surfaceRaised, borderLeftWidth: 2, borderLeftColor: colors.green }, surfaceText: { flex: 1, color: colors.inkDim, fontSize: 13 }, hint: { color: colors.muted, fontSize: 13 }, attention: { color: colors.yellow, fontSize: 11 }, error: { color: colors.red, fontSize: 12 } });

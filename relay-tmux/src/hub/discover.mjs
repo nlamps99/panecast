@@ -33,39 +33,90 @@ async function cmuxSource({ home, lanHost, fetch: request }) {
 
 /**
  * Gives every cmux app on this computer (official, nightly, self-hosted such
- * as cmux DR2) its own loopback relay and source, unless a relay already
- * serves it. A relay registered through LAN pairing serves the official app.
+ * as cmux DR2) its own source:
+ * - cmux 2.0+ (`inst.next`): attaches directly to the app's bundled `cmux` CLI
+ *   and `cmux-app*` daemon session (`type: 'cmux-tui', cmux_version: 2`), and
+ *   migrates any older managed `cmux` relay source for that variant in place.
+ * - classic cmux (`0.64.x` / `1.x`): provisions its own loopback `cmux-relay`.
  */
 async function manageCmuxApps({ home, managed, next, add, changed }) {
   if (!managed?.stateDirectory) return;
-  const binary = managed.binary === undefined ? await bundledRelay() : managed.binary;
-  if (!binary) return;
+  if (managed.binary === null && !managed.installations) return;
   const installations = await (managed.installations ?? (() => cmuxInstallations({ home })))();
   if (!installations.length) return;
+  const binary = managed.binary === undefined ? await bundledRelay() : managed.binary;
   const nameOf = (variant) => installations.find((i) => i.variant === variant)?.name;
+  const classicInstallations = installations.filter((i) => !i.next);
   const usable = next.filter(usableCmux);
-  // Relays created before variants existed follow whichever cmux runs. Pin
-  // them to the official app, or to the only app this computer has.
-  for (const source of usable.filter((s) => s.managed && !s.variant)) {
-    const variant = installations.some((i) => i.variant === 'stable') || installations.length > 1 ? 'stable' : installations[0].variant;
-    try { await pinRelayVariant(source.state_dir, variant); } catch { continue; }
-    Object.assign(source, { variant, ...(variant === 'stable' ? {} : { name: sourceIdentity(variant, nameOf(variant)).name }) });
-    changed(source);
+  // Relays created before variants existed follow whichever classic cmux runs.
+  // Pin them to the official app, or to the only classic app this computer has.
+  if (classicInstallations.length) {
+    for (const source of usable.filter((s) => s.managed && !s.variant)) {
+      const variant = classicInstallations.some((i) => i.variant === 'stable') || classicInstallations.length > 1
+        ? 'stable'
+        : classicInstallations[0].variant;
+      try { await pinRelayVariant(source.state_dir, variant); } catch { continue; }
+      Object.assign(source, { variant, ...(variant === 'stable' ? {} : { name: sourceIdentity(variant, nameOf(variant)).name }) });
+      changed(source);
+    }
   }
-  const covered = new Set(usable.map((s) => (s.managed ? s.variant : s.variant ?? 'stable')).filter(Boolean));
+  const coveredClassic = new Set(usable.map((s) => (s.managed ? s.variant : s.variant ?? 'stable')).filter(Boolean));
   const ports = new Set(next.filter((s) => s.type === 'cmux').map((s) => Number(/:(\d+)\//.exec(String(s.url))?.[1])).filter(Boolean));
-  for (const { variant, name } of installations) {
-    if (covered.has(variant)) continue;
+  for (const { variant, name, next: nextApp } of installations) {
+    const identity = sourceIdentity(variant, name);
+    if (nextApp) {
+      const desired = {
+        id: identity.id,
+        name: identity.name,
+        type: 'cmux-tui',
+        managed: true,
+        variant,
+        cmux_version: 2,
+        binary: nextApp.binary,
+        session: nextApp.session,
+        bundle_id: nextApp.bundleId,
+        ...(nextApp.bundledTag ? { bundled_tag: nextApp.bundledTag } : {}),
+        ...(nextApp.controlSocket ? { app_socket: nextApp.controlSocket } : {}),
+        owner: false,
+      };
+      const existingIndex = next.findIndex((s) => s.managed && (s.variant ?? 'stable') === variant && (s.type === 'cmux' || s.type === 'cmux-tui'));
+      if (existingIndex >= 0) {
+        const current = next[existingIndex];
+        const updated = { ...desired, id: current.id };
+        if (JSON.stringify(current) !== JSON.stringify(updated)) {
+          next[existingIndex] = updated;
+          changed(updated);
+        }
+        continue;
+      }
+      const placeholder = variant === 'stable' ? next.findIndex((s) => s.type === 'cmux' && !usableCmux(s)) : -1;
+      if (placeholder >= 0) {
+        next[placeholder] = { ...desired, id: next[placeholder].id };
+        changed(next[placeholder]);
+      } else {
+        add(desired);
+      }
+      continue;
+    }
+
+    if (coveredClassic.has(variant) || !binary) continue;
     let source;
     try {
       source = await provisionManagedCmux({ stateDirectory: stateDirectoryFor(managed.stateDirectory, variant), binary, variant, exclude: ports, run: managed.run });
     } catch { continue; }
     ports.add(Number(/:(\d+)\//.exec(source.url)[1]));
-    const identity = sourceIdentity(variant, name);
-    const placeholder = next.findIndex((s) => s.type === 'cmux' && !usableCmux(s));
-    if (variant === 'stable' && placeholder >= 0) { next[placeholder] = { ...source, ...identity, id: next[placeholder].id }; changed(next[placeholder]); }
-    else add({ ...source, ...identity });
-    covered.add(variant);
+    const downgradedIndex = next.findIndex((s) => s.managed && s.type === 'cmux-tui' && s.cmux_version === 2 && s.variant === variant);
+    const placeholder = variant === 'stable' ? next.findIndex((s) => s.type === 'cmux' && !usableCmux(s)) : -1;
+    if (downgradedIndex >= 0) {
+      next[downgradedIndex] = { ...source, ...identity, id: next[downgradedIndex].id };
+      changed(next[downgradedIndex]);
+    } else if (placeholder >= 0) {
+      next[placeholder] = { ...source, ...identity, id: next[placeholder].id };
+      changed(next[placeholder]);
+    } else {
+      add({ ...source, ...identity });
+    }
+    coveredClassic.add(variant);
   }
 }
 

@@ -85,6 +85,8 @@ export function runDesktopCommand(machine: Machine, command: DesktopCommand, con
       return true;
     case 'find':
     case 'focus':
+    case 'projectFiles':
+    case 'presentation':
       router.navigate('/terminal');
       emitDesktopCommand(command);
       return true;

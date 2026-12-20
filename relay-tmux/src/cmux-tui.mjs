@@ -1,20 +1,93 @@
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { access, constants } from 'node:fs/promises';
+import net from 'node:net';
+import { homedir, tmpdir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import { RpcError, project } from './tmux.mjs';
 
 /**
- * cmux TUI (manaflow-ai/cmux `cmux-tui`, the cmux that also runs on Windows)
- * as a terminal source. Every operation is one public CLI call with `--json`
- * against a named session; the session owner keeps the terminals running.
+ * cmux TUI (`cmux-tui` and macOS cmux 2.0 `CmuxNext` bundled `cmux` CLI)
+ * as a terminal source. Every operation is a public CLI call with `--json`
+ * against a named session (`main` or `cmux-app*`).
  */
-const ID = { workspace: /^ws_[0-9a-f]{8,64}$/, terminal: /^term_[0-9a-f]{8,64}$/ };
+const ID = { workspace: /^ws_[0-9a-f]{8,64}$/, terminal: /^term_[0-9a-f]{8,64}$/, tab: /^tab_[0-9a-f]{8,64}$/ };
 const SESSION = /^[\w.-]{1,64}$/;
+const MAX_CAPTURE_LINES = 10_000;
+const GROUPS_CACHE_TTL_MS = 1500;
+
+function buildCmuxEnv({ bundleId, bundledTag, appSocket }) {
+  if (!bundleId && !bundledTag && !appSocket) return undefined;
+  const env = { ...process.env };
+  delete env.CMUX_WORKSPACE_ID;
+  delete env.CMUX_SURFACE_ID;
+  delete env.CMUX_TUI_WORKSPACE_ID;
+  delete env.CMUX_TUI_TERMINAL_ID;
+  delete env.CMUX_SOCKET_CAPABILITY;
+  delete env.CMUX_SOCKET_PATH;
+  delete env.CMUX_SOCKET;
+  delete env.ACPMUX_SESSION_ID;
+  if (bundleId) env.CMUX_BUNDLE_ID = bundleId;
+  if (bundledTag) env.CMUX_TAG = bundledTag;
+  else delete env.CMUX_TAG;
+  if (appSocket) env.CMUX_SOCKET_PATH = appSocket;
+  return env;
+}
+
+/** Sends one newline-delimited JSON-RPC call to cmux 2.0's local app control socket. */
+export function callCmuxControlSocket(socketPath, method, params = {}, timeoutMs = 8000) {
+  return new Promise((resolve, reject) => {
+    if (typeof socketPath !== 'string' || !socketPath) {
+      reject(new RpcError('backend_unavailable', '未配置 cmux 控制套接字'));
+      return;
+    }
+    const id = randomUUID();
+    const socket = net.createConnection(socketPath);
+    let settled = false, buffer = '';
+    const finish = (error, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.destroy();
+      if (error) reject(error);
+      else resolve(value);
+    };
+    const timer = setTimeout(() => finish(new RpcError('timeout', 'cmux 控制套接字响应超时')), timeoutMs);
+    socket.on('error', (error) => finish(new RpcError('backend_unavailable', `无法连接 cmux 控制套接字：${error.code ?? error.message}`)));
+    socket.on('connect', () => {
+      socket.write(JSON.stringify({ id, method, params }) + '\n');
+    });
+    socket.on('data', (chunk) => {
+      buffer += chunk.toString('utf8');
+      let newline;
+      while ((newline = buffer.indexOf('\n')) >= 0) {
+        const line = buffer.slice(0, newline).trim();
+        buffer = buffer.slice(newline + 1);
+        if (!line) continue;
+        let frame;
+        try { frame = JSON.parse(line); } catch { continue; }
+        if (frame.id !== undefined && String(frame.id) !== id) continue;
+        if (frame.ok === false || frame.error) {
+          const err = frame.error ?? {};
+          finish(new RpcError(err.code ?? 'backend_error', err.message ?? 'cmux 控制调用失败'));
+          return;
+        }
+        finish(null, frame.result ?? frame.value ?? frame);
+        return;
+      }
+    });
+    socket.on('close', () => finish(new RpcError('backend_unavailable', 'cmux 控制套接字已断开')));
+  });
+}
 
 /** Runs the CLI and keeps stdout on failure: JSON-mode errors are written there. */
-export function invoke(command, args, input, limit = 16 * 1024 * 1024) {
+export function invoke(command, args, input, limit = 16 * 1024 * 1024, options = {}) {
   return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    const child = spawn(command, args, {
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true,
+      ...(options?.env ? { env: options.env } : {}),
+    });
     const output = [], errors = [];
     let size = 0, failure;
     const timer = setTimeout(() => { failure = new RpcError('timeout', '电脑上的命令执行超时'); child.kill(); }, 15_000);
@@ -48,20 +121,42 @@ export function cmuxKey(value) {
 }
 
 export class CmuxTuiBackend {
-  constructor({ binary, session = 'main', execute = invoke } = {}) {
+  constructor({
+    binary,
+    session = 'main',
+    cmuxVersion = null,
+    bundleId = null,
+    bundledTag = null,
+    appSocket = null,
+    styledHistory = undefined,
+    execute = invoke,
+    spawnAttach = spawn,
+    controlCall = callCmuxControlSocket,
+  } = {}) {
     if (typeof binary !== 'string' || !isAbsolute(binary)) throw new Error('cmux TUI needs an absolute binary path');
     if (!SESSION.test(session)) throw new Error('invalid cmux session name');
-    Object.assign(this, { binary, session, execute });
+    Object.assign(this, { binary, session, cmuxVersion, bundleId, bundledTag, appSocket, execute, spawnAttach, controlCall });
+    this.childEnv = buildCmuxEnv({ bundleId, bundledTag, appSocket });
+    this.useStyledHistory = styledHistory ?? (Number(cmuxVersion) >= 2);
+    this.styledHistorySupported = undefined;
+    this.groupsUnsupported = false;
+    this.groupsCache = null;
     this.screens = new Map();
+    this.viewportLeases = new Map();
   }
 
   async cli(args, input) {
-    const { code, stdout, stderr } = await this.execute(this.binary, ['--session', this.session, ...args, '--json'], input);
+    const { code, stdout, stderr } = this.childEnv
+      ? await this.execute(this.binary, ['--session', this.session, ...args, '--json'], input, undefined, { env: this.childEnv })
+      : await this.execute(this.binary, ['--session', this.session, ...args, '--json'], input);
     let value;
     try { value = stdout.trim() ? JSON.parse(stdout) : null; } catch { value = null; }
     if (code === 0) return value?.value !== undefined && value?.generation ? value.value : value;
     // Exit 3: the session owner is not running (or not reachable).
-    if (code === 3) throw new RpcError('backend_unavailable', 'cmux DR2 没有运行，请在电脑上打开 cmux DR2');
+    if (code === 3) {
+      const label = Number(this.cmuxVersion) >= 2 ? 'cmux' : 'cmux DR2';
+      throw new RpcError('backend_unavailable', `${label} 没有运行，请在电脑上打开 ${label}`);
+    }
     if (value?.code === 'not_found' || /not[_ ]found/i.test(value?.code ?? '')) throw new RpcError('not_found', '这个终端已经关闭');
     throw new RpcError('backend_error', value?.message ?? (stderr.trim() || 'cmux 命令失败'));
   }
@@ -74,10 +169,79 @@ export class CmuxTuiBackend {
     catch (error) { if (error.code === 'backend_unavailable') return null; throw error; }
   }
 
+  async personalGroups(snapshot) {
+    const inlineGroups = snapshot?.workspace_groups ?? snapshot?.groups;
+    const inlinePlacements = snapshot?.workspace_placements ?? snapshot?.placements;
+    if (Array.isArray(inlineGroups) || Array.isArray(inlinePlacements)) {
+      return {
+        groups: Array.isArray(inlineGroups) ? inlineGroups : [],
+        placements: Array.isArray(inlinePlacements) ? inlinePlacements : [],
+      };
+    }
+    if (!(Number(this.cmuxVersion) >= 2) || this.groupsUnsupported || !(snapshot?.workspaces?.length > 0)) {
+      return { groups: [], placements: [] };
+    }
+    const now = Date.now();
+    if (this.groupsCache && now - this.groupsCache.at < GROUPS_CACHE_TTL_MS) return this.groupsCache.value;
+    try {
+      const [rawGroups, rawPlacements] = await Promise.all([
+        this.cli(['workspace', 'group', 'list']),
+        this.cli(['workspace', 'placement', 'list']).catch(() => []),
+      ]);
+      const groups = Array.isArray(rawGroups) ? rawGroups : Array.isArray(rawGroups?.groups) ? rawGroups.groups : [];
+      const placements = Array.isArray(rawPlacements) ? rawPlacements : Array.isArray(rawPlacements?.placements) ? rawPlacements.placements : [];
+      const value = { groups, placements };
+      this.groupsCache = { at: now, value };
+      return value;
+    } catch {
+      this.groupsUnsupported = true;
+      return { groups: [], placements: [] };
+    }
+  }
+
   async workspaces() {
     const snapshot = await this.snapshot();
-    return (snapshot?.workspaces ?? []).slice().sort((a, b) => (a.index ?? 0) - (b.index ?? 0)).map((w, index) => ({
-      id: w.id, ref: w.id, title: w.name || `工作区 ${index + 1}`, index, selected: Boolean(w.focused) }));
+    if (!snapshot?.workspaces?.length) return [];
+    const { groups, placements } = await this.personalGroups(snapshot);
+    const groupById = new Map();
+    for (const g of groups) {
+      if (g && typeof g.id === 'string' && g.id) {
+        groupById.set(g.id, {
+          id: g.id,
+          title: String(g.name ?? g.title ?? '').trim() || g.id,
+          color: typeof g.color === 'string' && g.color.trim() ? g.color.trim() : null,
+          collapsed: typeof g.collapsed === 'boolean' ? g.collapsed : false,
+        });
+      }
+    }
+    const placementByWs = new Map();
+    for (const p of placements) {
+      const wsId = p?.workspace_id ?? p?.workspace;
+      if (typeof wsId === 'string' && wsId) placementByWs.set(wsId, p);
+    }
+    return (snapshot.workspaces ?? []).slice().sort((a, b) => (a.index ?? 0) - (b.index ?? 0)).map((w, index) => {
+      const placement = placementByWs.get(w.id);
+      const rawGroupId = w.group_id ?? w.group ?? w.extra?.group_id ?? placement?.group_id ?? placement?.group ?? null;
+      const groupId = typeof rawGroupId === 'string' && rawGroupId.trim() ? rawGroupId.trim() : null;
+      const group = groupId ? groupById.get(groupId) : null;
+      const pinned = w.pinned === true || w.extra?.pinned === true || placement?.pinned === true;
+      return {
+        id: w.id,
+        ref: w.id,
+        title: w.extra?.title || w.name || `工作区 ${index + 1}`,
+        index,
+        selected: Boolean(w.focused),
+        ...(pinned ? { pinned: true } : {}),
+        ...(groupId ? {
+          group_id: groupId,
+          group_title: group?.title || String(w.group_title ?? w.group_name ?? groupId),
+          ...(group?.color || w.group_color ? { group_color: String(group?.color ?? w.group_color) } : {}),
+          ...(typeof (group?.collapsed ?? w.group_collapsed) === 'boolean'
+            ? { group_collapsed: Boolean(group?.collapsed ?? w.group_collapsed) }
+            : {}),
+        } : {}),
+      };
+    });
   }
 
   /** Terminals of one workspace, in screen, pane and tab order. */
@@ -87,16 +251,39 @@ export class CmuxTuiBackend {
     if (!snapshot?.workspaces?.some((w) => w.id === workspaceId)) throw new RpcError('not_found', '这个工作区已经关闭');
     const byIndex = (a, b) => (a.index ?? 0) - (b.index ?? 0);
     const terminals = new Map((snapshot.terminals ?? []).map((t) => [t.id, t]));
+    const agentByTerminal = new Map();
+    for (const agent of snapshot.agents ?? []) {
+      const termId = agent?.terminal_id;
+      const kind = String(agent?.extra?.agent ?? agent?.kind ?? '').toLowerCase();
+      const sessionId = agent?.extra?.agent_session_id ?? agent?.session_id;
+      if (typeof termId === 'string' && kind && typeof sessionId === 'string' && sessionId) {
+        agentByTerminal.set(termId, { kind, checkpoint_id: sessionId, execution_location: 'local' });
+      }
+    }
     const surfaces = [];
     for (const screen of (snapshot.screens ?? []).filter((s) => s.workspace_id === workspaceId).sort(byIndex)) {
       for (const pane of (snapshot.panes ?? []).filter((p) => p.screen_id === screen.id)) {
         for (const tab of (snapshot.tabs ?? []).filter((t) => t.pane_id === pane.id && t.content_kind === 'terminal').sort(byIndex)) {
           const terminal = terminals.get(tab.content_id);
           if (!terminal) continue;
-          surfaces.push({ id: terminal.id, ref: terminal.id, pane_id: pane.id, workspace_id: workspaceId, index: surfaces.length, type: 'terminal',
+          const binding = agentByTerminal.get(terminal.id);
+          surfaces.push({
+            id: terminal.id,
+            ref: terminal.id,
+            pane_id: pane.id,
+            ...(typeof tab.id === 'string' ? { tab_id: tab.id } : {}),
+            workspace_id: workspaceId,
+            index: surfaces.length,
+            type: 'terminal',
             title: tab.name || terminal.title || screen.name || `终端 ${surfaces.length + 1}`,
-            focused: Boolean(screen.focused && pane.focused && tab.focused), cols: terminal.cols, height: terminal.rows,
-            cursor: { x: 0, y: 0 }, cwd: terminal.cwd });
+            focused: Boolean(screen.focused && pane.focused && tab.focused),
+            selected_in_pane: Boolean(tab.focused),
+            cols: terminal.cols,
+            height: terminal.rows,
+            cursor: { x: 0, y: 0 },
+            cwd: terminal.cwd,
+            ...(binding ? { resume_binding: binding } : {}),
+          });
         }
       }
     }
@@ -113,13 +300,14 @@ export class CmuxTuiBackend {
   /**
    * The last `lines` rows: scrollback, then the visible screen padded to its
    * height (cmux omits empty rows at the bottom) so the cursor row lines up.
-   * The screen revision avoids a second read while nothing changed.
+   * Note cmux 2.0 bounds `--lines` and `--limit` strictly to `1..=10_000`.
    */
   async capture(params, lines = 120) {
     const id = this.terminal(params.surface_id);
-    const count = Math.min(20_000, Math.max(1, Number.isFinite(lines) ? Math.floor(lines) : 120));
+    const count = Math.min(MAX_CAPTURE_LINES, Math.max(1, Number.isFinite(lines) ? Math.floor(lines) : 120));
     const screen = await this.cli(['terminal', id, 'screen', 'read', '--details']);
-    const visibleText = String(screen.text ?? '').split('\n');
+    const visibleSource = typeof screen.styled_text === 'string' ? screen.styled_text : String(screen.text ?? '');
+    const visibleText = visibleSource.split('\n');
     const height = Math.max(1, Number(screen.rows) || visibleText.length);
     const visible = [...visibleText.slice(0, height), ...Array(Math.max(0, height - visibleText.length)).fill('')];
     let rows = visible;
@@ -127,10 +315,30 @@ export class CmuxTuiBackend {
       const cached = this.screens.get(id);
       if (cached && cached.revision === screen.revision && cached.count === count) rows = cached.rows;
       else {
-        const all = await this.cli(['terminal', id, 'screen', 'read', '--lines', String(count), '--details']);
-        const text = String(all.text ?? '').split('\n');
-        rows = [...text.slice(0, Math.max(0, text.length - visibleText.length)), ...visible];
-        if (all.revision === screen.revision) {
+        let fetched = null, sameRevision = true;
+        if (this.useStyledHistory && this.styledHistorySupported !== false) {
+          try {
+            const history = await this.cli(['terminal', id, 'history', 'read', '--styled', '--limit', String(Math.min(MAX_CAPTURE_LINES, count - height))]);
+            const rawLines = Array.isArray(history) ? history : Array.isArray(history?.lines) ? history.lines : Array.isArray(history?.entries) ? history.entries : null;
+            if (rawLines) {
+              this.styledHistorySupported = true;
+              const scrollback = rawLines.map((item) => (typeof item === 'string' ? item : String(item?.styled_text ?? item?.ansi ?? item?.text ?? '')));
+              fetched = [...scrollback, ...visible];
+            } else {
+              this.styledHistorySupported = false;
+            }
+          } catch {
+            this.styledHistorySupported = false;
+          }
+        }
+        if (!fetched) {
+          const all = await this.cli(['terminal', id, 'screen', 'read', '--lines', String(count), '--details']);
+          const text = String(all.styled_text ?? all.text ?? '').split('\n');
+          fetched = [...text.slice(0, Math.max(0, text.length - visibleText.length)), ...visible];
+          sameRevision = all.revision === screen.revision;
+        }
+        rows = fetched;
+        if (sameRevision) {
           this.screens.set(id, { revision: screen.revision, count, rows });
           while (this.screens.size > 16) this.screens.delete(this.screens.keys().next().value);
         }
@@ -141,21 +349,154 @@ export class CmuxTuiBackend {
     return { surface, rows: rows.slice(-count) };
   }
 
+  /** Sends several keys in order, batching consecutive key chords into one `terminal <id> keys` call. */
+  async sendKeys(p, keys) {
+    const parsed = keys.map(cmuxKey);
+    await this.surface(p);
+    let i = 0;
+    while (i < parsed.length) {
+      if (parsed[i].chord) {
+        const chords = [];
+        while (i < parsed.length && parsed[i].chord) { chords.push(parsed[i].chord); i++; }
+        await this.cli(['terminal', p.surface_id, 'keys', ...chords]);
+      } else {
+        let text = '';
+        while (i < parsed.length && !parsed[i].chord) { text += parsed[i].text; i++; }
+        await this.cli(['terminal', p.surface_id, 'write'], text);
+      }
+    }
+    return {};
+  }
+
+  releaseViewportLease(key) {
+    const lease = this.viewportLeases.get(key);
+    if (!lease) return;
+    this.viewportLeases.delete(key);
+    try { lease.child?.kill('SIGTERM'); } catch {}
+  }
+
+  async viewport(p = {}) {
+    if (!p.clear && p.viewport_columns === undefined && p.viewport_rows === undefined) {
+      const s = await this.surface(p);
+      return { columns: Number(s.cols) || 80, rows: Number(s.height) || 24 };
+    }
+    const id = this.terminal(p.surface_id);
+    const clientId = typeof p.client_id === 'string' && p.client_id.trim() ? p.client_id.trim().slice(0, 80) : 'panecast-phone';
+    const key = `${clientId}\n${id}`;
+    const generation = Number.isFinite(p.viewport_generation) ? Number(p.viewport_generation) : Date.now();
+    const existing = this.viewportLeases.get(key);
+    if (existing && generation < existing.generation) {
+      return { ok: true, ignored: true };
+    }
+    if (p.clear === true) {
+      this.releaseViewportLease(key);
+      return { ok: true };
+    }
+    const cols = Number(p.viewport_columns), rows = Number(p.viewport_rows);
+    if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols < 20 || cols > 500 || rows < 5 || rows > 300) {
+      throw new RpcError('invalid_params', '终端尺寸超出允许范围');
+    }
+    await this.surface(p);
+    if (existing && existing.cols === cols && existing.rows === rows && existing.child?.exitCode === null) {
+      existing.generation = generation;
+      return { ok: true, columns: cols, rows };
+    }
+    this.releaseViewportLease(key);
+    const child = this.spawnAttach(
+      this.binary,
+      ['--session', this.session, 'terminal', id, 'attach', '--cols', String(cols), '--rows', String(rows), '--read-only', '--jsonl'],
+      { stdio: ['ignore', 'ignore', 'ignore'], windowsHide: true, ...(this.childEnv ? { env: this.childEnv } : {}) },
+    );
+    const entry = { child, cols, rows, generation };
+    child.on?.('error', () => { if (this.viewportLeases.get(key) === entry) this.viewportLeases.delete(key); });
+    child.on?.('exit', () => { if (this.viewportLeases.get(key) === entry) this.viewportLeases.delete(key); });
+    this.viewportLeases.set(key, entry);
+    return { ok: true, columns: cols, rows };
+  }
+
+  async notifications() {
+    const raw = await this.cli(['notification', 'list']).catch(() => null);
+    const items = Array.isArray(raw) ? raw : Array.isArray(raw?.notifications) ? raw.notifications : [];
+    return {
+      notifications: items
+        .filter((n) => n && typeof n.id === 'string' && n.id)
+        .map((n) => ({
+          id: n.id,
+          title: String(n.title ?? ''),
+          subtitle: String(n.subtitle ?? ''),
+          body: String(n.body ?? ''),
+          ...(typeof n.workspace_id === 'string' && n.workspace_id ? { workspace_id: n.workspace_id } : {}),
+          ...((typeof n.terminal_id === 'string' && n.terminal_id) || (typeof n.surface_id === 'string' && n.surface_id)
+            ? { surface_id: String(n.terminal_id ?? n.surface_id) }
+            : {}),
+          ...(typeof (n.tab_title ?? n.terminal_title) === 'string' ? { tab_title: String(n.tab_title ?? n.terminal_title) } : {}),
+          is_read: Boolean(n.is_read ?? n.read ?? n.acknowledged),
+          ts: typeof n.created_at_ms === 'number' ? n.created_at_ms / 1000 : Number(n.ts) || Date.now() / 1000,
+        })),
+    };
+  }
+
+  async screenshot(p = {}) {
+    const outPath = join(tmpdir(), `panecast-cmux-${randomUUID()}.png`);
+    const paneId = typeof p.pane_id === 'string' && p.pane_id ? p.pane_id : null;
+    const sockets = [];
+    if (this.appSocket) {
+      sockets.push(this.appSocket);
+      if (this.appSocket.startsWith('/tmp/')) {
+        sockets.push(join(homedir(), '.local', 'state', 'cmux-next', this.appSocket.slice('/tmp/'.length)));
+      }
+    }
+    for (const sock of sockets) {
+      try {
+        const res = await this.controlCall(sock, 'action.run', {
+          id: paneId ? 'pane.screenshot' : 'window.screenshot',
+          args: { out: outPath, ...(paneId ? { pane: paneId } : {}) },
+        });
+        return { path: typeof res?.path === 'string' && res.path.startsWith('/') ? res.path : outPath };
+      } catch {}
+    }
+    try {
+      const cliArgs = paneId
+        ? ['pane', 'screenshot', '--pane', paneId, '--out', outPath]
+        : ['window', 'screenshot', '--out', outPath];
+      const res = await this.cli(cliArgs);
+      return { path: typeof res?.path === 'string' && res.path.startsWith('/') ? res.path : outPath };
+    } catch (error) {
+      throw new RpcError('snapshot_failed', error?.message || '未能截取 cmux 画面');
+    }
+  }
+
+  close() {
+    for (const key of [...this.viewportLeases.keys()]) this.releaseViewportLease(key);
+    this.screens.clear();
+  }
+
   async dispatch(method, p = {}) {
     switch (method) {
       case 'window.list': return { windows: [{ id: 'cmux', ref: 'cmux', index: 0, key: true, workspace_count: (await this.workspaces()).length }] };
       case 'workspace.list': return { window_id: 'cmux', workspaces: await this.workspaces() };
       case 'workspace.create': {
         const name = String(p.title || p.name || '手机新建').replace(/[\r\n\t]/g, ' ').slice(0, 80);
-        const created = await this.cli(['workspace', 'create', '--name', name]);
-        return { workspace_id: created.workspace_id, workspace: { id: created.workspace_id, title: name } };
+        const args = ['workspace', 'create', '--name', name];
+        if (typeof p.cwd === 'string' && p.cwd.trim()) args.push('--cwd', p.cwd.trim());
+        if (typeof p.initial_command === 'string' && p.initial_command.trim()) args.push('--shell', p.initial_command);
+        const created = await this.cli(args);
+        return {
+          workspace_id: created.workspace_id,
+          ...(typeof created.terminal_id === 'string' ? { surface_id: created.terminal_id } : {}),
+          workspace: { id: created.workspace_id, title: name },
+        };
       }
       case 'workspace.rename': await this.cli(['workspace', this.workspace(p.workspace_id), 'rename', '--name', String(p.title ?? '').replace(/[\r\n\t]/g, ' ').slice(0, 80)]); return {};
       case 'workspace.close': await this.cli(['workspace', this.workspace(p.workspace_id), 'close']); return {};
       case 'workspace.select': this.workspace(p.workspace_id); return {};
       case 'surface.list': return { workspace_id: p.workspace_id, surfaces: await this.surfaces(p.workspace_id) };
       case 'surface.create': {
-        const created = await this.cli(['tab', 'create', 'terminal', '--workspace', this.workspace(p.workspace_id)]);
+        const args = ['tab', 'create', 'terminal', '--workspace', this.workspace(p.workspace_id)];
+        if (typeof p.title === 'string' && p.title.trim()) args.push('--name', p.title.replace(/[\r\n\t]/g, ' ').slice(0, 80));
+        if (typeof p.cwd === 'string' && p.cwd.trim()) args.push('--cwd', p.cwd.trim());
+        if (typeof p.initial_command === 'string' && p.initial_command.trim()) args.push('--shell', p.initial_command);
+        const created = await this.cli(args);
         return { workspace_id: p.workspace_id, surface_id: created.terminal_id, surface: { id: created.terminal_id, type: 'terminal' } };
       }
       case 'surface.close': {
@@ -164,6 +505,26 @@ export class CmuxTuiBackend {
         await this.cli(['terminal', p.surface_id, 'close']); return {};
       }
       case 'surface.focus': await this.surface(p); return {}; // Viewing from the phone never moves focus on the computer.
+      case 'surface.action': {
+        const surface = await this.surface(p);
+        if (!surface.tab_id || !ID.tab.test(surface.tab_id)) throw new RpcError('method_not_found', '当前 cmux 版本不支持重命名标签');
+        if (p.action === 'rename') {
+          const title = String(p.title ?? '').replace(/[\r\n\t]/g, ' ').trim().slice(0, 80);
+          if (!title) throw new RpcError('invalid_params', '名称或目标无效');
+          await this.cli(['tab', surface.tab_id, 'rename', '--name', title]);
+          return {};
+        }
+        if (p.action === 'clear_name') {
+          try { await this.cli(['tab', surface.tab_id, 'rename', '--clear']); }
+          catch { await this.cli(['tab', surface.tab_id, 'rename', '--name', '']); }
+          return {};
+        }
+        throw new RpcError('invalid_params', '不支持这个标签操作');
+      }
+      case 'surface.resume.get': {
+        const surface = await this.surface(p);
+        return { workspace_id: p.workspace_id, surface_id: p.surface_id, resume_binding: surface.resume_binding ?? null };
+      }
       case 'surface.send_key': {
         await this.surface(p);
         const key = cmuxKey(p.key);
@@ -177,6 +538,10 @@ export class CmuxTuiBackend {
         await this.cli(['terminal', p.surface_id, 'write'], p.text); return {};
       }
       case 'surface.read_text': return { text: (await this.capture(p, p.lines)).rows.join('\n') };
+      case 'terminal.viewport': return this.viewport(p);
+      case 'notification.list': return this.notifications();
+      case 'window.screenshot':
+      case 'pane.screenshot': return this.screenshot(p);
       case 'relay.diagnostics': {
         const ready = Boolean(await this.snapshot());
         return { backend: 'cmux-tui', backend_ready: ready, project_access: true };
@@ -232,10 +597,11 @@ export class CmuxTuiOwner {
         if (!SESSION.test(session)) continue;
         const key = `${source.binary}\n${session}`;
         if (this.children.get(key)?.exitCode === null) continue;
-        const { code } = await this.execute(source.binary, ['server', 'status', '--session', session, '--json']).catch(() => ({ code: 1 }));
+        const verb = Number(source.cmux_version) >= 2 ? 'daemon' : 'server';
+        const { code } = await this.execute(source.binary, [verb, 'status', '--session', session, '--json']).catch(() => ({ code: 1 }));
         if (code === 0) continue;
         this.log(`starting cmux session ${session}`);
-        const child = this.spawnProcess(source.binary, ['server', 'start', '--session', session], { stdio: 'ignore', windowsHide: true });
+        const child = this.spawnProcess(source.binary, [verb, 'start', '--session', session], { stdio: 'ignore', windowsHide: true });
         child.on?.('error', () => this.log('cmux session could not start'));
         this.children.set(key, child);
       }

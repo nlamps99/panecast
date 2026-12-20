@@ -29,6 +29,10 @@ export async function inspectThreadWriter(config, threadId) {
       const field = (name) => new RegExp('(?:^|\\s)' + name + '=([^\\s]*)').exec(variables)?.[1];
       const pane = field('TMUX_PANE'), tmux = field('TMUX');
       if (pane && /^%\d+$/.test(pane) && tmux) return { pid, terminal: { backend: 'tmux', paneId: pane, socketPath: tmux.split(',')[0] } };
+      const tuiWorkspaceId = field('CMUX_TUI_WORKSPACE_ID'), tuiTerminalId = field('CMUX_TUI_TERMINAL_ID');
+      if (/^ws_[a-f0-9]{8,64}$/i.test(tuiWorkspaceId ?? '') && /^term_[a-f0-9]{8,64}$/i.test(tuiTerminalId ?? '')) {
+        return { pid, terminal: { backend: 'cmux-tui', workspaceId: tuiWorkspaceId, surfaceId: tuiTerminalId } };
+      }
       const workspaceId = field('CMUX_WORKSPACE_ID'), surfaceId = field('CMUX_SURFACE_ID');
       if (/^[a-f0-9-]{36}$/i.test(workspaceId ?? '') && /^[a-f0-9-]{36}$/i.test(surfaceId ?? '')) return { pid, terminal: { backend: 'cmux', workspaceId, surfaceId } };
     } catch { /* The process may have exited during discovery. */ }

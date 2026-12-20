@@ -25,8 +25,10 @@ export class AntigravityProcesses {
     if (!['darwin', 'linux'].includes(process.platform) || !surfaceId) return null;
     for (const pid of await this.candidates()) {
       const found = await this.inspect(pid);
-      if (found && same(found.surfaceId, surfaceId) && (!found.workspaceId || !workspaceId || same(found.workspaceId, workspaceId)) && found.conversationId) {
-        return { kind: 'antigravity', checkpoint_id: found.conversationId.toLowerCase(), execution_location: 'local' };
+      if (!found || !same(found.surfaceId, surfaceId) || (found.workspaceId && workspaceId && !same(found.workspaceId, workspaceId))) continue;
+      const conversationId = found.conversationId ?? (found.conversationId = await this.presence(pid));
+      if (conversationId) {
+        return { kind: 'antigravity', checkpoint_id: conversationId.toLowerCase(), execution_location: 'local' };
       }
     }
     return null;
@@ -54,8 +56,13 @@ export class AntigravityProcesses {
       const variables = full.startsWith(prefix) ? full.slice(prefix.length) : '';
       const field = (name) => new RegExp(`(?:^|\\s)${name}=([^\\s]*)`).exec(variables)?.[1];
       const argument = /(?:^|\s)--conversation(?:=|\s+)([0-9a-f-]{36})(?:\s|$)/i.exec(prefix)?.[1];
-      value = { surfaceId: field('CMUX_SURFACE_ID') ?? null, workspaceId: field('CMUX_WORKSPACE_ID') ?? null,
-        conversationId: UUID.test(argument ?? '') ? argument : await this.presence(pid) };
+      const surfaceId = field('CMUX_TUI_TERMINAL_ID') ?? field('CMUX_SURFACE_ID') ?? field('TMUX_PANE') ?? null;
+      const workspaceId = field('CMUX_TUI_WORKSPACE_ID') ?? field('CMUX_WORKSPACE_ID') ?? null;
+      value = {
+        surfaceId,
+        workspaceId,
+        conversationId: UUID.test(argument ?? '') ? argument : undefined,
+      };
     } catch { /* The process may have exited. */ }
     this.processes.set(pid, { at: Date.now(), value });
     for (const [key, entry] of this.processes) if (Date.now() - entry.at > PROCESS_TTL_MS * 6) this.processes.delete(key);

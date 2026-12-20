@@ -88,7 +88,7 @@ export default function RootLayout() {
         <Stack.Screen name="appearance" />
       </Stack>
       {phase === 'ready' ? <InboxToast /> : null}
-      {phase === 'ready' && desktopBridge() ? <QuickOpen /> : null}
+      {phase === 'ready' ? <QuickOpen /> : null}
     </GestureHandlerRootView>
   );
 }

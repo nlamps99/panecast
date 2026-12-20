@@ -24,7 +24,9 @@ export type DesktopCommand =
   | { kind: 'sidebar' }
   | { kind: 'focus' }
   | { kind: 'quickOpen' }
-  | { kind: 'nextAttention' };
+  | { kind: 'nextAttention' }
+  | { kind: 'projectFiles' }
+  | { kind: 'presentation'; mode: 'clean' | 'chat' | 'terminal' };
 
 type KeyLike = { key: string; code?: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean };
 

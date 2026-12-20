@@ -132,6 +132,22 @@ export class TmuxBackend {
         return {};
       }
       case 'surface.read_text': return { text: (await this.capture(p, p.lines)).rows.join('\n') };
+      case 'terminal.viewport': {
+        const surface = await this.surface(p);
+        if (!p.clear && p.viewport_columns === undefined && p.viewport_rows === undefined) {
+          return { columns: surface.cols, rows: surface.height };
+        }
+        if (p.clear === true) {
+          await this.tmux(['resize-window', '-A', '-t', p.surface_id]).catch(() => {});
+          return { ok: true };
+        }
+        const cols = Number(p.viewport_columns), rows = Number(p.viewport_rows);
+        if (!Number.isInteger(cols) || !Number.isInteger(rows) || cols < 20 || cols > 500 || rows < 5 || rows > 300) {
+          throw new RpcError('invalid_params', '终端尺寸超出允许范围');
+        }
+        await this.tmux(['resize-window', '-t', p.surface_id, '-x', String(cols), '-y', String(rows)]);
+        return { ok: true, columns: cols, rows };
+      }
       case 'relay.diagnostics': await this.tmux(['-V']); return { backend: 'tmux', backend_ready: true, project_access: true };
       case 'host.battery': return { available: false };
       default:

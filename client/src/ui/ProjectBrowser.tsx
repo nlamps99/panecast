@@ -1,14 +1,31 @@
 import * as Clipboard from '../platform/clipboard';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { parseUnifiedDiff, summarizeDiffFiles, type DiffFileStatus, type ParsedDiffFile } from '../session/gitDiffParser';
 import { ProjectFileSource, RemoteFilesStore } from '../session/remoteFiles';
 import { describeError, type RpcChannel, type SurfaceTarget } from '../session/terminalSession';
+import { Icon } from './Icon';
 import { platformPuller, RemoteFileList } from './RemoteFileList';
 import { Sheet } from './Sheet';
 import { colors, fonts } from './theme';
 
 type Diff = { root: string; working: string; staged: string; truncated: boolean };
+type DiffScope = 'all' | 'working' | 'staged';
+
+const MAX_PREVIEW_LINES = 320;
+const STATUS_COLOR: Record<DiffFileStatus, string> = {
+  M: colors.blue,
+  A: colors.green,
+  D: colors.red,
+  R: colors.magenta,
+};
+const STATUS_NAME: Record<DiffFileStatus, string> = {
+  M: '修改',
+  A: '新增',
+  D: '删除',
+  R: '重命名',
+};
 
 /** The folder the terminal is in: its files, pulled to this device, and its uncommitted Git changes. */
 export function ProjectBrowser({ target, channel, onClose }: { target: SurfaceTarget; channel: RpcChannel; onClose(): void }) {
@@ -34,62 +51,301 @@ function GitChanges({ target, channel }: { target: SurfaceTarget; channel: RpcCh
   const [diff, setDiff] = useState<Diff | null>(null);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
+  const [scope, setScope] = useState<DiffScope>('all');
+  const [folds, setFolds] = useState<Record<string, boolean>>({});
   const generation = useRef(0);
+
   const load = (token: number) => channel.call<Diff>('project.diff', { workspace_id: target.workspaceId, surface_id: target.surfaceId, path: '' }, 20_000)
-    .then((result) => { if (token === generation.current) setDiff(result); })
+    .then((result) => {
+      if (token !== generation.current) return;
+      setDiff(result);
+      setFolds({});
+    })
     .catch((failure: unknown) => { if (token === generation.current) setError(`读取失败：${describeError(failure)}`); })
     .finally(() => { if (token === generation.current) setBusy(false); });
+
   const read = () => {
-    setBusy(true); setError('');
+    setBusy(true); setError(''); setNotice('');
     void load(++generation.current);
   };
+
   useEffect(() => {
     void load(++generation.current);
     return () => { generation.current = -1; };
     // Read once per terminal; 刷新 reads again.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [channel, target.workspaceId, target.surfaceId]);
-  const copy = async (text: string) => {
-    try { if (!await Clipboard.setStringAsync(text)) setError('复制失败'); }
-    catch { setError('复制失败'); }
+
+  const workingFiles = useMemo(() => parseUnifiedDiff(diff?.working ?? '', 'working'), [diff?.working]);
+  const stagedFiles = useMemo(() => parseUnifiedDiff(diff?.staged ?? '', 'staged'), [diff?.staged]);
+  const visibleFiles = useMemo(
+    () => (scope === 'working' ? workingFiles : scope === 'staged' ? stagedFiles : [...workingFiles, ...stagedFiles]),
+    [scope, workingFiles, stagedFiles],
+  );
+  const summary = useMemo(() => summarizeDiffFiles(visibleFiles), [visibleFiles]);
+
+  const isExpanded = (file: ParsedDiffFile, index: number): boolean => {
+    if (Object.hasOwn(folds, file.key)) return !folds[file.key];
+    return visibleFiles.length <= 4 ? index < 2 : index === 0;
   };
+
+  const setAllFolded = (collapsed: boolean) => {
+    const next: Record<string, boolean> = {};
+    for (const file of visibleFiles) next[file.key] = collapsed;
+    setFolds(next);
+  };
+
+  const copy = async (text: string, okText = '已复制') => {
+    try {
+      if (await Clipboard.setStringAsync(text)) setNotice(okText);
+      else setError('复制失败');
+    } catch {
+      setError('复制失败');
+    }
+  };
+
+  const allExpanded = visibleFiles.length > 0 && visibleFiles.every((f, idx) => isExpanded(f, idx));
+
   return <View style={s.diffBody}>
-    <View style={s.row}>
-      <Button label="刷新" onPress={read} disabled={busy} />
-      {diff ? <Button label="复制差异" onPress={() => void copy(`未暂存\n${diff.working}\n已暂存\n${diff.staged}`)} /> : null}
+    <View style={s.toolbarRow}>
+      <View style={s.scopeTabs} accessibilityRole="tablist">
+        <ScopeChip label={`全部 (${workingFiles.length + stagedFiles.length})`} selected={scope === 'all'} onPress={() => setScope('all')} />
+        <ScopeChip label={`未暂存 (${workingFiles.length})`} selected={scope === 'working'} onPress={() => setScope('working')} />
+        <ScopeChip label={`已暂存 (${stagedFiles.length})`} selected={scope === 'staged'} onPress={() => setScope('staged')} />
+      </View>
+      <View style={s.row}>
+        <Button label="刷新" onPress={read} disabled={busy} />
+        {visibleFiles.length > 1 ? (
+          <Button label={allExpanded ? '全部折叠' : '全部展开'} onPress={() => setAllFolded(allExpanded)} />
+        ) : null}
+        {diff && (diff.working || diff.staged) ? (
+          <Button label="复制差异" onPress={() => void copy(`未暂存\n${diff.working}\n已暂存\n${diff.staged}`, '已复制完整差异')} />
+        ) : null}
+      </View>
     </View>
     {diff?.root ? <Text selectable style={s.note}>{diff.root}</Text> : null}
+    {notice ? <Text style={s.notice}>{notice}</Text> : null}
     {busy ? <ActivityIndicator color={colors.green} /> : null}
     {error ? <Text style={s.error}>{error}</Text> : null}
     {diff ? <>
       {diff.truncated ? <Text style={s.note}>差异过大，电脑只返回了部分内容。</Text> : null}
-      <DiffText title="未暂存" text={diff.working} /><DiffText title="已暂存" text={diff.staged} />
+      {visibleFiles.length > 0 ? (
+        <View style={s.summaryBar}>
+          <Text style={s.summaryText}>共 {summary.fileCount} 个改动文件</Text>
+          <View style={s.statRow}>
+            <Text style={s.addedStat}>+{summary.additions}</Text>
+            <Text style={s.removedStat}>−{summary.deletions}</Text>
+          </View>
+        </View>
+      ) : (
+        <View style={s.emptyBox}>
+          <Text style={s.emptyText}>
+            {scope === 'working' ? '工作区没有未暂存改动' : scope === 'staged' ? '暂存区没有已暂存改动' : '当前 Git 工作区干净，没有未提交改动'}
+          </Text>
+        </View>
+      )}
+      {visibleFiles.map((file, index) => (
+        <DiffFileCard
+          key={file.key}
+          file={file}
+          showSectionBadge={scope === 'all'}
+          expanded={isExpanded(file, index)}
+          onToggle={() => {
+            const currentlyExpanded = isExpanded(file, index);
+            setFolds((prev) => ({ ...prev, [file.key]: currentlyExpanded }));
+          }}
+          onCopyPath={() => void copy(file.path, `已复制路径：${file.path}`)}
+        />
+      ))}
     </> : null}
   </View>;
 }
 
-function DiffText({ title, text }: { title: string; text: string }) {
-  return <View style={s.diff}><Text style={s.title}>{title}</Text><Text selectable style={s.code}>{text ? text.slice(0, 80_000).split('\n').map((line, i) => <Text key={i} style={line.startsWith('+') ? s.added : line.startsWith('-') ? s.removed : undefined}>{line}{'\n'}</Text>) : '没有改动'}</Text>{text.length > 80_000 ? <Text style={s.note}>预览已截断，可以复制完整返回内容。</Text> : null}</View>;
+function DiffFileCard({
+  file,
+  showSectionBadge,
+  expanded,
+  onToggle,
+  onCopyPath,
+}: {
+  file: ParsedDiffFile;
+  showSectionBadge: boolean;
+  expanded: boolean;
+  onToggle: () => void;
+  onCopyPath: () => void;
+}) {
+  const [showAllLines, setShowAllLines] = useState(false);
+  const flatLines = useMemo(() => file.hunks.flatMap((h) => h.lines), [file.hunks]);
+  const truncatedLines = !showAllLines && flatLines.length > MAX_PREVIEW_LINES;
+  const shownLines = truncatedLines ? flatLines.slice(0, MAX_PREVIEW_LINES) : flatLines;
+  const statusColor = STATUS_COLOR[file.status];
+
+  return (
+    <View style={s.fileCard}>
+      <View style={s.fileHeader}>
+        <Pressable
+          onPress={onToggle}
+          style={({ pressed }) => [s.fileHeaderMain, pressed && s.pressed]}
+          accessibilityRole="button"
+          accessibilityState={{ expanded }}
+          accessibilityLabel={`${STATUS_NAME[file.status]}文件 ${file.path}，新增 ${file.additions} 行，删除 ${file.deletions} 行`}
+        >
+          <Text style={s.chevron}>{expanded ? '▾' : '▸'}</Text>
+          <View style={[s.statusBadge, { borderColor: statusColor }]}>
+            <Text style={[s.statusText, { color: statusColor }]}>{file.status}</Text>
+          </View>
+          <View style={s.pathBox}>
+            <Text style={s.filePath} numberOfLines={1}>
+              {file.oldPath ? `${file.oldPath} → ${file.path}` : file.path}
+            </Text>
+            {showSectionBadge ? (
+              <Text style={[s.sectionTag, file.section === 'staged' && s.sectionTagStaged]}>
+                {file.section === 'staged' ? '已暂存' : '未暂存'}
+              </Text>
+            ) : null}
+          </View>
+          {file.binary ? (
+            <Text style={s.binaryBadge}>二进制</Text>
+          ) : (
+            <View style={s.statRow}>
+              {file.additions > 0 || file.deletions === 0 ? <Text style={s.addedStat}>+{file.additions}</Text> : null}
+              {file.deletions > 0 ? <Text style={s.removedStat}>−{file.deletions}</Text> : null}
+            </View>
+          )}
+        </Pressable>
+        <Pressable
+          onPress={onCopyPath}
+          hitSlop={8}
+          style={({ pressed }) => [s.copyPathButton, pressed && s.pressed]}
+          accessibilityRole="button"
+          accessibilityLabel={`复制文件路径 ${file.path}`}
+        >
+          <Icon name="copy" size={13} color={colors.muted} />
+        </Pressable>
+      </View>
+      {expanded ? (
+        <View style={s.hunkContainer}>
+          {file.binary && shownLines.length === 0 ? (
+            <Text style={s.binaryNote}>二进制文件已修改，无法直接展示文本差异。</Text>
+          ) : shownLines.length === 0 ? (
+            <Text style={s.binaryNote}>仅文件模式或重命名变更，无正文行差异。</Text>
+          ) : (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={s.hunkScroll}>
+              <View style={s.hunkLines}>
+                {shownLines.map((line, i) => (
+                  <View
+                    key={i}
+                    style={[
+                      s.diffLineRow,
+                      line.kind === 'add' && s.diffLineAddBg,
+                      line.kind === 'del' && s.diffLineDelBg,
+                      line.kind === 'hunk' && s.diffLineHunkBg,
+                    ]}
+                  >
+                    <Text
+                      selectable
+                      style={[
+                        s.code,
+                        line.kind === 'add' && s.added,
+                        line.kind === 'del' && s.removed,
+                        line.kind === 'hunk' && s.hunkHeader,
+                        line.kind === 'meta' && s.note,
+                      ]}
+                    >
+                      {line.text || ' '}
+                    </Text>
+                  </View>
+                ))}
+              </View>
+            </ScrollView>
+          )}
+          {truncatedLines ? (
+            <Pressable onPress={() => setShowAllLines(true)} style={s.moreButton} accessibilityRole="button" accessibilityLabel="展开当前文件剩余差异">
+              <Text style={s.moreButtonText}>展开剩余 {flatLines.length - MAX_PREVIEW_LINES} 行差异</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
+    </View>
+  );
 }
+
+function ScopeChip({ label, selected, onPress }: { label: string; selected: boolean; onPress(): void }) {
+  return (
+    <Pressable style={[s.scopeChip, selected && s.scopeChipSelected]} onPress={onPress} accessibilityRole="tab" accessibilityState={{ selected }}>
+      <Text style={[s.scopeLabel, selected && s.scopeLabelSelected]}>{label}</Text>
+    </Pressable>
+  );
+}
+
 function Tab({ label, selected, onPress }: { label: string; selected: boolean; onPress(): void }) {
   return <Pressable style={[s.tab, selected && s.tabSelected]} onPress={onPress} accessibilityRole="tab" accessibilityState={{ selected }}>
     <Text style={[s.label, selected && s.labelSelected]}>{label}</Text>
   </Pressable>;
 }
-function Button({ label, onPress, disabled }: { label: string; onPress(): void; disabled?: boolean }) { return <Pressable style={s.button} onPress={onPress} disabled={disabled} accessibilityRole="button"><Text style={s.label}>{label}</Text></Pressable>; }
+
+function Button({ label, onPress, disabled }: { label: string; onPress(): void; disabled?: boolean }) {
+  return (
+    <Pressable style={[s.button, disabled && s.disabled]} onPress={onPress} disabled={disabled} accessibilityRole="button">
+      <Text style={s.buttonLabel}>{label}</Text>
+    </Pressable>
+  );
+}
+
 const s = StyleSheet.create({
   body: { paddingTop: 6, gap: 8 },
   tabs: { flexDirection: 'row', gap: 4, marginHorizontal: 14, padding: 3, borderRadius: 9, backgroundColor: colors.surfaceSunken, alignSelf: 'flex-start' },
   tab: { paddingHorizontal: 14, paddingVertical: 6, borderRadius: 7 },
   tabSelected: { backgroundColor: colors.surfaceRaised },
   labelSelected: { fontWeight: '600' },
-  diffBody: { paddingHorizontal: 14, paddingBottom: 12, gap: 12 },
-  row: { flexDirection: 'row', gap: 8 },
-  button: { padding: 10, borderRadius: 8, backgroundColor: colors.surfaceRaised, alignSelf: 'flex-start' },
-  title: { color: colors.ink, fontSize: 14, fontWeight: '600' },
+  diffBody: { paddingHorizontal: 14, paddingBottom: 18, gap: 10 },
+  toolbarRow: { gap: 8 },
+  scopeTabs: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  scopeChip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 14, backgroundColor: colors.surfaceSunken, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.divider },
+  scopeChipSelected: { backgroundColor: colors.surfaceRaised, borderColor: colors.green },
+  scopeLabel: { color: colors.muted, fontSize: 12 },
+  scopeLabelSelected: { color: colors.ink, fontWeight: '600' },
+  row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  button: { paddingHorizontal: 11, paddingVertical: 7, borderRadius: 8, backgroundColor: colors.surfaceRaised, alignSelf: 'flex-start' },
+  disabled: { opacity: 0.45 },
+  buttonLabel: { color: colors.ink, fontSize: 12, fontWeight: '500' },
   label: { color: colors.ink, fontSize: 13 },
   note: { color: colors.muted, fontSize: 12 },
+  notice: { color: colors.green, fontSize: 12 },
   error: { color: colors.red, fontSize: 13 },
+  summaryBar: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8, backgroundColor: colors.surfaceSunken },
+  summaryText: { color: colors.inkDim, fontSize: 12, fontWeight: '500' },
+  statRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  addedStat: { color: colors.green, fontFamily: fonts.mono, fontSize: 12, fontWeight: '600' },
+  removedStat: { color: colors.red, fontFamily: fonts.mono, fontSize: 12, fontWeight: '600' },
+  emptyBox: { paddingVertical: 20, alignItems: 'center' },
+  emptyText: { color: colors.muted, fontSize: 13 },
+  fileCard: { borderRadius: 10, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.divider, overflow: 'hidden' },
+  fileHeader: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.surfaceSunken },
+  fileHeaderMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 8, paddingLeft: 10, paddingRight: 6, paddingVertical: 10 },
+  pressed: { backgroundColor: colors.surfaceRaised },
+  chevron: { color: colors.muted, fontFamily: fonts.mono, fontSize: 12 },
+  statusBadge: { width: 20, height: 20, borderRadius: 5, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  statusText: { fontFamily: fonts.mono, fontSize: 11, fontWeight: '700' },
+  pathBox: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  filePath: { flexShrink: 1, color: colors.ink, fontFamily: fonts.mono, fontSize: 12, fontWeight: '600' },
+  sectionTag: { color: colors.muted, fontSize: 10, paddingHorizontal: 5, paddingVertical: 1, borderRadius: 4, backgroundColor: colors.surface },
+  sectionTagStaged: { color: colors.green },
+  binaryBadge: { color: colors.yellow, fontSize: 11, fontWeight: '600' },
+  copyPathButton: { width: 34, height: 36, alignItems: 'center', justifyContent: 'center', borderLeftWidth: StyleSheet.hairlineWidth, borderLeftColor: colors.divider },
+  hunkContainer: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.divider },
+  hunkScroll: { minWidth: '100%' },
+  hunkLines: { minWidth: '100%', paddingVertical: 4 },
+  diffLineRow: { paddingHorizontal: 10, paddingVertical: 1 },
+  diffLineAddBg: { backgroundColor: 'rgba(34, 197, 94, 0.11)' },
+  diffLineDelBg: { backgroundColor: 'rgba(239, 68, 68, 0.11)' },
+  diffLineHunkBg: { backgroundColor: colors.surfaceSunken },
   code: { color: colors.inkDim, fontFamily: fonts.mono, fontSize: 12, lineHeight: 18 },
-  diff: { gap: 8 }, added: { color: colors.green }, removed: { color: colors.red },
+  added: { color: colors.green },
+  removed: { color: colors.red },
+  hunkHeader: { color: colors.cyan },
+  binaryNote: { color: colors.muted, fontSize: 12, padding: 12 },
+  moreButton: { paddingVertical: 9, alignItems: 'center', borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.divider, backgroundColor: colors.surfaceSunken },
+  moreButtonText: { color: colors.blue, fontSize: 12, fontWeight: '600' },
 });

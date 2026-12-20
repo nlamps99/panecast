@@ -18,8 +18,129 @@ export const MANAGED_DEVICE_ID = 'panecast-gateway';
 export const STATE_DIRECTORY_NAME = 'cmux-gateway';
 const CAPABILITY_FILE = 'socket-control-capability';
 const VARIANT = /^(?:stable|(?:dev|nightly|rc|staging)(?:-[a-z0-9-]*[a-z0-9])?)$/;
+const RESERVED_NEXT_TAGS = new Set(['nightly', 'rc', 'staging', 'cmux-next']);
 const exec = promisify(execFile);
 const exists = (path) => access(path).then(() => true, () => false);
+const executable = (path) => access(path, constants.X_OK).then(() => true, () => false);
+
+/** 32-bit FNV-1a digest over UTF-8 bytes, formatted as 8 lowercase hex digits. */
+export function fnv1a32(value) {
+  let hash = 0x811c9dc5;
+  for (const byte of Buffer.from(String(value), 'utf8')) {
+    hash ^= byte;
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0');
+}
+
+function normalizeNextTag(raw) {
+  if (typeof raw !== 'string') return null;
+  let lowered = '';
+  for (const scalar of raw) lowered += scalar.toLowerCase();
+  const tag = lowered.replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  return tag || null;
+}
+
+function sanitizeBuildKey(bundleId) {
+  const cleaned = bundleId.replace(/[^A-Za-z0-9._-]+/g, '-').replace(/^[.-]+|[.-]+$/g, '');
+  return cleaned === bundleId ? cleaned : `${cleaned || 'cmux'}--${fnv1a32(bundleId)}`;
+}
+
+/**
+ * Resolves cmux 2.0 (`CmuxNext`) daemon session name and app control socket
+ * from its bundle identifier and optional shipped `CMUX_TAG`, matching cmux's
+ * public `schemas/build-identity/vectors.json` contract.
+ */
+export function cmuxNextIdentity({ bundleId, bundledTag = null, home = homedir(), tmpDirectory = '/tmp', binary = null } = {}) {
+  const id = typeof bundleId === 'string' ? bundleId.trim() : '';
+  if (!id || (id !== 'com.cmuxterm.app' && !id.startsWith('com.cmuxterm.app.'))) return null;
+  const shipped = normalizeNextTag(bundledTag);
+  let kind = 'dev', bundleTag = null, reloadStyleDevTag = false;
+  if (id === 'com.cmuxterm.app') {
+    kind = 'release';
+  } else if (id === 'com.cmuxterm.app.nightly') {
+    kind = 'nightly';
+  } else if (id === 'com.cmuxterm.app.nightly.cmux-next') {
+    kind = 'nightly';
+    bundleTag = 'cmux-next';
+  } else if (id === 'com.cmuxterm.app.rc') {
+    kind = 'rc';
+  } else if (id === 'com.cmuxterm.app.staging') {
+    kind = 'staging';
+  } else if (id === 'com.cmuxterm.app.debug') {
+    kind = 'dev';
+  } else if (id.startsWith('com.cmuxterm.app.debug.')) {
+    kind = 'dev';
+    const suffix = id.slice('com.cmuxterm.app.debug.'.length);
+    bundleTag = normalizeNextTag(suffix);
+    reloadStyleDevTag = Boolean(bundleTag) && /^[a-z0-9]+(?:\.[a-z0-9]+)*$/.test(suffix);
+  } else if (id.startsWith('com.cmuxterm.app.nightly.')) {
+    kind = 'nightly';
+    bundleTag = normalizeNextTag(id.slice('com.cmuxterm.app.nightly.'.length));
+  } else if (id.startsWith('com.cmuxterm.app.rc.')) {
+    kind = 'rc';
+    bundleTag = normalizeNextTag(id.slice('com.cmuxterm.app.rc.'.length));
+  } else if (id.startsWith('com.cmuxterm.app.staging.')) {
+    kind = 'staging';
+    bundleTag = normalizeNextTag(id.slice('com.cmuxterm.app.staging.'.length));
+  } else {
+    kind = 'dev';
+    bundleTag = normalizeNextTag(id.slice('com.cmuxterm.app.'.length));
+  }
+
+  const tag = shipped ?? bundleTag;
+  const baseKey = sanitizeBuildKey(id);
+  const key = shipped && shipped !== bundleTag ? `${baseKey}--${shipped}` : baseKey;
+  const keyHash = fnv1a32(key);
+
+  let session, controlSocket;
+  if (kind === 'release' && !tag && key === 'com.cmuxterm.app') {
+    session = 'cmux-app';
+    controlSocket = join(home, '.local', 'state', 'cmux-next', 'cmux.sock');
+  } else if (kind === 'nightly' && !tag && key === 'com.cmuxterm.app.nightly') {
+    session = 'cmux-app-nightly';
+    controlSocket = join(tmpDirectory, 'cmux-nightly.sock');
+  } else if (kind === 'nightly' && tag === 'cmux-next' && key === 'com.cmuxterm.app.nightly.cmux-next') {
+    session = 'cmux-app-cmux-next';
+    controlSocket = join(tmpDirectory, 'cmux-nightly-cmux-next.sock');
+  } else if (kind === 'rc' && !tag && key === 'com.cmuxterm.app.rc') {
+    session = 'cmux-app-rc';
+    controlSocket = join(tmpDirectory, 'cmux-rc.sock');
+  } else if (kind === 'staging' && !tag && key === 'com.cmuxterm.app.staging') {
+    session = 'cmux-app-staging';
+    controlSocket = join(tmpDirectory, 'cmux-staging.sock');
+  } else if (
+    kind === 'dev' &&
+    tag &&
+    !RESERVED_NEXT_TAGS.has(tag) &&
+    ((id === 'com.cmuxterm.app.debug' && Boolean(shipped)) ||
+      (reloadStyleDevTag && (!shipped || shipped === bundleTag)))
+  ) {
+    session = `cmux-app-${tag}`;
+    controlSocket = join(tmpDirectory, `cmux-debug-${tag}.sock`);
+  } else {
+    const channelWord = kind === 'dev' ? 'debug' : kind;
+    session = `cmux-app--${keyHash}`;
+    controlSocket = join(tmpDirectory, `cmux-${channelWord}--${keyHash}.sock`);
+  }
+
+  const stateControlSocket = controlSocket.startsWith(`${tmpDirectory}/`)
+    ? join(home, '.local', 'state', 'cmux-next', controlSocket.slice(tmpDirectory.length + 1))
+    : controlSocket;
+
+  return {
+    bundleId: id,
+    ...(shipped ? { bundledTag: String(bundledTag).trim() } : {}),
+    kind,
+    tag,
+    key,
+    keyHash,
+    session,
+    controlSocket,
+    stateControlSocket,
+    ...(binary ? { binary } : {}),
+  };
+}
 
 export const isCmuxVariant = (name) => typeof name === 'string' && name.length <= 64 && VARIANT.test(name);
 
@@ -55,29 +176,52 @@ export async function bundledRelay({ env = process.env, platform = process.platf
   return null;
 }
 
-async function readAppBundle(path) {
-  const value = async (key) => (await exec('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', join(path, 'Contents', 'Info.plist')])).stdout.trim();
+async function readAppBundle(path, { home = homedir(), tmpDirectory = '/tmp' } = {}) {
+  const plist = join(path, 'Contents', 'Info.plist');
+  const value = async (key) => (await exec('/usr/bin/plutil', ['-extract', key, 'raw', '-o', '-', plist])).stdout.trim();
   const id = await value('CFBundleIdentifier');
-  return { id, name: await value('CFBundleDisplayName').catch(() => value('CFBundleName')).catch(() => '') };
+  const name = await value('CFBundleDisplayName').catch(() => value('CFBundleName')).catch(() => '');
+  const binDir = join(path, 'Contents', 'Resources', 'bin');
+  const cmuxBin = join(binDir, 'cmux');
+  if (await executable(cmuxBin)) {
+    const version = await value('CFBundleShortVersionString').catch(() => '');
+    const major = Number.parseInt(String(version).split('.')[0] ?? '', 10);
+    const isNext = (Number.isFinite(major) && major >= 2)
+      || await exists(join(binDir, 'cmux-tui'))
+      || await exists(join(binDir, 'acpmux'));
+    if (isNext) {
+      const bundledTag = await value('LSEnvironment.CMUX_TAG').catch(() => value('CMUXBuildTag')).catch(() => null);
+      const next = cmuxNextIdentity({ bundleId: id, bundledTag, home, tmpDirectory, binary: cmuxBin });
+      if (next) return { id, name, next };
+    }
+  }
+  return { id, name };
 }
 
 /**
  * Every cmux app installed or run on this computer: installed apps (they carry
- * a display name) and apps known only from a socket marker, the official app
- * first. Returns `[{ variant, name }]`.
+ * a display name, plus `next` metadata for cmux 2.0+ bundles) and apps known
+ * only from a socket marker, the official app first.
  */
 export async function cmuxInstallations({ home = homedir(), tmpDirectory = '/tmp',
   applicationDirectories = ['/Applications', join(home, 'Applications')], readBundle = readAppBundle } = {}) {
   const found = new Map();
-  const add = (variant, name = '') => {
+  const add = (variant, name = '', next = undefined) => {
     if (!isCmuxVariant(variant)) return;
-    if (!found.has(variant) || (!found.get(variant).name && name)) found.set(variant, { variant, name });
+    const current = found.get(variant);
+    if (!current) {
+      found.set(variant, next ? { variant, name, next } : { variant, name });
+      return;
+    }
+    const mergedName = current.name || name;
+    const mergedNext = current.next ?? next;
+    found.set(variant, mergedNext ? { variant, name: mergedName, next: mergedNext } : { variant, name: mergedName });
   };
   for (const directory of applicationDirectories) {
     for (const entry of (await readdir(directory).catch(() => [])).filter((n) => /^cmux\b.*\.app$/i.test(n)).sort()) {
-      const bundle = await readBundle(join(directory, entry)).catch(() => null);
+      const bundle = await readBundle(join(directory, entry), { home, tmpDirectory }).catch(() => null);
       const variant = variantFromBundleId(bundle?.id);
-      if (variant) add(variant, bundle.name);
+      if (variant) add(variant, bundle.name, bundle.next);
     }
   }
   for (const name of await readdir(tmpDirectory).catch(() => [])) {

@@ -1,5 +1,5 @@
 import { menuPosition } from '../ContextMenu';
-import { sidebarEmptyText, sidebarWorkspaces } from '../sidebarModel';
+import { groupWorkspaceSections, sidebarEmptyText, sidebarWorkspaces } from '../sidebarModel';
 
 const workspace = (id: string, index: number, title = id) => ({ id, title, index, selected: false });
 
@@ -53,5 +53,27 @@ describe('context menu placement', () => {
     // 200 wide; 4 + 28 + 9 + 28 + 4 = 73 tall; 8 from the edges.
     expect(menuPosition({ x: 1150, y: 790 }, items, { width: 1200, height: 800 })).toEqual({ left: 992, top: 719 });
     expect(menuPosition({ x: -5, y: -5 }, items, { width: 1200, height: 800 })).toEqual({ left: 8, top: 8 });
+  });
+});
+
+describe('cmux 2.0 workspace group sections', () => {
+  it('keeps pinned workspaces ungrouped at top, folds collapsed groups, and auto-expands when searching', () => {
+    const list = [
+      { id: 'pin1', title: '置顶工作区', index: 0, selected: false, groupId: 'g1', groupTitle: '前端组', groupCollapsed: true },
+      { id: 'w1', title: '首页重构', index: 1, selected: true, groupId: 'g1', groupTitle: '前端组', groupColor: 'cyan', groupCollapsed: true },
+      { id: 'w2', title: '组件库', index: 2, selected: false, groupId: 'g1', groupTitle: '前端组', groupColor: 'cyan', groupCollapsed: true },
+      { id: 'loose', title: '独立脚本', index: 3, selected: false },
+    ];
+    const folded = groupWorkspaceSections(list, ['pin1'], {}, false);
+    expect(folded).toHaveLength(3);
+    expect(folded[0]).toMatchObject({ kind: 'ungrouped', workspaces: [list[0]] });
+    expect(folded[1]).toMatchObject({ kind: 'group', groupId: 'g1', title: '前端组', collapsed: true, totalCount: 2, workspaces: [] });
+    expect(folded[2]).toMatchObject({ kind: 'ungrouped', workspaces: [list[3]] });
+
+    const manualOpen = groupWorkspaceSections(list, ['pin1'], { g1: false }, false);
+    expect(manualOpen[1]).toMatchObject({ kind: 'group', collapsed: false, totalCount: 2, workspaces: [list[1], list[2]] });
+
+    const whileFiltering = groupWorkspaceSections(list, ['pin1'], {}, true);
+    expect(whileFiltering[1]).toMatchObject({ kind: 'group', collapsed: false, workspaces: [list[1], list[2]] });
   });
 });

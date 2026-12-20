@@ -67,6 +67,9 @@ export async function createHub(config, options = {}) {
       for (const { config: c } of registry.sources.values()) {
         if (c.type === 'codex') {
           void registry.codex(c.id).connection().catch(() => {});
+        } else if (c.type === 'cmux-tui' && Number(c.cmux_version) >= 2) {
+          const peer = { call: (method, params) => registry.backend(c.id).dispatch(method, params) };
+          void alerts.pollSource(c.id, peer, (frame) => forward(c.id, frame)).catch(() => {});
         } else if (c.type === 'cmux' && !monitors.has(c.id)) {
           const peer = new RpcPeer({ url: localEndpoint(c.url), token: c.token, protocols: ['cmuxremote.v1'], hello: { protocolVersion: 1, appVersion: 'panecast-hub/0.1', deviceId: c.device_id } });
           peer.sourceConfig = c; monitors.set(c.id, peer);

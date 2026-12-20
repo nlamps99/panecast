@@ -27,6 +27,8 @@ import { confirmClose } from '../../platform/confirm';
 import { requestWorkspaceClose } from '../../session/closeRequests';
 import { desktopBridge } from '../../platform/desktop';
 import { onDesktopCommand, useDesktopShell } from '../../ui/desktopShell';
+import { setQuickOpen } from '../../ui/quickOpenState';
+import { groupWorkspaceSections, resolveGroupColor, setWorkspaceGroupFold, useWorkspaceGroupFolds } from '../../ui/sidebarModel';
 
 /** How long the list may say 正在连接 before it explains what might be wrong. */
 const SLOW_CONNECT_MS = 10_000;
@@ -96,13 +98,20 @@ export default function WorkspacesScreen() {
   );
 
   const needle = query.trim().toLowerCase();
+  const isPinnedWorkspace = (w: WorkspaceInfo) => memory.pinned.includes(w.id) || w.pinned === true;
   const shown = [...(needle
     ? workspaces.filter(
         (w) =>
           w.title.toLowerCase().includes(needle) ||
+          (w.groupTitle ?? '').toLowerCase().includes(needle) ||
           (surfaces[w.id] ?? []).some((s) => s.title.toLowerCase().includes(needle)),
       )
-    : workspaces)].sort((a, b) => Number(memory.pinned.includes(b.id)) - Number(memory.pinned.includes(a.id)) || a.index - b.index);
+    : workspaces)].sort((a, b) => Number(isPinnedWorkspace(b)) - Number(isPinnedWorkspace(a)) || a.index - b.index);
+  const groupFolds = useWorkspaceGroupFolds(computerId);
+  const sections = groupWorkspaceSections(shown, memory.pinned, groupFolds, Boolean(needle));
+  const waitingAttentionCount =
+    Object.values(pendingByWorkspace ?? {}).reduce((sum, n) => sum + n, 0) +
+    Object.values(unreadByWorkspace ?? {}).reduce((sum, n) => sum + n, 0);
 
   // An error goes on its workspace's card; one for a workspace not shown (or for 新建) goes up top.
   const errorOnCard = actionError?.workspaceId && shown.some((w) => w.id === actionError.workspaceId) ? actionError.workspaceId : null;
@@ -143,17 +152,29 @@ export default function WorkspacesScreen() {
       <View style={styles.header}>
         <View style={styles.titleRow}>
           <Text style={styles.title}>工作区</Text>
-          <Pressable
-            onPress={openCreate}
-            disabled={!canCreate}
-            hitSlop={8}
-            style={({ pressed }) => [styles.addButton, pressed && styles.pressed, !canCreate && !creating && styles.dimmed]}
-            accessibilityRole="button"
-            accessibilityLabel="新建工作区"
-            accessibilityState={{ disabled: !canCreate, busy: creating }}
-          >
-            {creating ? <ActivityIndicator size="small" color={colors.green} /> : <Icon name="add" size={18} color={colors.green} />}
-          </Pressable>
+          <View style={styles.headerButtons}>
+            <Pressable
+              onPress={() => setQuickOpen(true)}
+              hitSlop={8}
+              style={({ pressed }) => [styles.addButton, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel={waitingAttentionCount > 0 ? `快速跳转与命令面板，${waitingAttentionCount} 个终端待处理` : '快速跳转与命令面板'}
+            >
+              <Icon name="search" size={16} color={waitingAttentionCount > 0 ? colors.yellow : colors.ink} />
+              {waitingAttentionCount > 0 ? <View style={styles.quickOpenDot} /> : null}
+            </Pressable>
+            <Pressable
+              onPress={openCreate}
+              disabled={!canCreate}
+              hitSlop={8}
+              style={({ pressed }) => [styles.addButton, pressed && styles.pressed, !canCreate && !creating && styles.dimmed]}
+              accessibilityRole="button"
+              accessibilityLabel="新建工作区"
+              accessibilityState={{ disabled: !canCreate, busy: creating }}
+            >
+              {creating ? <ActivityIndicator size="small" color={colors.green} /> : <Icon name="add" size={18} color={colors.green} />}
+            </Pressable>
+          </View>
         </View>
         <ComputerBar />
       </View>
@@ -202,31 +223,49 @@ export default function WorkspacesScreen() {
       {closeError ? <ErrorRow text={closeError} onDismiss={() => setCloseError(null)} /> : null}
       {actionError && !errorOnCard ? <ErrorRow text={actionErrorText(actionError)} onDismiss={() => actions.dismissError()} /> : null}
 
-      {shown.map((workspace) => (
-        <WorkspaceCard
-          key={workspace.id}
-          workspace={workspace}
-          surfaces={surfaces[workspace.id] ?? []}
-          surfacesUnread={unreadSurfaces?.[workspace.id] === true}
-          activity={activity}
-          connected={status.state === 'open'}
-          unread={unreadByWorkspace[workspace.id] ?? 0}
-          needsAttention={pendingByWorkspace[workspace.id] ?? 0}
-          pinned={memory.pinned.includes(workspace.id)}
-          swipe={swipe}
-          onSwipeOpen={cardOpened}
-          onPin={(value) => sessionMemory.setPinned(computerId, workspace.id, value)}
-          currentSurfaceId={target?.workspaceId === workspace.id ? target.surfaceId : null}
-          busy={pending[workspace.id] ?? null}
-          error={actionError && errorOnCard === workspace.id ? actionErrorText(actionError) : null}
-          onOpen={(surfaceId) => openSurface(machine, workspace.id, surfaceId)}
-          onMenu={(stage) => openMenu(workspace, stage)}
-          onClose={() => {
-            setCloseError(null);
-            void requestWorkspaceClose(machine, workspace, confirmClose).catch(error => setCloseError(error instanceof Error ? error.message : '无法关闭工作区'));
-          }}
-          onDismissError={() => actions.dismissError()}
-        />
+      {sections.map((section) => (
+        <View key={section.key} style={styles.sectionBlock}>
+          {section.kind === 'group' ? (
+            <Pressable
+              onPress={() => setWorkspaceGroupFold(computerId, section.groupId, !section.collapsed)}
+              style={({ pressed }) => [styles.groupHeader, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityState={{ expanded: !section.collapsed }}
+              accessibilityLabel={`工作区分组 ${section.title}，共 ${section.totalCount} 个工作区`}
+            >
+              <View style={[styles.groupDot, { backgroundColor: resolveGroupColor(section.color) }]} />
+              <Text style={styles.groupChevron}>{section.collapsed ? '▸' : '▾'}</Text>
+              <Text style={styles.groupTitle} numberOfLines={1}>{section.title}</Text>
+              <Text style={styles.groupCount}>{section.totalCount}</Text>
+            </Pressable>
+          ) : null}
+          {section.workspaces.map((workspace) => (
+            <WorkspaceCard
+              key={workspace.id}
+              workspace={workspace}
+              surfaces={surfaces[workspace.id] ?? []}
+              surfacesUnread={unreadSurfaces?.[workspace.id] === true}
+              activity={activity}
+              connected={status.state === 'open'}
+              unread={unreadByWorkspace[workspace.id] ?? 0}
+              needsAttention={pendingByWorkspace[workspace.id] ?? 0}
+              pinned={isPinnedWorkspace(workspace)}
+              swipe={swipe}
+              onSwipeOpen={cardOpened}
+              onPin={(value) => sessionMemory.setPinned(computerId, workspace.id, value)}
+              currentSurfaceId={target?.workspaceId === workspace.id ? target.surfaceId : null}
+              busy={pending[workspace.id] ?? null}
+              error={actionError && errorOnCard === workspace.id ? actionErrorText(actionError) : null}
+              onOpen={(surfaceId) => openSurface(machine, workspace.id, surfaceId)}
+              onMenu={(stage) => openMenu(workspace, stage)}
+              onClose={() => {
+                setCloseError(null);
+                void requestWorkspaceClose(machine, workspace, confirmClose).catch(error => setCloseError(error instanceof Error ? error.message : '无法关闭工作区'));
+              }}
+              onDismissError={() => actions.dismissError()}
+            />
+          ))}
+        </View>
       ))}
 
       {loaded && workspaces.length === 0 && !error ? (
@@ -507,6 +546,24 @@ const styles = StyleSheet.create({
   header: { gap: 6, marginBottom: 4 },
   titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
   title: { color: colors.ink, fontSize: 28, fontWeight: '700' },
+  headerButtons: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  quickOpenDot: { position: 'absolute', top: 7, right: 7, width: 7, height: 7, borderRadius: 4, backgroundColor: colors.yellow },
+  sectionBlock: { gap: 12 },
+  groupHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+    borderRadius: 9,
+    backgroundColor: colors.surfaceSunken,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+  },
+  groupDot: { width: 8, height: 8, borderRadius: 4 },
+  groupChevron: { color: colors.muted, fontFamily: fonts.mono, fontSize: 12 },
+  groupTitle: { flex: 1, color: colors.inkDim, fontSize: 13, fontWeight: '600' },
+  groupCount: { color: colors.muted, fontFamily: fonts.mono, fontSize: 12 },
   addButton: {
     width: 36,
     height: 36,
