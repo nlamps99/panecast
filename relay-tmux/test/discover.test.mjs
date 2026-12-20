@@ -101,3 +101,11 @@ test('discovery merges into edits made while it waited on the relay', async (t) 
   await discoverInto(path, { home: directory, lanHost: '127.0.0.1', cmuxTui: async () => null, tmux: () => true, managed: { binary: null } });
   assert.deepEqual(JSON.parse(await readFile(path, 'utf8')).sources.map((s) => s.id), ['tmux', 'manual', 'cmux']);
 });
+
+test('a desktop Codex source with fallback_managed does not auto-add a second unfiltered Codex source', async (t) => {
+  const directory = await home(t);
+  await mkdir(join(directory, '.codex'));
+  const existing = [{ id: 'codex-desktop', name: 'ChatGPT', type: 'codex', mode: 'attach', fallback_managed: true, socket: '/tmp/desktop.sock' }];
+  const { added } = await discoverSources(existing, { home: directory, lanHost: null, cmuxTui: async () => null, tmux: () => false, managed: { binary: null } });
+  assert.deepEqual(added, []);
+});

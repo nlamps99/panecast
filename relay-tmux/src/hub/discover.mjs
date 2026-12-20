@@ -135,7 +135,7 @@ export async function discoverSources(sources = [], { home = homedir(), lanHost 
   const add = (source) => { const entry = { ...source, id: freeId(source.id) }; next.push(entry); added.push(entry); };
   const changed = (source) => { if (!added.includes(source)) added.push(source); };
   if (!next.some((s) => s.type === 'tmux') && tmux()) add({ id: 'tmux', name: 'tmux', type: 'tmux' });
-  if (!next.some((s) => s.type === 'codex' && s.mode !== 'attach') && await exists(join(home, '.codex'))) add({ id: 'codex', name: 'Codex', type: 'codex', mode: 'managed' });
+  if (!next.some((s) => s.type === 'codex' && (s.mode !== 'attach' || s.fallback_managed === true)) && await exists(join(home, '.codex'))) add({ id: 'codex', name: 'Codex', type: 'codex', mode: 'managed' });
   if (!next.some((s) => s.type === 'cmux-tui')) {
     // cmux DR2 for Windows ships the cmux TUI; the gateway keeps its main session running there.
     const binary = await cmuxTui();

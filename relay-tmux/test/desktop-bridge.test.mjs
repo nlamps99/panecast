@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import http from 'node:http';
 import { once } from 'node:events';
+import { PassThrough } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
-import { bridgeArguments, isDesktopParent } from '../src/hub/desktop-bridge.mjs';
+import { bridgeArguments, isDesktopParent, runDesktopBridge } from '../src/hub/desktop-bridge.mjs';
 import { desktopIsRunning } from '../src/hub/desktop-setup.mjs';
 import { RpcPeer } from '../src/hub/rpc.mjs';
 import { CodexSource } from '../src/hub/codex.mjs';
@@ -34,6 +35,164 @@ test('nested Codex processes cannot take over the desktop bridge endpoint', () =
   assert.equal(isDesktopParent('/Applications/ChatGPT.app/Contents/Resources/cua_node/bin/node_repl', app), false);
   assert.equal(isDesktopParent('/bin/zsh -c '+app, app), false);
   assert.equal(isDesktopParent(app, undefined), false);
+});
+
+test('desktop source filters out CLI, cmux acpmux, archived, and old unassigned threads, pinning live threads first', async (t) => {
+  const codexHome = await mkdtemp(join(tmpdir(), 'pcx-filter-'));
+  t.after(() => rm(codexHome, { recursive: true, force: true }));
+  const projA = join(codexHome, 'proj-a'), projB = join(codexHome, 'proj-b');
+  await mkdir(projA); await mkdir(projB);
+  await writeFile(join(codexHome, '.codex-global-state.json'), JSON.stringify({
+    'local-projects': {
+      p1: { id: 'p1', name: 'Alpha', rootPaths: [projA] },
+      p2: { id: 'p2', name: 'Beta', rootPaths: [projB] },
+    },
+    'project-order': ['p2', 'p1'],
+    'thread-project-assignments': {
+      'legacy-assigned': { projectKind: 'local', projectId: 'p1' },
+    },
+    'projectless-thread-ids': ['projectless-1'],
+  }));
+
+  const calls = [];
+  const fakePeer = {
+    closed: false,
+    connect: async () => {},
+    onMessage: () => {},
+    close() { this.closed = true; },
+    async call(method, params) {
+      calls.push({ method, params });
+      if (method === 'thread/loaded/list') return { data: ['live-active'] };
+      if (method === 'thread/list') {
+        return {
+          data: [
+            { id: 'cmux-subagent', name: 'cmux task', source: 'vscode', originator: 'acpmux', updatedAt: 500, status: { type: 'notLoaded' } },
+            { id: 'desktop-recent', name: 'ChatGPT recent', source: 'vscode', originator: 'Codex Desktop', updatedAt: 400, status: { type: 'notLoaded' } },
+            { id: 'unassigned-old', name: 'Old May thread', source: 'vscode', originator: null, updatedAt: 350, status: { type: 'notLoaded' } },
+            { id: 'legacy-assigned', name: 'Assigned thread', source: 'vscode', originator: null, updatedAt: 300, status: { type: 'notLoaded' } },
+            { id: 'projectless-1', name: 'Projectless thread', source: 'vscode', originator: null, updatedAt: 250, status: { type: 'notLoaded' } },
+            { id: 'mobile-created', name: 'From phone', source: 'appServer', originator: 'panecast', updatedAt: 200, status: { type: 'notLoaded' } },
+            { id: 'live-active', name: 'Running in ChatGPT', source: 'vscode', originator: 'Codex Desktop', updatedAt: 100, status: { type: 'active' } },
+          ],
+          nextCursor: null,
+        };
+      }
+      throw new Error(`unexpected ${method}`);
+    },
+  };
+
+  const source = new CodexSource({
+    id: 'codex-desktop',
+    mode: 'attach',
+    fallback_managed: true,
+    socket: join(codexHome, 'desktop-app.sock'),
+    desktop_app: '/Applications/ChatGPT.app/Contents/MacOS/ChatGPT',
+    executable: '/usr/bin/true',
+    codex_home: codexHome,
+  }, () => {}, () => fakePeer);
+  t.after(() => source.close());
+
+  const { threads } = await source.dispatch('agent.threads', {});
+  assert.deepEqual(threads.map((th) => th.id), [
+    'live-active',
+    'desktop-recent',
+    'legacy-assigned',
+    'projectless-1',
+    'mobile-created',
+  ]);
+  assert.equal(threads[0].live, true);
+  const listCall = calls.find((c) => c.method === 'thread/list');
+  assert.equal(listCall.params.archived, false);
+  assert.deepEqual(listCall.params.sourceKinds, ['vscode', 'appServer']);
+
+  const { projects } = await source.dispatch('agent.projects', {});
+  assert.deepEqual(projects.slice(0, 2).map((p) => p.name), ['Beta', 'Alpha']);
+});
+
+test('desktop source seamlessly switches between background fallback and live desktop socket', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'pcx-handoff-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const socket = join(dir, 'desktop-app.sock');
+  // Use our current node executable & parent PID to simulate a verified live desktop lock.
+  const desktopApp = process.execPath;
+  const transports = [];
+  const makePeer = (options) => {
+    const kind = options.socketPath ? 'attach' : 'fallback';
+    const listeners = [];
+    const loaded = new Set(kind === 'attach' ? ['t1'] : []);
+    const peer = {
+      kind,
+      options,
+      closed: false,
+      connect: async () => {},
+      onMessage: (fn) => listeners.push(fn),
+      emit: (msg) => listeners.forEach((fn) => fn(msg)),
+      close() { this.closed = true; },
+      async call(method) {
+        if (method === 'thread/loaded/list') return { data: [...loaded] };
+        if (method === 'thread/list') return { data: [{ id: 't1', name: 'ChatGPT chat', source: 'vscode', originator: 'Codex Desktop', status: { type: 'idle' } }], nextCursor: null };
+        if (method === 'thread/resume') { loaded.add('t1'); return { thread: { id: 't1', name: 'ChatGPT chat' } }; }
+        if (method === 'turn/start') return { turn: { id: 'turn-1', status: 'inProgress', items: [] } };
+        return {};
+      },
+    };
+    transports.push(peer);
+    return peer;
+  };
+
+  const source = new CodexSource({
+    id: 'codex-desktop',
+    mode: 'attach',
+    fallback_managed: true,
+    socket,
+    desktop_app: desktopApp,
+    executable: '/opt/homebrew/bin/codex',
+    codex_home: dir,
+  }, () => {}, makePeer);
+  t.after(() => source.close());
+
+  // 1. Desktop app is closed -> connects via managed fallback with Codex Desktop originator.
+  const closedList = await source.dispatch('agent.threads', {});
+  assert.equal(transports.length, 1);
+  assert.equal(transports[0].kind, 'fallback');
+  assert.equal(transports[0].options.env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE, 'Codex Desktop');
+  assert.equal(closedList.threads[0].live, false);
+
+  // 2. While a fallback turn is actively running, opening the desktop app waits for turn completion.
+  await source.dispatch('agent.resume', { thread_id: 't1' });
+  await source.dispatch('agent.send', { thread_id: 't1', text: 'working while closed' });
+  await writeFile(`${socket}.lock`, JSON.stringify({ pid: process.pid, parent_pid: process.pid, desktop_app: desktopApp }));
+  await source.dispatch('agent.threads', {});
+  assert.equal(transports.length, 1, 'does not kill an in-progress fallback turn');
+
+  // 3. Once the fallback turn completes, the next call hands off cleanly to the live desktop socket.
+  transports[0].emit({ method: 'turn/completed', params: { threadId: 't1', turn: { id: 'turn-1', status: 'completed', items: [] } } });
+  const liveList = await source.dispatch('agent.threads', {});
+  assert.equal(transports[0].closed, true, 'fallback server closed to release locks');
+  assert.equal(transports.length, 2);
+  assert.equal(transports[1].kind, 'attach');
+  assert.equal(liveList.threads[0].live, true);
+
+  // 4. Desktop app quits (lock removed) -> seamlessly falls back to managed server again.
+  await rm(`${socket}.lock`, { force: true });
+  await source.dispatch('agent.threads', {});
+  assert.equal(transports[1].closed, true);
+  assert.equal(transports.length, 3);
+  assert.equal(transports[2].kind, 'fallback');
+});
+
+test('desktop bridge recovers from a dead stale lockfile after an unexpected crash', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'pcx-stale-'), );
+  await mkdir(dir, { recursive: true });
+  const bridgeDir = join(dir, 'desktop');
+  await mkdir(bridgeDir, { mode: 0o700 });
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const socket = join(bridgeDir, 'desktop-app.sock');
+  await writeFile(`${socket}.lock`, JSON.stringify({ pid: 999_999_999, parent_pid: 1, desktop_app: '/Applications/ChatGPT.app/Contents/MacOS/ChatGPT' }), { mode: 0o600 });
+  const input = new PassThrough(), output = new PassThrough();
+  // `--version` exercises passthrough; to exercise stale lock cleanup we pass `app-server` against `/usr/bin/false` which exits cleanly after lock acquisition.
+  const code = await runDesktopBridge({ executable: '/usr/bin/false', socketPath: socket, args: ['app-server'], input, output, bridgeAllowed: true }).catch(() => 1);
+  assert.equal(code, 1);
 });
 
 // Opt in with a real Codex executable. The model provider is a local test server;

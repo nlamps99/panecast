@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { lstat, stat, mkdir, open, unlink } from 'node:fs/promises';
+import { lstat, stat, mkdir, open, readFile, unlink } from 'node:fs/promises';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -39,6 +39,44 @@ async function absent(path) {
   try { await lstat(path); return false; } catch (error) { if (error.code === 'ENOENT') return true; throw error; }
 }
 
+function pidAlive(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return error?.code === 'EPERM'; }
+}
+
+function socketListening(socketPath, timeoutMs = 400) {
+  return new Promise((resolve) => {
+    const client = net.connect(socketPath);
+    let settled = false;
+    const done = (alive) => { if (settled) return; settled = true; clearTimeout(timer); client.destroy(); resolve(alive); };
+    const timer = setTimeout(() => done(true), timeoutMs);
+    client.once('connect', () => done(true));
+    client.once('error', (error) => done(!['ENOENT', 'ECONNREFUSED', 'ENOTSOCK'].includes(error?.code)));
+  });
+}
+
+async function passthrough({ executable, args, env, input, output }) {
+  const child = spawn(executable, args, { env, stdio: ['pipe', 'pipe', 'inherit'] });
+  input.pipe(child.stdin); child.stdout.pipe(output, { end: false }); child.stdin.on('error', () => {});
+  try { return await new Promise((res, rej) => { child.once('error', rej); child.once('exit', (code) => res(code ?? 1)); }); }
+  finally { input.unpipe(child.stdin); input.pause(); }
+}
+
+async function acquireBridgeLock(lockPath) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try { return await open(lockPath, 'wx', 0o600); }
+    catch (error) {
+      if (error?.code !== 'EEXIST') throw error;
+      let owner = null;
+      try { owner = JSON.parse(await readFile(lockPath, 'utf8')); } catch {}
+      if (pidAlive(owner?.pid)) return null;
+      if (attempt === 0) await unlink(lockPath).catch(() => {});
+    }
+  }
+  return null;
+}
+
 async function stop(child) {
   if (!child || child.exitCode !== null || child.signalCode !== null) return;
   child.kill('SIGTERM');
@@ -50,18 +88,15 @@ async function stop(child) {
 export async function runDesktopBridge({ executable, socketPath, args, input = process.stdin, output = process.stdout, env = process.env, bridgeAllowed = true }) {
   if (!executable || !isAbsolute(executable)) throw new Error('PANECAST_CODEX_EXECUTABLE must identify the real Codex binary');
   const serverArgs = bridgeAllowed ? bridgeArguments(args, socketPath) : null;
-  if (!serverArgs) {
-    const child = spawn(executable, args, { env, stdio: ['pipe', 'pipe', 'inherit'] });
-    input.pipe(child.stdin); child.stdout.pipe(output, { end: false }); child.stdin.on('error', () => {});
-    try { return await new Promise((res, rej) => { child.once('error', rej); child.once('exit', (code) => res(code ?? 1)); }); }
-    finally { input.unpipe(child.stdin); input.pause(); }
-  }
+  if (!serverArgs) return passthrough({ executable, args, env, input, output });
   if (!socketPath || !isAbsolute(socketPath) || Buffer.byteLength(socketPath) > 100) throw new Error('Use an absolute socket path shorter than 101 bytes');
   await mkdir(dirname(socketPath), { recursive: true, mode: 0o700 });
   const directory = await lstat(dirname(socketPath));
   if (!directory.isDirectory() || directory.isSymbolicLink() || (directory.mode & 0o077) || (process.getuid && directory.uid !== process.getuid())) throw new Error('The bridge directory must be owned by this user with permissions 0700');
   const lockPath = `${socketPath}.lock`;
-  const lock = await open(lockPath, 'wx', 0o600).catch(() => { throw new Error('A desktop bridge is already running, or its lock needs inspection'); });
+  const lock = await acquireBridgeLock(lockPath);
+  // If the desktop spawns an auxiliary app-server while its main bridge is alive, let it run over stdio without failing startup.
+  if (!lock) return passthrough({ executable, args, env, input, output });
   await lock.writeFile(JSON.stringify({ pid: process.pid, parent_pid: process.ppid, desktop_app: env.PANECAST_DESKTOP_APP_EXECUTABLE ?? null })); await lock.close();
   let server, transport, socketIdentity, failure, stopping = false;
   let onData, onEnd;
@@ -70,7 +105,10 @@ export async function runDesktopBridge({ executable, socketPath, args, input = p
   const onSignal = () => { stopping = true; finish(0); };
   process.once('SIGINT', onSignal); process.once('SIGTERM', onSignal); process.once('SIGHUP', onSignal);
   try {
-    if (!(await absent(socketPath))) throw new Error('The socket already exists; the bridge will not replace another service');
+    if (!(await absent(socketPath))) {
+      if (await socketListening(socketPath)) throw new Error('The socket already exists; the bridge will not replace another service');
+      await unlink(socketPath).catch(() => {});
+    }
     server = spawn(executable, serverArgs, { env, stdio: ['ignore', 'ignore', 'inherit'] });
     server.once('error', (error) => { failure = error; finish(1); });
     server.once('exit', (code) => { failure ??= new Error('Codex app-server exited'); finish(code ?? 1); });

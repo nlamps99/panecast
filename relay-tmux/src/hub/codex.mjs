@@ -10,38 +10,109 @@ import { activeWriterError, inspectThreadWriter } from './codex-writer.mjs';
 
 const APPROVALS = new Set(['item/commandExecution/requestApproval', 'item/fileChange/requestApproval']);
 const ACTIONS = new Set(['agent.threads', 'agent.read', 'agent.pending', 'agent.projects', 'agent.subscribe', 'agent.unsubscribe', 'agent.create', 'agent.resume', 'agent.fork', 'agent.rename', 'agent.archive', 'agent.send', 'agent.steer', 'agent.interrupt', 'agent.respond']);
+const ALL_SOURCE_KINDS = ['cli', 'vscode', 'appServer', 'exec', 'unknown'];
+const DESKTOP_SOURCE_KINDS = ['vscode', 'appServer'];
+const DESKTOP_EXCLUDED_ORIGINATORS = ['acpmux', 'codex-tui', 'codex_exec'];
 const text = (value, max = 100_000) => {
   if (typeof value !== 'string' || !value.trim() || value.length > max) throw new RpcError('invalid_params', '内容为空或过长');
   return value;
+};
+const pidAlive = (pid) => {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  try { process.kill(pid, 0); return true; }
+  catch (error) { return error?.code === 'EPERM'; }
 };
 
 export class CodexSource {
   constructor(config, emit, peerFactory = (options) => new RpcPeer(options), writerResolver = inspectThreadWriter) {
     this.config = config; this.emit = emit; this.peerFactory = peerFactory;
-    this.pending = new Map(); this.subscribed = new Set(); this.freshThreads = new Map();
+    this.pending = new Map(); this.subscribed = new Set(); this.freshThreads = new Map(); this.activeTurns = new Set();
     this.mode = config.mode === 'history' ? 'managed' : config.mode ?? 'attach';
+    this.activeTransport = null;
     this.writerResolver = writerResolver; this.externalWriters = new Map();
     if (!['attach', 'managed'].includes(this.mode)) throw new Error('Codex mode must be attach or managed');
     if (config.url) localEndpoint(config.url);
   }
 
+  codexHome() { return this.config.codex_home ?? join(homedir(), '.codex'); }
+  desktopOnly() { return Boolean(this.config.desktop_app) && this.config.desktop_threads_only !== false; }
+
+  async desktopSocketReady() {
+    const c = this.config;
+    if (!c.desktop_app || !c.socket) return false;
+    let owner;
+    try { owner = JSON.parse(await readFile(c.socket + '.lock', 'utf8')); } catch { return false; }
+    if (!Number.isInteger(owner?.parent_pid) || owner.desktop_app !== c.desktop_app) return false;
+    if (Number.isInteger(owner?.pid) && !pidAlive(owner.pid)) return false;
+    return desktopParent(c.desktop_app, owner.parent_pid);
+  }
+
+  resetPeer() {
+    this.peer?.close();
+    this.peer = null;
+    this.activeTransport = null;
+    this.pending.clear();
+    this.subscribed.clear();
+    this.freshThreads.clear();
+    this.activeTurns.clear();
+  }
+
+  managedTransport() {
+    const c = this.config;
+    return {
+      command: c.fallback_executable ?? c.executable ?? 'codex',
+      args: ['app-server', '--listen', 'stdio://'],
+      env: {
+        ...(c.codex_home ? { CODEX_HOME: c.codex_home } : {}),
+        ...(c.desktop_app ? { CODEX_INTERNAL_ORIGINATOR_OVERRIDE: 'Codex Desktop' } : {}),
+      },
+    };
+  }
+
   async connection() {
-    if (!this.peer || this.peer.closed) {
-      const c = this.config;
-      if (this.mode === 'attach' && c.desktop_app) {
-        let owner;
-        try { owner = JSON.parse(await readFile(c.socket + '.lock', 'utf8')); } catch {}
-        if (!Number.isInteger(owner?.parent_pid) || owner.desktop_app !== c.desktop_app || !await desktopParent(c.desktop_app, owner.parent_pid)) {
+    const c = this.config;
+    if (this.mode === 'attach' && c.desktop_app) {
+      const ready = await this.desktopSocketReady();
+      // Hand off cleanly between the background fallback server and the live desktop app socket.
+      if (ready && this.peer && !this.peer.closed && this.activeTransport === 'fallback' && this.activeTurns.size === 0 && this.pending.size === 0) {
+        this.resetPeer();
+      } else if (!ready && this.peer && !this.peer.closed && this.activeTransport === 'attach') {
+        this.resetPeer();
+      }
+      if (!this.peer || this.peer.closed) {
+        if (ready) {
+          this.peer = this.peerFactory({ socketPath: c.socket, codex: true });
+          this.activeTransport = 'attach';
+          this.pending.clear(); this.subscribed.clear(); this.freshThreads.clear(); this.activeTurns.clear();
+          this.peer.onMessage((message) => this.onMessage(message));
+          try {
+            await this.peer.connect();
+            return this.peer;
+          } catch (error) {
+            this.resetPeer();
+            if (!c.fallback_managed || await this.desktopSocketReady()) throw error;
+          }
+        }
+        if (!c.fallback_managed) {
           throw new RpcError('desktop_not_connected', '桌面 App 尚未通过桥接启动；当前入口不属于桌面任务服务');
         }
+        this.peer = this.peerFactory({ ...this.managedTransport(), codex: true });
+        this.activeTransport = 'fallback';
+        this.pending.clear(); this.subscribed.clear(); this.freshThreads.clear(); this.activeTurns.clear();
+        this.peer.onMessage((message) => this.onMessage(message));
       }
+      await this.peer.connect();
+      return this.peer;
+    }
+
+    if (!this.peer || this.peer.closed) {
       const transport = this.mode === 'attach'
         ? c.url ? { url: localEndpoint(c.url), token: c.token }
-          : { socketPath: c.socket ?? join(c.codex_home ?? join(homedir(), '.codex'), 'app-server-control', 'app-server-control.sock') }
-        : { command: c.executable ?? 'codex', args: ['app-server', '--listen', 'stdio://'],
-        env: c.codex_home ? { CODEX_HOME: c.codex_home } : {} };
+          : { socketPath: c.socket ?? join(this.codexHome(), 'app-server-control', 'app-server-control.sock') }
+        : this.managedTransport();
       this.peer = this.peerFactory({ ...transport, codex: true });
-      this.pending.clear(); this.subscribed.clear(); this.freshThreads.clear();
+      this.activeTransport = this.mode;
+      this.pending.clear(); this.subscribed.clear(); this.freshThreads.clear(); this.activeTurns.clear();
       this.peer.onMessage((message) => this.onMessage(message));
     }
     await this.peer.connect();
@@ -50,7 +121,9 @@ export class CodexSource {
 
   onMessage(message) {
     if (typeof message.method !== 'string') return;
-    if (message.method === 'panecast/disconnected') { this.pending.clear(); this.subscribed.clear(); this.freshThreads.clear(); }
+    if (message.method === 'panecast/disconnected') { this.pending.clear(); this.subscribed.clear(); this.freshThreads.clear(); this.activeTurns.clear(); }
+    if (message.method === 'turn/started' && message.params?.turn?.id) this.activeTurns.add(String(message.params.turn.id));
+    if (message.method === 'turn/completed' && message.params?.turn?.id) this.activeTurns.delete(String(message.params.turn.id));
     if (message.method === 'serverRequest/resolved') this.pending.delete(String(message.params?.requestId));
     if (message.id != null && typeof message.params?.threadId === 'string' && /^(item\/|tool\/)/.test(message.method)) {
       this.pending.set(String(message.id), { id: String(message.id), rpcId: message.id, method: message.method,
@@ -66,17 +139,124 @@ export class CodexSource {
     }
   }
 
+  async desktopGlobalState() {
+    try {
+      const raw = JSON.parse(await readFile(join(this.codexHome(), '.codex-global-state.json'), 'utf8'));
+      const assignments = raw?.['thread-project-assignments'];
+      const projectless = raw?.['projectless-thread-ids'];
+      const hasMembership = (assignments && typeof assignments === 'object') || Array.isArray(projectless);
+      const knownThreads = hasMembership
+        ? new Set([
+            ...Object.keys(assignments && typeof assignments === 'object' ? assignments : {}),
+            ...(Array.isArray(projectless) ? projectless.filter((id) => typeof id === 'string') : []),
+          ])
+        : null;
+      const localProjects = raw?.['local-projects'] && typeof raw['local-projects'] === 'object' ? raw['local-projects'] : {};
+      const order = Array.isArray(raw?.['project-order']) ? raw['project-order'] : [];
+      const orderedIds = [...new Set([...order, ...Object.keys(localProjects)])];
+      const projects = [];
+      for (const id of orderedIds) {
+        const entry = localProjects[id];
+        const roots = Array.isArray(entry?.rootPaths) ? entry.rootPaths : [];
+        for (const cwd of roots) {
+          if (typeof cwd === 'string' && isAbsolute(cwd)) {
+            projects.push({ cwd, ...(typeof entry?.name === 'string' && entry.name.trim() ? { name: entry.name.trim() } : {}) });
+          }
+        }
+      }
+      return { knownThreads, projects };
+    } catch {
+      return null;
+    }
+  }
+
+  sourceKinds() {
+    if (Array.isArray(this.config.source_kinds) && this.config.source_kinds.length) return this.config.source_kinds;
+    return this.desktopOnly() ? DESKTOP_SOURCE_KINDS : ALL_SOURCE_KINDS;
+  }
+
+  excludedOriginators() {
+    if (Array.isArray(this.config.exclude_originators)) return new Set(this.config.exclude_originators);
+    return new Set(this.desktopOnly() ? DESKTOP_EXCLUDED_ORIGINATORS : []);
+  }
+
+  matchesDesktopFilter(thread, loaded, globalState, excluded) {
+    if (!thread || typeof thread.id !== 'string') return false;
+    if (thread.originator && excluded.has(thread.originator)) return false;
+    if (!this.desktopOnly()) return true;
+    if (loaded.has(thread.id) || this.freshThreads.has(thread.id)) return true;
+    if (thread.originator === 'Codex Desktop' || thread.originator === 'panecast' || thread.source === 'appServer') return true;
+    return globalState?.knownThreads ? globalState.knownThreads.has(thread.id) : true;
+  }
+
+  async listThreads(peer, p = {}) {
+    const wantArchived = p.archived === true;
+    const desktopOnly = this.desktopOnly();
+    const sourceKinds = this.sourceKinds();
+    const excluded = this.excludedOriginators();
+    const [loaded, globalState] = await Promise.all([
+      this.loaded(peer),
+      desktopOnly ? this.desktopGlobalState() : Promise.resolve(null),
+    ]);
+    const target = 40;
+    const pageLimit = desktopOnly || excluded.size ? 100 : target;
+    const maxPages = desktopOnly || excluded.size ? 3 : 1;
+    const seen = new Set();
+    const collected = [];
+    let cursor = p.cursor ? text(p.cursor, 4096) : null;
+    let nextCursor = null;
+
+    for (let page = 0; page < maxPages && collected.length < target; page++) {
+      const result = await peer.call('thread/list', {
+        limit: pageLimit,
+        sortKey: 'updated_at',
+        archived: wantArchived,
+        sourceKinds,
+        modelProviders: [],
+        useStateDbOnly: true,
+        ...(cursor ? { cursor } : {}),
+      });
+      for (const thread of result.data ?? []) {
+        if (!thread?.id || seen.has(thread.id)) continue;
+        seen.add(thread.id);
+        if (this.matchesDesktopFilter(thread, loaded, globalState, excluded)) {
+          collected.push(thread);
+        }
+      }
+      nextCursor = result.nextCursor ?? null;
+      if (!nextCursor || (result.data ?? []).length === 0) break;
+      cursor = nextCursor;
+    }
+
+    if (!p.cursor && !wantArchived) {
+      for (const [id, fresh] of this.freshThreads) {
+        if (!seen.has(id)) { seen.add(id); collected.unshift(fresh); }
+      }
+      for (const id of loaded) {
+        if (seen.has(id)) continue;
+        try {
+          const { thread } = await peer.call('thread/read', { threadId: id });
+          if (thread && !thread.archived && this.matchesDesktopFilter(thread, loaded, globalState, excluded)) {
+            seen.add(id);
+            collected.unshift(thread);
+          }
+        } catch {}
+      }
+    }
+
+    const mapped = collected.map((thread) => this.thread(thread, loaded.has(thread.id)));
+    if (!p.cursor) {
+      const rank = (item) => (item.live && item.status?.type === 'active' ? 2 : item.live ? 1 : 0);
+      mapped.sort((a, b) => rank(b) - rank(a));
+    }
+    return { threads: mapped, next_cursor: nextCursor };
+  }
+
   async dispatch(method, p = {}) {
     if (!ACTIONS.has(method)) throw new RpcError('method_not_found', '不支持这个 Codex 操作');
     const peer = await this.connection();
     if (method === 'agent.projects') return { projects: await this.projects(peer) };
-    if (method === 'agent.threads') {
-      const result = await peer.call('thread/list', { limit: 40, sortKey: 'updated_at',
-        sourceKinds: ['cli', 'vscode', 'appServer', 'exec', 'unknown'], modelProviders: [], useStateDbOnly: true,
-        ...(p.cursor ? { cursor: text(p.cursor, 4096) } : {}), ...(p.archived === true ? { archived: true } : {}) });
-      const loaded = await this.loaded(peer);
-      return { threads: (result.data ?? []).map((thread) => this.thread(thread, loaded.has(thread.id))), next_cursor: result.nextCursor ?? null };
-    }
+    if (method === 'agent.threads') return this.listThreads(peer, p);
     if (method === 'agent.create') {
       const projects = await this.projects(peer);
       const project = p.project_id ? projects.find((item) => item.id === p.project_id) : projects[0];
@@ -158,7 +338,11 @@ export class CodexSource {
           mode = 'start'; result = await peer.call('turn/start', { threadId, input, clientUserMessageId });
         }
       } else result = await peer.call('turn/start', { threadId, input, clientUserMessageId });
-      return { ...result, delivery: { client_message_id: clientUserMessageId, turn_id: result.turnId ?? result.turn?.id, state: 'accepted', mode } };
+      const startedTurnId = result.turnId ?? result.turn?.id;
+      if (mode === 'start' && startedTurnId && (!result.turn?.status || result.turn.status === 'inProgress')) {
+        this.activeTurns.add(String(startedTurnId));
+      }
+      return { ...result, delivery: { client_message_id: clientUserMessageId, turn_id: startedTurnId, state: 'accepted', mode } };
     }
   }
 
@@ -195,8 +379,15 @@ export class CodexSource {
     const configured = Array.isArray(this.config.projects) ? this.config.projects : [];
     const candidates = [...configured, ...(this.config.cwd ? [{ cwd: this.config.cwd }] : [])];
     if (!configured.length) {
-      const page = await peer.call('thread/list', { limit: 100, sortKey: 'updated_at', sourceKinds: ['cli', 'vscode', 'appServer', 'exec', 'unknown'], modelProviders: [], useStateDbOnly: true });
-      for (const thread of page.data ?? []) if (thread.cwd) candidates.push({ cwd: thread.cwd });
+      if (this.desktopOnly()) {
+        const globalState = await this.desktopGlobalState();
+        for (const proj of globalState?.projects ?? []) candidates.push(proj);
+      }
+      const excluded = this.excludedOriginators();
+      const page = await peer.call('thread/list', { limit: 100, sortKey: 'updated_at', archived: false, sourceKinds: this.sourceKinds(), modelProviders: [], useStateDbOnly: true });
+      for (const thread of page.data ?? []) {
+        if (thread?.cwd && (!thread.originator || !excluded.has(thread.originator))) candidates.push({ cwd: thread.cwd });
+      }
       candidates.push({ cwd: homedir(), name: '个人目录' });
     }
     const paths = new Map();
@@ -242,5 +433,5 @@ export class CodexSource {
     return {};
   }
 
-  close() { this.peer?.close(); this.pending.clear(); this.subscribed.clear(); this.freshThreads.clear(); }
+  close() { this.resetPeer(); }
 }
