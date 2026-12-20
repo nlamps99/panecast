@@ -4,9 +4,9 @@
   "mac": {
     "date": "2026-12-20",
     "notes": [
-      "修复同时安装经典版 cmux 和 cmux 2.0 时，手机上只显示新版窗口的问题。升级后会自动修正经典版的连接配置，保留原有配对",
-      "经典版 cmux 暂时限制刷新频率时，网关会稍后重试，减少工作区和终端从列表中消失的情况",
-      "安装完成后，在 Mac 上运行 panecast restart，再到手机的工作区列表下拉刷新"
+      "修复 cmux 2.0 在手机上看不到 Chief 总管和 Chief 派出的子代理对话内容的问题",
+      "自动显示 Chief 对话标题与子代理真实任务标题，子代理汇报在对话和纯净视图中折叠显示",
+      "安装完成后运行 panecast restart 即可生效，保留原有配对和经典版 cmux 连接"
     ]
   },
   "android": {
@@ -31,6 +31,18 @@
     "darwin-x64": "efcc2b0db6f94bf53eddb038fe2b370277a042bd29e4f19b8f8e23598795b819"
   },
   "history": [
+    {
+      "platform": "macOS CLI",
+      "version": "0.1.16",
+      "file": "panecast-cli-0.1.16.tgz",
+      "sha256": "7afa99410ac60a0ed27014d24f7affd2c0b0741ed626a490bb4c7471c8784b30",
+      "date": "2026-12-20",
+      "notes": [
+        "修复同时安装经典版 cmux 和 cmux 2.0 时，手机上只显示新版窗口的问题。升级后会自动修正经典版的连接配置，保留原有配对",
+        "经典版 cmux 暂时限制刷新频率时，网关会稍后重试，减少工作区和终端从列表中消失的情况",
+        "安装完成后，在 Mac 上运行 panecast restart，再到手机的工作区列表下拉刷新"
+      ]
+    },
     {
       "platform": "macOS CLI",
       "version": "0.1.15",
