@@ -62,7 +62,7 @@ async function manageCmuxApps({ home, managed, next, add, changed }) {
   }
   const coveredClassic = new Set(usable.map((s) => (s.managed ? s.variant : s.variant ?? 'stable')).filter(Boolean));
   const ports = new Set(next.filter((s) => s.type === 'cmux').map((s) => Number(/:(\d+)\//.exec(String(s.url))?.[1])).filter(Boolean));
-  for (const { variant, name, next: nextApp } of installations) {
+  for (const { variant, name, next: nextApp, classicBinary } of installations) {
     const identity = sourceIdentity(variant, name);
     if (nextApp) {
       const desired = {
@@ -99,7 +99,15 @@ async function manageCmuxApps({ home, managed, next, add, changed }) {
       continue;
     }
 
-    if (coveredClassic.has(variant) || !binary) continue;
+    if (coveredClassic.has(variant)) {
+      // An independent relay kept working when discovery mistook its classic
+      // bundle for v2. Retire only the auto-created duplicate of that binary.
+      const duplicate = classicBinary && next.find((s) => s.managed && s.type === 'cmux-tui' &&
+        s.cmux_version === 2 && s.variant === variant && s.binary === classicBinary);
+      if (duplicate) next.splice(next.indexOf(duplicate), 1);
+      continue;
+    }
+    if (!binary) continue;
     let source;
     try {
       source = await provisionManagedCmux({ stateDirectory: stateDirectoryFor(managed.stateDirectory, variant), binary, variant, exclude: ports, run: managed.run });
@@ -120,7 +128,7 @@ async function manageCmuxApps({ home, managed, next, add, changed }) {
   }
 }
 
-/** Returns the given sources plus every source this computer can provide. Existing entries are kept as they are. */
+/** Adds available sources and reconciles managed sources with the installed cmux apps. */
 export async function discoverSources(sources = [], { home = homedir(), lanHost = lanAddress(), fetch: request = fetch, tmux = tmuxInstalled, managed, cmuxTui = findCmuxTui, platform = process.platform } = {}) {
   const next = [...sources], added = [];
   const freeId = (base) => { let id = base; for (let n = 2; next.some((s) => s.id === id); n++) id = `${base}-${n}`; return id; };
@@ -153,12 +161,15 @@ export async function discoverSources(sources = [], { home = homedir(), lanHost 
 export async function discoverInto(path, options = {}) {
   const before = JSON.parse(await readFile(path, 'utf8'));
   const managed = { stateDirectory: join(dirname(path), STATE_DIRECTORY_NAME), ...options.managed };
-  const { added } = await discoverSources(before.sources ?? [], { ...options, managed });
-  if (!added.length) return [];
+  const { sources, added } = await discoverSources(before.sources ?? [], { ...options, managed });
+  const retained = new Set(sources.map((s) => s.id));
+  const retired = new Set((before.sources ?? []).filter((s) => !retained.has(s.id)).map((s) => JSON.stringify(s)));
+  if (!added.length && !retired.size) return [];
   // Discovery may wait on the network, so merge into the latest file instead of the snapshot.
   const config = JSON.parse(await readFile(path, 'utf8'));
   const ids = new Set(added.map((s) => s.id));
-  config.sources = [...(config.sources ?? []).filter((s) => !ids.has(s.id)), ...added];
+  // A manual edit during discovery also protects a former duplicate from removal.
+  config.sources = [...(config.sources ?? []).filter((s) => !ids.has(s.id) && !retired.has(JSON.stringify(s))), ...added];
   const temporary = `${path}.${randomUUID()}.tmp`;
   await writeFile(temporary, JSON.stringify(config, null, 2) + '\n', { mode: 0o600 });
   await rename(temporary, path);

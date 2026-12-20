@@ -1,6 +1,6 @@
 import { RelaySession, inputItems, sendInputItems } from '../server.mjs';
 import { RpcError } from '../tmux.mjs';
-import { RpcPeer, localEndpoint } from './rpc.mjs';
+import { CmuxRelayPeer, cmuxPollDelay } from './cmux-peer.mjs';
 import { scopeResult, scoped, targetParams } from './ids.mjs';
 import { randomUUID } from 'node:crypto';
 import { realpath, unlink } from 'node:fs/promises';
@@ -153,8 +153,7 @@ export class HubSession extends RelaySession {
       void session.process(JSON.stringify({ protocolVersion: 1, deviceId: 'hub' }));
       client = { call: (method, params) => session.dispatch(method, params), tick: () => session.tick(), close: () => session.dispose() };
     } else if (c.type === 'cmux') {
-      client = new RpcPeer({ url: localEndpoint(c.url), token: c.token, protocols: ['cmuxremote.v1'],
-        hello: { protocolVersion: 1, appVersion: 'panecast-hub/0.1', deviceId: c.device_id } });
+      client = new CmuxRelayPeer(c);
       client.onMessage((frame) => this.forward(id, frame));
     } else throw new RpcError('invalid_source', 'Codex 会话请从连接源页面打开');
     this.clients.set(id, client); return client;
@@ -182,6 +181,11 @@ export class HubSession extends RelaySession {
         else await this.client(source.config.id).call('workspace.list', {});
         source.status = 'online'; delete source.error;
       } catch (error) {
+        // A rate-limit response still confirms that classic cmux is running.
+        if (source.config.type === 'cmux' && cmuxPollDelay(error) !== null) {
+          source.status = 'online'; delete source.error;
+          return this.registry.info(source);
+        }
         source.status = 'offline'; source.error = source.config.type === 'codex'
           ? '未连接到 Codex 服务，请检查 Codex 是否已安装或桌面桥接是否启动'
           : (source.config.type === 'cmux' && cmuxProblem(error)) || error?.message || '无法连接，请检查终端是否在运行';

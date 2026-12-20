@@ -8,7 +8,7 @@ import { ShareStore, sharesFile, shareTerminalCommand, shareTitle } from './shar
 import { ShareTasks } from './share-tasks.mjs';
 import { ShareFileLinks } from './share-files.mjs';
 import { ShareViewports } from './share-viewport.mjs';
-import { RpcPeer, localEndpoint } from './rpc.mjs';
+import { CmuxRelayPeer } from './cmux-peer.mjs';
 import { scoped, scopeResult } from './ids.mjs';
 import { WeixinRuntime } from '../weixin/runtime.mjs';
 import { SupervisorRuntime } from './supervisor.mjs';
@@ -71,7 +71,7 @@ export async function createHub(config, options = {}) {
           const peer = { call: (method, params) => registry.backend(c.id).dispatch(method, params) };
           void alerts.pollSource(c.id, peer, (frame) => forward(c.id, frame)).catch(() => {});
         } else if (c.type === 'cmux' && !monitors.has(c.id)) {
-          const peer = new RpcPeer({ url: localEndpoint(c.url), token: c.token, protocols: ['cmuxremote.v1'], hello: { protocolVersion: 1, appVersion: 'panecast-hub/0.1', deviceId: c.device_id } });
+          const peer = new CmuxRelayPeer(c);
           peer.sourceConfig = c; monitors.set(c.id, peer);
           peer.onMessage((frame) => { void forward(c.id, frame).catch(() => {}); void alerts.receive(c.id, frame, peer).catch(() => {}); });
           void peer.connect().then(async () => {

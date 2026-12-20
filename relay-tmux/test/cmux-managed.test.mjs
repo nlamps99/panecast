@@ -145,6 +145,31 @@ test('a relay registered through LAN pairing serves the official app; other apps
   assert.deepEqual(sources[0], lan, 'the installed relay is untouched');
 });
 
+test('discovery repairs a classic bundle previously mistaken for a cmux 2 app', async (t) => {
+  const root = await directory(t);
+  const path = join(root, 'hub-relay.json');
+  const classicBinary = join(root, 'cmux.app', 'Contents', 'Resources', 'bin', 'cmux');
+  const relay = await fakeRelay(t, root);
+  const options = { home: root, lanHost: null, tmux: () => false, cmuxTui: async () => null,
+    managed: { binary: relay.binary, installations: async () => [{ ...STABLE, classicBinary }] } };
+  const wrong = { id: 'cmux', type: 'cmux-tui', managed: true, cmux_version: 2, variant: 'stable', binary: classicBinary };
+  await writeFile(path, JSON.stringify({ sources: [wrong] }));
+  assert.deepEqual(await discoverInto(path, options), ['cmux']);
+  const [repaired] = JSON.parse(await readFile(path, 'utf8')).sources;
+  assert.equal(repaired.id, 'cmux');
+  assert.equal(repaired.type, 'cmux');
+  assert.equal(repaired.variant, 'stable');
+  assert.deepEqual(await discoverInto(path, options), []);
+
+  // Older installs have their own Swift relay and acquired an extra cmux-2.
+  const existing = { id: 'cmux', type: 'cmux', url: 'ws://127.0.0.1:4399/v1/ws', device_id: 'hub', token: 'x' };
+  const manual = { ...wrong, id: 'manual', managed: false };
+  const other = { ...wrong, id: 'other', binary: join(root, 'other', 'cmux') };
+  await writeFile(path, JSON.stringify({ sources: [existing, { ...wrong, id: 'cmux-2' }, manual, other] }));
+  await discoverInto(path, { ...options, managed: { ...options.managed, binary: null } });
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')).sources, [existing, manual, other]);
+});
+
 test('no relay is provisioned without cmux, without a binary, or when the relay cannot issue a credential', async (t) => {
   const root = await directory(t);
   const relay = await fakeRelay(t, root);

@@ -186,14 +186,15 @@ async function readAppBundle(path, { home = homedir(), tmpDirectory = '/tmp' } =
   if (await executable(cmuxBin)) {
     const version = await value('CFBundleShortVersionString').catch(() => '');
     const major = Number.parseInt(String(version).split('.')[0] ?? '', 10);
-    const isNext = (Number.isFinite(major) && major >= 2)
-      || await exists(join(binDir, 'cmux-tui'))
-      || await exists(join(binDir, 'acpmux'));
+    // Classic 0.65.2 also ships a standalone cmux-tui. Its app still speaks
+    // the classic socket protocol and has no cmux-app daemon session.
+    const isNext = Number.isFinite(major) ? major >= 2 : await exists(join(binDir, 'acpmux'));
     if (isNext) {
       const bundledTag = await value('LSEnvironment.CMUX_TAG').catch(() => value('CMUXBuildTag')).catch(() => null);
       const next = cmuxNextIdentity({ bundleId: id, bundledTag, home, tmpDirectory, binary: cmuxBin });
       if (next) return { id, name, next };
     }
+    if (Number.isFinite(major) && major < 2) return { id, name, classicBinary: cmuxBin };
   }
   return { id, name };
 }
@@ -206,22 +207,19 @@ async function readAppBundle(path, { home = homedir(), tmpDirectory = '/tmp' } =
 export async function cmuxInstallations({ home = homedir(), tmpDirectory = '/tmp',
   applicationDirectories = ['/Applications', join(home, 'Applications')], readBundle = readAppBundle } = {}) {
   const found = new Map();
-  const add = (variant, name = '', next = undefined) => {
+  const add = (variant, { name = '', next, classicBinary } = {}) => {
     if (!isCmuxVariant(variant)) return;
-    const current = found.get(variant);
-    if (!current) {
-      found.set(variant, next ? { variant, name, next } : { variant, name });
-      return;
-    }
-    const mergedName = current.name || name;
-    const mergedNext = current.next ?? next;
-    found.set(variant, mergedNext ? { variant, name: mergedName, next: mergedNext } : { variant, name: mergedName });
+    const entry = found.get(variant) ?? { variant, name };
+    entry.name ||= name;
+    if (next) entry.next ??= next;
+    if (classicBinary) entry.classicBinary ??= classicBinary;
+    found.set(variant, entry);
   };
   for (const directory of applicationDirectories) {
     for (const entry of (await readdir(directory).catch(() => [])).filter((n) => /^cmux\b.*\.app$/i.test(n)).sort()) {
       const bundle = await readBundle(join(directory, entry), { home, tmpDirectory }).catch(() => null);
       const variant = variantFromBundleId(bundle?.id);
-      if (variant) add(variant, bundle.name, bundle.next);
+      if (variant) add(variant, bundle);
     }
   }
   for (const name of await readdir(tmpDirectory).catch(() => [])) {

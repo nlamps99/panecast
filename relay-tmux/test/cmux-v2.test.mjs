@@ -67,7 +67,11 @@ test('cmux 2.0 app bundles are auto-detected and upgraded in place without break
   const v2App = join(apps, 'cmux.app');
   const dr2App = join(apps, 'cmux DR2.app');
   await mkdir(join(v2App, 'Contents', 'Resources', 'bin'), { recursive: true });
-  await mkdir(join(dr2App, 'Contents'), { recursive: true });
+  const classicBin = join(dr2App, 'Contents', 'Resources', 'bin');
+  await mkdir(classicBin, { recursive: true });
+  for (const name of ['cmux', 'cmux-tui']) {
+    await writeFile(join(classicBin, name), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  }
   await writeFile(join(v2App, 'Contents', 'Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -85,7 +89,7 @@ test('cmux 2.0 app bundles are auto-detected and upgraded in place without break
 <plist version="1.0"><dict>
   <key>CFBundleIdentifier</key><string>com.cmuxterm.app.debug.dr2.selfhost</string>
   <key>CFBundleDisplayName</key><string>cmux DR2</string>
-  <key>CFBundleShortVersionString</key><string>0.65.0</string>
+  <key>CFBundleShortVersionString</key><string>0.65.2</string>
 </dict></plist>`);
 
   const installs = await cmuxInstallations({ home: root, tmpDirectory: join(root, 'tmp'), applicationDirectories: [apps] });
@@ -94,7 +98,8 @@ test('cmux 2.0 app bundles are auto-detected and upgraded in place without break
   assert.equal(installs[0].next?.session, 'cmux-app');
   assert.equal(installs[0].next?.binary, cmuxBin);
   assert.equal(installs[1].variant, 'dev-dr2-selfhost');
-  assert.equal(installs[1].next, undefined);
+  assert.equal(installs[1].next, undefined, '0.65.2 also ships cmux-tui but uses the classic socket');
+  assert.equal(installs[1].classicBinary, join(classicBin, 'cmux'));
 
   // Existing classic managed `cmux` source upgrades in-place to `cmux-tui` v2 while keeping id='cmux'.
   const legacyStable = {
