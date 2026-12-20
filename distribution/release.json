@@ -4,8 +4,8 @@
   "mac": {
     "date": "2026-12-20",
     "notes": [
-      "修复 cmux 2.0 在手机上看不到 Chief 总管和 Chief 派出的子代理对话内容的问题",
-      "自动显示 Chief 对话标题与子代理真实任务标题，子代理汇报在对话和纯净视图中折叠显示",
+      "支持 cmux 2.0 终端行内图形（Kitty 图形协议）：终端里渲染的图片自动同步到手机终端视图原位显示，随画面滚动保持对齐",
+      "支持 Chief 总管和 cmux 2.0 原生 Agent 对话中的图片附件与本地图片路径，在对话视图和终端视图均可直接查看",
       "安装完成后运行 panecast restart 即可生效，保留原有配对和经典版 cmux 连接"
     ]
   },
@@ -31,6 +31,18 @@
     "darwin-x64": "efcc2b0db6f94bf53eddb038fe2b370277a042bd29e4f19b8f8e23598795b819"
   },
   "history": [
+    {
+      "platform": "macOS CLI",
+      "version": "0.1.17",
+      "file": "panecast-cli-0.1.17.tgz",
+      "sha256": "4be2b5dabf58dfb548efedb6c0f7ade14f1c70dc343d568bddbd7069fae24556",
+      "date": "2026-12-20",
+      "notes": [
+        "修复 cmux 2.0 在手机上看不到 Chief 总管和 Chief 派出的子代理对话内容的问题",
+        "自动显示 Chief 对话标题与子代理真实任务标题，子代理汇报在对话和纯净视图中折叠显示",
+        "安装完成后运行 panecast restart 即可生效，保留原有配对和经典版 cmux 连接"
+      ]
+    },
     {
       "platform": "macOS CLI",
       "version": "0.1.16",
