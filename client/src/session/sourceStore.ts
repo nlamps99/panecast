@@ -155,7 +155,13 @@ export class SourceStore {
       const page = await this.channel.call<{ threads: AgentThread[]; next_cursor: string | null }>('agent.threads', { source_id: sourceId, ...(more ? { cursor: threadCursor } : {}) }, 25_000);
       if (token !== this.generation) return;
       const threads = (Array.isArray(page.threads) ? page.threads : []).map(agentThread).filter((thread): thread is AgentThread => thread !== null);
-      this.update({ threads: more ? unique([...this.state.threads, ...threads]) : unique([...threads, ...(this.options.cache?.threads(sourceId) ?? [])]), threadCursor: page.next_cursor });
+      if (!more && !page.next_cursor && this.options.cache) {
+        const liveIds = new Set(threads.map((t) => t.id));
+        for (const stale of this.options.cache.threads(sourceId)) {
+          if (!liveIds.has(stale.id)) void this.options.cache.forgetThread(sourceId, stale.id);
+        }
+      }
+      this.update({ threads: more ? unique([...this.state.threads, ...threads]) : threads, threadCursor: page.next_cursor });
     } catch (error) { if (token === this.generation) this.update({ error: describeError(error) }); }
     finally { if (token === this.generation) this.update({ loading: false }); }
   }
@@ -337,6 +343,12 @@ export class SourceStore {
     const inputId = (method === 'agent.send' || method === 'agent.steer') && typeof params.text === 'string' ? newAgentMessageId() : null;
     this.update({ busy: true, error: null, ...(inputId ? { submissions: [...this.state.submissions.slice(-19), { id: inputId, text: params.text as string, mode: method === 'agent.steer' ? 'steer' as const : 'start' as const, status: 'sending' as const }] } : {}) });
     try {
+      if ((method === 'agent.send' || method === 'agent.steer') && this.state.thread?.live === false && this.state.thread.writerState !== 'other_process') {
+        const resumed = await this.channel.call<{ thread?: AgentThread }>('agent.resume', { source_id: this.state.sourceId, thread_id: this.state.thread.id }, 25_000);
+        if (token !== this.generation) return false;
+        const nextThread = resumed.thread ? agentThread(resumed.thread) : null;
+        this.update({ thread: nextThread ?? (this.state.thread ? { ...this.state.thread, live: true, writerState: undefined } : null) });
+      }
       const result = await this.channel.call<{ thread?: AgentThread; turn?: AgentTurn; turnId?: string; delivery?: { state: string; mode: 'start' | 'steer'; client_message_id: string; turn_id?: string } }>(method, { source_id: this.state.sourceId, thread_id: this.state.thread?.id, ...params, ...(inputId ? { client_message_id: inputId } : {}) }, 25_000);
       if (token !== this.generation) return false;
       if (inputId) {

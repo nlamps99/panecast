@@ -143,8 +143,10 @@ function Conversation({ source, store, connected }: { source: SourceInfo; store:
   const [lightbox, setLightbox] = useState<LightboxTarget | null>(null);
   const [expandedTools, setExpandedTools] = useState<ReadonlySet<string>>(() => new Set());
   const active = state.activeTurnId;
+  const occupiedElsewhere = state.thread?.writerState === 'other_process';
   const liveControl = source.capabilities.control && state.thread?.live !== false;
-  const canControl = connected && source.status === 'online' && liveControl && state.threadVerified && !state.busy && !state.loading;
+  const canManage = connected && source.status === 'online' && source.capabilities.control && !occupiedElsewhere && state.threadVerified && !state.busy && !state.loading;
+  const canControl = canManage && liveControl;
   const rows = useMemo(() => agentTimeline(state.turns, expandedTools, active).reverse(), [state.turns, expandedTools, active]);
   const workspacesState = useStore(machine.workspaces);
   const sessionState = useStore(machine.session);
@@ -177,8 +179,8 @@ function Conversation({ source, store, connected }: { source: SourceInfo; store:
       {state.fromCache ? <Text style={styles.meta}>{state.loading && connected ? '已显示本机历史，正在更新最新消息…' : '当前显示本机历史'}</Text> : null}
       <View style={styles.row}>
         <Button label="刷新会话" onPress={() => void store.readThread()} disabled={!connected} />
-        {source.capabilities.control ? <Button label="重命名" disabled={!canControl} onPress={() => setRenameOpen(true)} /> : null}
-        {source.capabilities.control ? <Button label="归档" disabled={!canControl} onPress={() => setArchiveOpen(true)} /> : null}
+        {source.capabilities.control ? <Button label="重命名" disabled={!canManage} onPress={() => setRenameOpen(true)} /> : null}
+        {source.capabilities.control ? <Button label="归档" disabled={!canManage} onPress={() => setArchiveOpen(true)} /> : null}
         {active && source.capabilities.control ? <Button label="停止" disabled={!canControl} onPress={() => void store.action('agent.interrupt', { turn_id: active })} /> : null}
       </View>
       <FlatList
@@ -216,9 +218,22 @@ function Conversation({ source, store, connected }: { source: SourceInfo; store:
       {state.submissions.length ? <Text style={styles.delivery} accessibilityLiveRegion="polite">{state.submissions.at(-1)?.status === 'accepted'
         ? state.submissions.at(-1)?.mode === 'steer' ? '已送达 Codex；追加内容会在当前步骤结束后处理' : '已送达 Codex，正在等待回复'
         : state.submissions.at(-1)?.status === 'unknown' ? '发送结果未确认，草稿已保留，请先刷新检查' : '正在发送到 Codex…'}</Text> : null}
-      {liveControl ? <View style={styles.composer}>
+      {!liveControl && source.capabilities.control ? <View style={styles.resume}>
+        <Text style={styles.help}>{occupiedElsewhere
+          ? '这条对话仍由原 Codex 终端或服务打开，即使任务已完成也可能被占用。可以去原终端操作；关闭原会话后可重试，也可以从历史新建一条对话。'
+          : '可直接发消息继续这条对话，或基于它的历史开始一条新对话。'}</Text>
+        <View style={styles.row}>
+          {state.thread?.originalTerminal ? <Button label="去原终端继续" disabled={!connected} onPress={() => {
+            const terminal = store.getState().thread?.originalTerminal;
+            if (terminal) openSurface(machine, terminal.workspaceId, terminal.surfaceId);
+          }} /> : null}
+          <Button label={state.busy ? '正在连接…' : occupiedElsewhere ? '重试继续对话' : '继续对话'} disabled={!connected || !state.threadVerified || state.busy || state.loading} onPress={() => void store.action('agent.resume')} />
+          <Button label="从历史新建" disabled={!connected || !state.threadVerified || state.busy || state.loading} onPress={() => void store.action('agent.fork')} />
+        </View>
+      </View> : !source.capabilities.control ? <Text style={styles.help}>当前来源只读。请切换到已授权操作的 Codex 桌面来源来继续或新建对话。</Text> : null}
+      {source.capabilities.control && !occupiedElsewhere ? <View style={styles.composer}>
         <TextInput ref={inputRef} multiline defaultValue="" onChangeText={(value) => { draftRef.current = value; setDraft(value); }} placeholder={active ? '追加指令…' : '给 Codex 发消息…'} placeholderTextColor={colors.muted} style={styles.input} accessibilityLabel="Codex 消息" />
-        <Button label={state.busy ? '发送中…' : active ? '追加' : '发送'} disabled={!canControl || !draft.trim()} onPress={() => {
+        <Button label={state.busy ? '发送中…' : active ? '追加' : '发送'} disabled={!canManage || !draft.trim()} onPress={() => {
           const sent = draft;
           followInput.current = true;
           if (followTimer.current) clearTimeout(followTimer.current);
@@ -228,22 +243,10 @@ function Conversation({ source, store, connected }: { source: SourceInfo; store:
             followTimer.current = setTimeout(() => { followInput.current = false; }, 300);
           });
         }} />
-      </View> : source.capabilities.control ? <View style={styles.resume}>
-        <Text style={styles.help}>{state.thread?.writerState === 'other_process'
-          ? '这条对话仍由原 Codex 终端或服务打开，即使任务已完成也可能被占用。可以去原终端操作；关闭原会话后可重试，也可以从历史新建一条对话。'
-          : '继续这条已保存的对话，或基于它的历史开始一条新对话。'}</Text>
-        <View style={styles.row}>
-          {state.thread?.originalTerminal ? <Button label="去原终端继续" disabled={!connected} onPress={() => {
-            const terminal = store.getState().thread?.originalTerminal;
-            if (terminal) openSurface(machine, terminal.workspaceId, terminal.surfaceId);
-          }} /> : null}
-          <Button label={state.busy ? '正在连接…' : state.thread?.writerState === 'other_process' ? '重试继续对话' : '继续对话'} disabled={!connected || !state.threadVerified || state.busy || state.loading} onPress={() => void store.action('agent.resume')} />
-          <Button label="从历史新建" disabled={!connected || !state.threadVerified || state.busy || state.loading} onPress={() => void store.action('agent.fork')} />
-        </View>
-      </View> : <Text style={styles.help}>当前来源只读。请切换到已授权操作的 Codex 桌面来源来继续或新建对话。</Text>}
+      </View> : null}
       {renameOpen ? <NameDialog visible title="重命名会话" initialValue={state.thread?.name} confirmLabel="保存" onCancel={() => setRenameOpen(false)} onSubmit={(name) => { setRenameOpen(false); void store.action('agent.rename', { name }); }} /> : null}
       <DialogModal visible={archiveOpen} placement="bottom" onDismiss={() => setArchiveOpen(false)}>
-        <View style={styles.card}><Text style={styles.cardTitle}>归档这个会话？</Text><Text style={styles.help}>归档后可以在电脑上的 Codex 历史中找回。</Text><View style={styles.row}><Button label="取消" onPress={() => setArchiveOpen(false)} /><Button label="归档" disabled={!canControl} onPress={() => { setArchiveOpen(false); void store.action('agent.archive'); }} /></View></View>
+        <View style={styles.card}><Text style={styles.cardTitle}>归档这个会话？</Text><Text style={styles.help}>归档后可以在电脑上的 Codex 历史中找回。</Text><View style={styles.row}><Button label="取消" onPress={() => setArchiveOpen(false)} /><Button label="归档" disabled={!canManage} onPress={() => { setArchiveOpen(false); void store.action('agent.archive'); }} /></View></View>
       </DialogModal>
       <ImageLightboxModal
         request={lightbox}

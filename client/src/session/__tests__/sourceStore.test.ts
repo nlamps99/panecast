@@ -142,3 +142,39 @@ test('stops the thread streams it opened when it goes away, the connection stayi
   store.dispose();
   expect(channel.requests.filter((r) => r.method === 'agent.unsubscribe').map((r) => r.params)).toEqual([{ source_id: 'codex', thread_id: 'thread' }]);
 });
+
+test('sending directly to an unloaded saved conversation auto-resumes before sending and prunes stale cached threads on refresh', async () => {
+  const channel = new Channel();
+  let live = false;
+  const handler = channel.handler;
+  channel.handler = (method, params) => {
+    if (method === 'agent.read') return { thread: { id: 'thread', name: 'Saved', cwd: '/project', live }, turns: [], next_cursor: null };
+    if (method === 'agent.resume') { live = true; return { thread: { id: 'thread', name: 'Saved', cwd: '/project', live: true } }; }
+    if (method === 'agent.send') return { turnId: 'turn-new', delivery: { state: 'accepted', mode: 'start', client_message_id: params.client_message_id, turn_id: 'turn-new' } };
+    return handler(method, params);
+  };
+  const forgotten: string[] = [];
+  const fakeCache = {
+    ready: Promise.resolve(),
+    sources: [],
+    threads: () => [{ id: 'thread', name: 'Saved', cwd: '/project' }, { id: 'archived-old', name: 'Archived', cwd: '/project' }],
+    peek: () => undefined,
+    get: async () => undefined,
+    save: () => {},
+    flush: async () => {},
+    rememberSources: () => {},
+    forgetSource: async () => {},
+    forgetThread: async (_s: string, t: string) => { forgotten.push(t); },
+  } as unknown as NonNullable<ConstructorParameters<typeof SourceStore>[1]>['cache'];
+  const store = new SourceStore(channel, { cache: fakeCache });
+  await store.refresh();
+  await store.selectSource('codex');
+  expect(store.getState().threads.map((t) => t.id)).toEqual(['thread']);
+  expect(forgotten).toEqual(['archived-old']);
+  await store.openThread('thread');
+  expect(store.getState().thread?.live).toBe(false);
+  expect(await store.action('agent.send', { text: '直接继续聊' })).toBe(true);
+  expect(channel.requests.filter((r) => r.method === 'agent.resume' || r.method === 'agent.send').map((r) => r.method)).toEqual(['agent.resume', 'agent.send']);
+  expect(store.getState().thread?.live).toBe(true);
+  store.dispose();
+});

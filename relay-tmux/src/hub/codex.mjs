@@ -316,9 +316,9 @@ export class CodexSource {
       this.subscribed.add(result.thread.id);
       return { thread: this.thread(result.thread, true) };
     }
-    if (!(await this.loaded(peer)).has(threadId)) throw new RpcError('thread_not_attached', '这里只读到了历史记录；请先在连接的桌面服务中打开这个会话，再刷新');
     if (method === 'agent.rename') return peer.call('thread/name/set', { threadId, name: text(p.name, 300) });
     if (method === 'agent.archive') return peer.call('thread/archive', { threadId });
+    if (!(await this.loaded(peer)).has(threadId)) throw new RpcError('thread_not_attached', '这里只读到了历史记录；请先在连接的桌面服务中打开这个会话，再刷新');
     if (method === 'agent.interrupt') return peer.call('turn/interrupt', { threadId, turnId: text(p.turn_id, 200) });
     if (!this.subscribed.has(threadId)) {
       await this.resume(peer, threadId);
