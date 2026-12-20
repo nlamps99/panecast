@@ -5,6 +5,7 @@ import net from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { basename, delimiter, dirname, isAbsolute, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isImageFilePath, materializeTerminalGraphic, normalizeConversationImages } from './hub/conversation-images.mjs';
 import { TerminalConversationReader, summaryItems } from './hub/terminal-conversation.mjs';
 import { RpcError, project } from './tmux.mjs';
 
@@ -24,6 +25,90 @@ const MUX_SESSION = /^[0-9a-fA-F-]{8,128}$/;
 const MAX_CAPTURE_LINES = 10_000;
 const GROUPS_CACHE_TTL_MS = 1500;
 const CHATS_CACHE_TTL_MS = 3000;
+const GRAPHICS_IDLE_TTL_MS = 30_000;
+const GRAPHICS_FIRST_SNAPSHOT_MS = 250;
+const GRAPHICS_MAX_BUFFER_BYTES = 32 * 1024 * 1024;
+const CHAT_INLINE_IMAGE_ROWS = 8;
+
+function rawImageDescriptor(candidate) {
+  if (!candidate || typeof candidate !== 'object') return null;
+  const type = typeof candidate.type === 'string' ? candidate.type.toLowerCase() : '';
+  const mime = candidate.mime_type ?? candidate.media_type ?? candidate.mimeType ?? candidate.source?.media_type ?? 'image/png';
+  const isImageMime = typeof mime === 'string' && mime.toLowerCase().startsWith('image/');
+  for (const key of ['path', 'file_path', 'filePath']) {
+    const val = candidate[key];
+    if (typeof val === 'string' && isImageFilePath(val.trim())) return { path: val.trim(), ...(isImageMime ? { mime_type: mime } : {}) };
+  }
+  const urlVal = candidate.url ?? candidate.uri ?? candidate.image_url?.url ?? candidate.source?.url;
+  if (typeof urlVal === 'string') {
+    const trimmed = urlVal.trim();
+    if (/^data:image\//i.test(trimmed)) return { dataUrl: trimmed };
+    if (/^file:\/\//i.test(trimmed)) {
+      try {
+        const localPath = fileURLToPath(trimmed);
+        if (isImageFilePath(localPath)) return { path: localPath, ...(isImageMime ? { mime_type: mime } : {}) };
+      } catch {}
+    } else if (isImageFilePath(trimmed) && (trimmed.startsWith('/') || trimmed.startsWith('~/'))) {
+      return { path: trimmed, ...(isImageMime ? { mime_type: mime } : {}) };
+    }
+  }
+  if (typeof candidate.dataUrl === 'string' && /^data:image\//i.test(candidate.dataUrl)) {
+    return { dataUrl: candidate.dataUrl };
+  }
+  const b64 = candidate.data_base64 ?? candidate.base64 ?? candidate.source?.data
+    ?? ((type === 'image' || type === 'input_image' || isImageMime) && typeof candidate.data === 'string' ? candidate.data : null);
+  if (typeof b64 === 'string' && b64.trim()) {
+    if (/^data:image\//i.test(b64.trim())) return { dataUrl: b64.trim() };
+    return { base64: b64.replace(/\s+/g, ''), mime_type: isImageMime ? mime : 'image/png' };
+  }
+  return null;
+}
+
+function extractChatImages(source) {
+  if (!source || typeof source !== 'object') return [];
+  const raw = [];
+  const direct = rawImageDescriptor(source);
+  if (direct) raw.push(direct);
+  for (const field of ['images', 'attachments', 'parts', 'content']) {
+    const val = source[field];
+    if (Array.isArray(val)) {
+      for (const entry of val) {
+        const desc = rawImageDescriptor(entry);
+        if (desc) raw.push(desc);
+      }
+    } else if (val && typeof val === 'object') {
+      const desc = rawImageDescriptor(val);
+      if (desc) raw.push(desc);
+    }
+  }
+  return normalizeConversationImages(raw);
+}
+
+function extractLocalImagesFromText(text, existing = []) {
+  const raw = [...existing];
+  if (typeof text === 'string' && text) {
+    const md = /!\[[^\]]*\]\(\s*(?:<([^>\n]+)>|([^)\s]+))(?:\s+["'][^"']*["'])?\s*\)/g;
+    let m;
+    while ((m = md.exec(text)) !== null) {
+      const target = (m[1] ?? m[2] ?? '').trim();
+      if (/^data:image\//i.test(target)) raw.push({ dataUrl: target });
+      else if (/^file:\/\//i.test(target)) {
+        try { const p = fileURLToPath(target); if (isImageFilePath(p)) raw.push({ path: p }); } catch {}
+      } else if ((target.startsWith('/') || target.startsWith('~/')) && isImageFilePath(target)) {
+        raw.push({ path: target });
+      }
+    }
+    const quoted = /(['"`])((?:\/|~\/)[^'"`\r\n]{1,512}?\.(?:png|jpe?g|gif|webp|heic|heif|bmp|ico|avif))\1/gi;
+    while ((m = quoted.exec(text)) !== null) {
+      if (isImageFilePath(m[2])) raw.push({ path: m[2] });
+    }
+    const bare = /(?:^|[\s(：:])((?:\/|~\/)[^\s'"`()[\]{}<>|,;，。；！？]{1,512}?\.(?:png|jpe?g|gif|webp|heic|heif|bmp|ico|avif))(?=$|[\s)'"`.,;，。；！？])/gi;
+    while ((m = bare.exec(text)) !== null) {
+      if (isImageFilePath(m[1])) raw.push({ path: m[1] });
+    }
+  }
+  return normalizeConversationImages(raw);
+}
 
 function cleanChatTitle(raw) {
   if (typeof raw !== 'string') return '';
@@ -49,7 +134,8 @@ function parseChiefMessages(raw) {
   const messages = Array.isArray(raw) ? raw : Array.isArray(raw?.items) ? raw.items : [];
   const items = messages.flatMap((m, idx) => {
     const text = messageBody(m);
-    if (!text) return [];
+    const images = extractChatImages(m);
+    if (!text && !images.length) return [];
     const seq = Number.isFinite(Number(m?.seq)) ? Number(m.seq) : idx + 1;
     const itemId = String(m?.id ?? `chief:${seq}`);
     const clientMsgId = String(m?.client_msg_id ?? '');
@@ -67,6 +153,7 @@ function parseChiefMessages(raw) {
         command: `${sender} 汇报`,
         aggregatedOutput: cleaned,
         text: cleaned,
+        ...(images.length ? { images } : {}),
         status: 'completed',
         sequence: seq,
         updatedSequence: seq,
@@ -74,8 +161,23 @@ function parseChiefMessages(raw) {
     }
     const isUser = String(m?.author ?? '').startsWith('user') || m?.author === 'me';
     return [isUser
-      ? { id: itemId, type: 'userMessage', content: [{ type: 'text', text }], sequence: seq, updatedSequence: seq }
-      : { id: itemId, type: 'agentMessage', text, phase: 'final', sequence: seq, updatedSequence: seq }];
+      ? {
+          id: itemId,
+          type: 'userMessage',
+          content: text ? [{ type: 'text', text }] : [],
+          ...(images.length ? { images } : {}),
+          sequence: seq,
+          updatedSequence: seq,
+        }
+      : {
+          id: itemId,
+          type: 'agentMessage',
+          text,
+          ...(images.length ? { images } : {}),
+          phase: 'final',
+          sequence: seq,
+          updatedSequence: seq,
+        }];
   });
   return { messages, items };
 }
@@ -84,17 +186,19 @@ function parseSettledView(raw, sessionId) {
   if (!raw || typeof raw !== 'object') return { items: [], active: false };
   const items = [];
   let seq = 0;
-  const openerText = String(
-    raw.turnOpener?.msg?._meta?._acpmuxMessage?.message?.text
-    ?? raw.turnOpener?.msg?.text
-    ?? '',
-  ).trim();
-  if (openerText) {
+  const openerSource = raw.turnOpener?.msg?._meta?._acpmuxMessage?.message ?? raw.turnOpener?.msg ?? null;
+  const openerText = String(openerSource?.text ?? '').trim();
+  const openerImages = extractChatImages(openerSource);
+  if (openerText || openerImages.length) {
     seq = Number.isFinite(Number(raw.turnOpener?.seq)) ? Number(raw.turnOpener.seq) : 1;
+    const cleanedOpener = openerText
+      ? (cleanChatTitle(openerText) === openerText ? openerText : openerText.replace(/^From another agent\s*\([^)]*\),?\s*not the person:\s*/i, ''))
+      : '';
     items.push({
       id: `${sessionId}:opener:${seq}`,
       type: 'userMessage',
-      content: [{ type: 'text', text: cleanChatTitle(openerText) === openerText ? openerText : openerText.replace(/^From another agent\s*\([^)]*\),?\s*not the person:\s*/i, '') }],
+      content: cleanedOpener ? [{ type: 'text', text: cleanedOpener }] : [],
+      ...(openerImages.length ? { images: openerImages } : {}),
       sequence: seq,
       updatedSequence: seq,
     });
@@ -106,22 +210,27 @@ function parseSettledView(raw, sessionId) {
     if (rec?.kind === 'tool_call') {
       const update = rec?.msg?.params?.update ?? {};
       const toolName = String(update.title ?? update.tool ?? update.name ?? 'tool');
+      const toolImages = extractChatImages(update);
       items.push({
         id: String(update.toolCallId ?? `${sessionId}:tool:${rSeq}`),
         type: 'toolExecution',
         tool: toolName,
         command: toolName,
         text: '',
+        ...(toolImages.length ? { images: toolImages } : {}),
         status: 'completed',
         sequence: rSeq,
         updatedSequence: rSeq,
       });
     } else if (rec?.kind === 'agent_message_chunk') {
-      const chunk = rec?.msg?.params?.update?.content?.text;
-      if (typeof chunk === 'string' && chunk) {
+      const content = rec?.msg?.params?.update?.content;
+      const chunk = content?.text;
+      const chunkImages = extractChatImages({ content });
+      if ((typeof chunk === 'string' && chunk) || chunkImages.length) {
         const seg = String(rec?.msg?.params?._meta?.acpmux?.segment ?? 'default');
-        const prev = chunksBySegment.get(seg) ?? { text: '', seq: rSeq, endSeq: rSeq };
-        prev.text += chunk;
+        const prev = chunksBySegment.get(seg) ?? { text: '', images: [], seq: rSeq, endSeq: rSeq };
+        if (typeof chunk === 'string' && chunk) prev.text += chunk;
+        if (chunkImages.length) prev.images.push(...chunkImages);
         prev.endSeq = rSeq;
         chunksBySegment.set(seg, prev);
       }
@@ -129,11 +238,13 @@ function parseSettledView(raw, sessionId) {
   }
   for (const [seg, entry] of chunksBySegment) {
     const trimmed = entry.text.trim();
-    if (trimmed) {
+    const images = normalizeConversationImages(entry.images);
+    if (trimmed || images.length) {
       items.push({
         id: `${sessionId}:msg:${seg}`,
         type: 'agentMessage',
         text: trimmed,
+        ...(images.length ? { images } : {}),
         phase: 'final',
         sequence: entry.seq,
         updatedSequence: entry.endSeq,
@@ -261,6 +372,7 @@ export class CmuxTuiBackend {
     appSocket = null,
     home = homedir(),
     styledHistory = undefined,
+    graphicsAttach = undefined,
     execute = invoke,
     spawnAttach = spawn,
     controlCall = callCmuxControlSocket,
@@ -270,6 +382,7 @@ export class CmuxTuiBackend {
     Object.assign(this, { binary, session, cmuxVersion, bundleId, bundledTag, appSocket, home, execute, spawnAttach, controlCall });
     this.childEnv = buildCmuxEnv({ bundleId, bundledTag, appSocket });
     this.useStyledHistory = styledHistory ?? (Number(cmuxVersion) >= 2);
+    this.useGraphicsAttach = graphicsAttach ?? (Number(cmuxVersion) >= 2 && (spawnAttach !== spawn || execute === invoke));
     this.styledHistorySupported = undefined;
     this.groupsUnsupported = false;
     this.groupsCache = null;
@@ -278,6 +391,7 @@ export class CmuxTuiBackend {
     this.conversationReader = null;
     this.screens = new Map();
     this.viewportLeases = new Map();
+    this.graphicsWatchers = new Map();
   }
 
   parseCliOutcome(code, stdout, stderr) {
@@ -748,20 +862,38 @@ export class CmuxTuiBackend {
       const itemId = `${chat.session_id}:${seq}`;
       const role = String(entry?.role ?? '');
       const text = String(entry?.text ?? '').trim();
-      if (role === 'user' && text) {
-        return [{ id: itemId, type: 'userMessage', content: [{ type: 'text', text }], sequence: seq, updatedSequence: seq }];
+      const images = extractChatImages(entry);
+      if (role === 'user' && (text || images.length)) {
+        return [{
+          id: itemId,
+          type: 'userMessage',
+          content: text ? [{ type: 'text', text }] : [],
+          ...(images.length ? { images } : {}),
+          sequence: seq,
+          updatedSequence: seq,
+        }];
       }
-      if (role === 'assistant' && text) {
-        return [{ id: itemId, type: 'agentMessage', text, phase: 'final', sequence: seq, updatedSequence: seq }];
+      if (role === 'assistant' && (text || images.length)) {
+        return [{
+          id: itemId,
+          type: 'agentMessage',
+          text,
+          ...(images.length ? { images } : {}),
+          phase: 'final',
+          sequence: seq,
+          updatedSequence: seq,
+        }];
       }
       if (role === 'tool' && entry?.tool) {
         const status = /progress|running/i.test(String(entry.tool.status ?? '')) ? 'inProgress' : /fail|error/i.test(String(entry.tool.status ?? '')) ? 'failed' : 'completed';
+        const toolImages = images.length ? images : extractChatImages(entry.tool);
         return [{
           id: String(entry.tool.id ?? itemId),
           type: entry.tool.kind === 'execute' ? 'commandExecution' : 'toolExecution',
           tool: String(entry.tool.kind ?? 'tool'),
           command: text || String(entry.tool.kind ?? 'tool'),
           text,
+          ...(toolImages.length ? { images: toolImages } : {}),
           status,
           sequence: seq,
           updatedSequence: seq,
@@ -811,6 +943,191 @@ export class CmuxTuiBackend {
     };
   }
 
+  releaseGraphicsWatcher(id) {
+    const watcher = this.graphicsWatchers.get(id);
+    if (!watcher) return;
+    this.graphicsWatchers.delete(id);
+    watcher.closed = true;
+    if (watcher.readyTimer) clearTimeout(watcher.readyTimer);
+    watcher.resolveReady?.();
+    try { watcher.child?.kill('SIGTERM'); } catch {}
+  }
+
+  reapIdleGraphicsWatchers(now = Date.now()) {
+    for (const [id, watcher] of this.graphicsWatchers) {
+      if (watcher.closed || now - watcher.lastAccessAt > GRAPHICS_IDLE_TTL_MS) {
+        this.releaseGraphicsWatcher(id);
+      }
+    }
+  }
+
+  consumeGraphicsStreamFrame(watcher, line) {
+    if (!line) return;
+    let parsed;
+    try { parsed = JSON.parse(line); } catch { return; }
+    const item = parsed?.item;
+    if (!item || (item.kind !== 'snapshot' && item.kind !== 'patch')) return;
+    const render = item.render;
+    if (!render || typeof render !== 'object') return;
+    if (Number.isInteger(render.scrollback_rows) && render.scrollback_rows >= 0) {
+      watcher.scrollbackRows = render.scrollback_rows;
+    }
+    if (render.size && Number.isInteger(render.size.rows) && render.size.rows > 0) {
+      watcher.sizeRows = render.size.rows;
+    }
+    if (render.size && Number.isInteger(render.size.cols) && render.size.cols > 0) {
+      watcher.sizeCols = render.size.cols;
+    }
+    if ((item.kind === 'snapshot' || render.full_reset === true) && !render.graphics) {
+      watcher.images.clear();
+      watcher.placements = [];
+    }
+    if (render.graphics && typeof render.graphics === 'object') {
+      if (item.kind === 'snapshot') watcher.images.clear();
+      for (const removedId of render.graphics.removed_image_ids ?? []) {
+        watcher.images.delete(Number(removedId));
+      }
+      for (const img of render.graphics.images ?? []) {
+        const imgId = Number(img?.id);
+        if (!Number.isFinite(imgId)) continue;
+        const materialized = materializeTerminalGraphic(img);
+        if (materialized) watcher.images.set(imgId, materialized);
+      }
+      if (Array.isArray(render.graphics.placements)) {
+        watcher.placements = render.graphics.placements;
+      }
+    }
+    if (!watcher.ready) {
+      watcher.ready = true;
+      if (watcher.readyTimer) { clearTimeout(watcher.readyTimer); watcher.readyTimer = null; }
+      watcher.resolveReady?.();
+    }
+  }
+
+  async ensureGraphicsWatcher(id) {
+    if (!this.useGraphicsAttach || !id.startsWith('term_')) return null;
+    const now = Date.now();
+    this.reapIdleGraphicsWatchers(now);
+    const existing = this.graphicsWatchers.get(id);
+    if (existing && !existing.closed && (existing.child?.exitCode === null || existing.child?.exitCode === undefined)) {
+      existing.lastAccessAt = now;
+      if (!existing.ready && existing.readyPromise) await existing.readyPromise;
+      return existing;
+    }
+    this.releaseGraphicsWatcher(id);
+    let child;
+    try {
+      child = this.spawnAttach(
+        this.binary,
+        ['--session', this.session, 'terminal', id, 'attach', '--read-only', '--jsonl'],
+        { stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true, ...(this.childEnv ? { env: this.childEnv } : {}) },
+      );
+    } catch {
+      return null;
+    }
+    let resolveReady;
+    const watcher = {
+      id,
+      child,
+      buffer: '',
+      images: new Map(),
+      placements: [],
+      scrollbackRows: null,
+      sizeRows: null,
+      sizeCols: null,
+      ready: false,
+      readyTimer: null,
+      readyPromise: null,
+      resolveReady: null,
+      lastAccessAt: now,
+      closed: false,
+    };
+    if (!child?.stdout?.on) {
+      watcher.ready = true;
+      this.graphicsWatchers.set(id, watcher);
+      return watcher;
+    }
+    watcher.readyPromise = new Promise((resolve) => {
+      resolveReady = resolve;
+      watcher.readyTimer = setTimeout(() => {
+        watcher.readyTimer = null;
+        resolve();
+      }, GRAPHICS_FIRST_SNAPSHOT_MS);
+      watcher.readyTimer.unref?.();
+    });
+    watcher.resolveReady = resolveReady;
+    child.stdout.on('data', (chunk) => {
+      if (watcher.closed) return;
+      watcher.buffer += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
+      if (watcher.buffer.length > GRAPHICS_MAX_BUFFER_BYTES) {
+        watcher.buffer = '';
+        return;
+      }
+      let newline;
+      while ((newline = watcher.buffer.indexOf('\n')) >= 0) {
+        const line = watcher.buffer.slice(0, newline).trim();
+        watcher.buffer = watcher.buffer.slice(newline + 1);
+        this.consumeGraphicsStreamFrame(watcher, line);
+      }
+    });
+    const cleanup = () => {
+      if (this.graphicsWatchers.get(id) === watcher) this.releaseGraphicsWatcher(id);
+      else {
+        watcher.closed = true;
+        if (watcher.readyTimer) { clearTimeout(watcher.readyTimer); watcher.readyTimer = null; }
+        watcher.resolveReady?.();
+      }
+    };
+    child.on?.('error', cleanup);
+    child.on?.('exit', cleanup);
+    child.on?.('close', cleanup);
+    this.graphicsWatchers.set(id, watcher);
+    await watcher.readyPromise;
+    return watcher;
+  }
+
+  computeTerminalInlineImages(watcher, rowsCount, visibleHeight) {
+    if (!watcher || !watcher.placements.length || rowsCount <= 0) return [];
+    const totalBufferRows = Number.isInteger(watcher.scrollbackRows)
+      ? watcher.scrollbackRows + (watcher.sizeRows || visibleHeight)
+      : null;
+    const out = [];
+    for (let idx = 0; idx < watcher.placements.length && out.length < 24; idx++) {
+      const p = watcher.placements[idx];
+      if (!p || typeof p !== 'object') continue;
+      const image = watcher.images.get(Number(p.image_id));
+      if (!image?.path) continue;
+      const spanRows = Math.max(1, Math.min(200, Number(p.grid_rows ?? p.rows) || 1));
+      const spanCols = Math.max(1, Math.min(500, Number(p.grid_cols ?? p.columns) || 1));
+      const col = Math.max(0, Number(p.anchor_col ?? p.viewport_col) || 0);
+      let startRow;
+      if (totalBufferRows !== null && Number.isInteger(p.anchor_row)) {
+        startRow = rowsCount - (totalBufferRows - p.anchor_row);
+      } else if (Number.isInteger(p.viewport_row)) {
+        startRow = rowsCount - visibleHeight + p.viewport_row;
+      } else {
+        continue;
+      }
+      const endExclusive = startRow + spanRows;
+      if (endExclusive <= 0 || startRow >= rowsCount) continue;
+      const clampedStart = Math.max(0, startRow);
+      const clampedRows = Math.max(1, Math.min(rowsCount, endExclusive) - clampedStart);
+      const width = Number(p.pixel_width || image.width);
+      const height = Number(p.pixel_height || image.height);
+      out.push({
+        key: `g:${p.image_id}:${p.placement_id ?? 0}:${p.ordinal ?? idx}:${p.anchor_row ?? clampedStart}`,
+        path: image.path,
+        row: clampedStart,
+        rows: clampedRows,
+        ...(col > 0 ? { col } : {}),
+        cols: spanCols,
+        ...(width > 0 ? { width } : {}),
+        ...(height > 0 ? { height } : {}),
+      });
+    }
+    return out;
+  }
+
   /**
    * The last `lines` rows: scrollback, then the visible screen padded to its
    * height (cmux omits empty rows at the bottom) so the cursor row lines up.
@@ -822,36 +1139,86 @@ export class CmuxTuiBackend {
     if (id.startsWith('browser_') || id.startsWith('chief_')) {
       const conv = await this.chatConversation({ workspace_id: params.workspace_id, surface_id: params.surface_id, limit: 200 });
       const rendered = [];
+      const rawPlacements = [];
+      const pushChatImages = (itemId, text, structured) => {
+        const imgs = extractLocalImagesFromText(text, structured ?? []);
+        for (const [imgIdx, img] of imgs.slice(0, 4).entries()) {
+          if (!img?.path || rawPlacements.length >= 16) continue;
+          const startRow = rendered.length;
+          for (let r = 0; r < CHAT_INLINE_IMAGE_ROWS; r++) rendered.push('');
+          rawPlacements.push({
+            key: `chat:${itemId}:${imgIdx}`,
+            path: img.path,
+            row: startRow,
+            rows: CHAT_INLINE_IMAGE_ROWS,
+            col: 2,
+            cols: 56,
+          });
+          rendered.push('');
+        }
+      };
       let prevWasTool = false;
       for (const item of conv.items ?? []) {
         if (item.type === 'userMessage') {
           if (prevWasTool) { rendered.push(''); prevWasTool = false; }
           const text = (item.content ?? []).map((c) => c.text ?? '').join('\n').trim();
-          if (text) {
-            for (const [i, line] of text.split('\n').entries()) rendered.push(`${i === 0 ? '\x1b[36m❯\x1b[0m ' : '  '}${line}`);
+          const hasImages = Array.isArray(item.images) && item.images.length > 0;
+          if (text || hasImages) {
+            const display = text || '[图片]';
+            for (const [i, line] of display.split('\n').entries()) rendered.push(`${i === 0 ? '\x1b[36m❯\x1b[0m ' : '  '}${line}`);
             rendered.push('');
+            pushChatImages(item.id, text, item.images);
           }
-        } else if (item.type === 'agentMessage' && item.text) {
+        } else if (item.type === 'agentMessage' && (item.text || item.images?.length)) {
           if (prevWasTool) { rendered.push(''); prevWasTool = false; }
-          for (const [i, line] of String(item.text).split('\n').entries()) {
+          const text = String(item.text ?? '');
+          const display = text || '[图片]';
+          for (const [i, line] of display.split('\n').entries()) {
             rendered.push(i === 0 ? `\x1b[32m⏺\x1b[0m ${line}` : `  ${line}`);
           }
           rendered.push('');
+          pushChatImages(item.id, text, item.images);
         } else if (['toolExecution', 'commandExecution', 'fileChange', 'mcpToolCall'].includes(item.type)) {
           const summary = String(item.command || item.tool || '工具调用').split('\n')[0].trim().slice(0, 96);
           if (summary) {
             rendered.push(`\x1b[2m  ↳ ${summary}\x1b[0m`);
             prevWasTool = true;
           }
+          if (item.images?.length) {
+            rendered.push('');
+            prevWasTool = false;
+            pushChatImages(item.id, item.text ?? '', item.images);
+          }
         }
       }
       if (!rendered.length) rendered.push('\x1b[2m（暂无对话消息，在下方输入即可发送）\x1b[0m');
       const height = 28;
       const padded = rendered.length >= height ? rendered : [...rendered, ...Array(height - rendered.length).fill('')];
-      const surface = { id, ref: id, workspace_id: params.workspace_id, type: 'terminal', cols: 100, height, cursor: { x: 0, y: Math.min(height - 1, rendered.length) } };
-      return { surface, rows: padded.slice(-count) };
+      const finalRows = padded.slice(-count);
+      const drop = Math.max(0, padded.length - count);
+      const inlineImages = rawPlacements.flatMap((p) => {
+        const startRow = p.row - drop;
+        const endExclusive = startRow + p.rows;
+        if (endExclusive <= 0 || startRow >= finalRows.length) return [];
+        const clampedStart = Math.max(0, startRow);
+        return [{ ...p, row: clampedStart, rows: Math.max(1, Math.min(finalRows.length, endExclusive) - clampedStart) }];
+      });
+      const surface = {
+        id,
+        ref: id,
+        workspace_id: params.workspace_id,
+        type: 'terminal',
+        cols: 100,
+        height,
+        cursor: { x: 0, y: Math.min(height - 1, rendered.length) },
+        ...(inlineImages.length ? { inline_images: inlineImages } : {}),
+      };
+      return { surface, rows: finalRows };
     }
-    const screen = await this.cli(['terminal', id, 'screen', 'read', '--details']);
+    const [screen, watcher] = await Promise.all([
+      this.cli(['terminal', id, 'screen', 'read', '--details']),
+      this.ensureGraphicsWatcher(id),
+    ]);
     const visibleSource = typeof screen.styled_text === 'string' ? screen.styled_text : String(screen.text ?? '');
     const visibleText = visibleSource.split('\n');
     const height = Math.max(1, Number(screen.rows) || visibleText.length);
@@ -890,9 +1257,19 @@ export class CmuxTuiBackend {
         }
       }
     }
-    const surface = { id, ref: id, workspace_id: params.workspace_id, type: 'terminal', cols: Number(screen.cols) || 80, height,
-      cursor: { x: Number(screen.cursor_col) || 0, y: Number(screen.cursor_row) || 0 } };
-    return { surface, rows: rows.slice(-count) };
+    const finalRows = rows.slice(-count);
+    const inlineImages = this.computeTerminalInlineImages(watcher, finalRows.length, height);
+    const surface = {
+      id,
+      ref: id,
+      workspace_id: params.workspace_id,
+      type: 'terminal',
+      cols: Number(screen.cols) || 80,
+      height,
+      cursor: { x: Number(screen.cursor_col) || 0, y: Number(screen.cursor_row) || 0 },
+      ...(inlineImages.length ? { inline_images: inlineImages } : {}),
+    };
+    return { surface, rows: finalRows };
   }
 
   /** Sends several keys in order, batching consecutive key chords into one `terminal <id> keys` call. */
@@ -1019,6 +1396,7 @@ export class CmuxTuiBackend {
 
   close() {
     for (const key of [...this.viewportLeases.keys()]) this.releaseViewportLease(key);
+    for (const id of [...this.graphicsWatchers.keys()]) this.releaseGraphicsWatcher(id);
     this.screens.clear();
   }
 

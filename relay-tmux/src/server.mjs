@@ -103,6 +103,21 @@ async function bodyJSON(request) {
   return JSON.parse(Buffer.concat(parts).toString() || '{}');
 }
 
+function sliceInlineImages(images, start, end) {
+  if (!Array.isArray(images) || !images.length || end <= start) return [];
+  const count = end - start;
+  const out = [];
+  for (const img of images) {
+    const row = Number(img?.row), rows = Math.max(1, Number(img?.rows) || 1);
+    if (!Number.isInteger(row)) continue;
+    const from = row - start, to = from + rows;
+    if (to <= 0 || from >= count) continue;
+    const clampedRow = Math.max(0, from);
+    out.push({ ...img, row: clampedRow, rows: Math.max(1, Math.min(count, to) - clampedRow) });
+  }
+  return out;
+}
+
 /**
  * tmux counts the cursor row within the visible pane, while the rows sent
  * start with history above it. Viewers draw the cursor in row space; one
@@ -214,18 +229,27 @@ export class RelaySession {
   wake(surfaceId) { const sub = this.subscriptions.get(surfaceId); if (sub) { sub.idle = 0; sub.skip = 0; } }
   async historyPage(p) {
     const limit = clamp(p.limit, 200, 1000);
-    let snapshot, end, id, first = false, anchor;
+    let snapshot, end, id, first = false, anchor, anchorImages = [];
     if (p.cursor) {
       const [key, offset] = String(p.cursor).split(':'); id = key; snapshot = this.history.get(id); end = Number(offset);
       if (!snapshot || snapshot.expires < Date.now() || snapshot.workspace !== p.workspace_id || snapshot.surface !== p.surface_id || !Number.isInteger(end) || end < 0 || end > snapshot.rows.length) throw new RpcError('history_unavailable', '历史快照已过期，请回到底部后重试');
     } else {
       const captured = await this.backend.capture(p, 20_000);
-      id = randomUUID(); snapshot = { rows: captured.rows, workspace: p.workspace_id, surface: p.surface_id, expires: Date.now() + 300_000 };
+      const inlineImages = Array.isArray(captured.surface?.inline_images) ? captured.surface.inline_images : [];
+      id = randomUUID(); snapshot = { rows: captured.rows, inlineImages, workspace: p.workspace_id, surface: p.surface_id, expires: Date.now() + 300_000 };
       const tail = clamp(p.tail_lines, 120, 2000); end = Math.max(0, snapshot.rows.length - tail); anchor = snapshot.rows.slice(end); first = true;
+      anchorImages = sliceInlineImages(inlineImages, end, snapshot.rows.length);
       this.history.set(id, snapshot); while (this.history.size > 8) this.history.delete(this.history.keys().next().value);
     }
     const start = Math.max(0, end - limit);
-    return { rows: snapshot.rows.slice(start, end), next_cursor: start ? `${id}:${start}` : null, ...(first ? { anchor_rows: anchor } : {}) };
+    const pageImages = sliceInlineImages(snapshot.inlineImages, start, end);
+    return {
+      rows: snapshot.rows.slice(start, end),
+      next_cursor: start ? `${id}:${start}` : null,
+      ...(first ? { anchor_rows: anchor } : {}),
+      ...(pageImages.length ? { inline_images: pageImages } : {}),
+      ...(first && anchorImages.length ? { anchor_inline_images: anchorImages } : {}),
+    };
   }
   async poll(sub) {
     if (sub.busy || this.disposed) return;
@@ -236,15 +260,34 @@ export class RelaySession {
     try {
       const { rows, surface } = await this.backend.capture(sub, sub.lines);
       if (this.disposed || this.subscriptions.get(sub.surface_id) !== sub) return;
-      const current = { rows, cursor: screenCursor(rows, surface), cols: surface.cols };
+      const inlineImages = Array.isArray(surface?.inline_images) && surface.inline_images.length ? surface.inline_images : [];
+      const current = { rows, cursor: screenCursor(rows, surface), cols: surface.cols, inlineImages };
       if (JSON.stringify(current) === JSON.stringify(sub.last)) { sub.idle = (sub.idle ?? 0) + 1; sub.skip = idleSkip(sub.idle); return; }
       sub.idle = 0; sub.skip = 0;
       const previous = sub.last; sub.last = current;
       if (previous && previous.rows.length === rows.length && previous.cols === surface.cols) {
         const ops = rows.flatMap((text, y) => text === previous.rows[y] ? [] : [{ op: 'row', y, text }]);
         ops.push({ op: 'cursor', ...surface.cursor });
-        this.send({ type: 'screen.diff', surface_id: sub.surface_id, rev: ++sub.rev, ops });
-      } else this.send({ type: 'screen.full', surface_id: sub.surface_id, rev: ++sub.rev, rows, cols: surface.cols, rowsCount: rows.length, cursor: surface.cursor });
+        const imagesChanged = JSON.stringify(inlineImages) !== JSON.stringify(previous.inlineImages);
+        this.send({
+          type: 'screen.diff',
+          surface_id: sub.surface_id,
+          rev: ++sub.rev,
+          ops,
+          ...(imagesChanged ? { inline_images: inlineImages } : {}),
+        });
+      } else {
+        this.send({
+          type: 'screen.full',
+          surface_id: sub.surface_id,
+          rev: ++sub.rev,
+          rows,
+          cols: surface.cols,
+          rowsCount: rows.length,
+          cursor: surface.cursor,
+          ...(inlineImages.length ? { inline_images: inlineImages } : {}),
+        });
+      }
     } catch { /* A closed pane is reconciled by the workspace refresh. */ }
     finally { sub.busy = false; }
   }

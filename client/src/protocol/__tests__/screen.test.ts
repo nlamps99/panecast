@@ -95,6 +95,49 @@ describe('screen diffs', () => {
     if (parsed?.kind !== 'push' || parsed.frame.type !== 'screen.full') throw new Error('bad parse');
     expect(applyFull(parsed.frame)).toEqual({ rev: 3, rows: ['a'], cursor: { x: 1, y: 0 } });
   });
+
+  it('parses and updates inline_images across screen.full and screen.diff without changing screenHash', () => {
+    const fullParsed = parseInbound(JSON.stringify({
+      type: 'screen.full',
+      surface_id: 's',
+      rev: 1,
+      rows: ['before', '', '', '', 'after'],
+      cols: 80,
+      rowsCount: 5,
+      cursor: { x: 0, y: 4 },
+      inline_images: [{ key: 'g:1', path: '/tmp/kitty.png', row: 1, rows: 3, col: 2, cols: 12, width: 96, height: 64 }],
+    }));
+    if (fullParsed?.kind !== 'push' || fullParsed.frame.type !== 'screen.full') throw new Error('expected screen.full');
+    const s1 = applyFull(fullParsed.frame);
+    expect(s1.inlineImages).toEqual([
+      { key: 'g:1', path: '/tmp/kitty.png', row: 1, rows: 3, col: 2, cols: 12, width: 96, height: 64 },
+    ]);
+    expect(screenHash(s1.rows, s1.cursor)).toBe(screenHash(['before', '', '', '', 'after'], { x: 0, y: 4 }));
+
+    // Text-only diff preserves inlineImages.
+    const textDiff = parseInbound(JSON.stringify({
+      type: 'screen.diff',
+      surface_id: 's',
+      rev: 2,
+      ops: [{ op: 'row', y: 4, text: 'after!' }],
+    }));
+    if (textDiff?.kind !== 'push' || textDiff.frame.type !== 'screen.diff') throw new Error('expected screen.diff');
+    const s2 = applyDiff(s1, textDiff.frame);
+    expect(s2.rows[4]).toBe('after!');
+    expect(s2.inlineImages).toEqual(s1.inlineImages);
+
+    // Graphics-only diff clears inlineImages when inline_images: [] arrives.
+    const clearImgDiff = parseInbound(JSON.stringify({
+      type: 'screen.diff',
+      surface_id: 's',
+      rev: 3,
+      ops: [{ op: 'cursor', x: 0, y: 4 }],
+      inline_images: [],
+    }));
+    if (clearImgDiff?.kind !== 'push' || clearImgDiff.frame.type !== 'screen.diff') throw new Error('expected screen.diff');
+    const s3 = applyDiff(s2, clearImgDiff.frame);
+    expect(s3.inlineImages).toBeUndefined();
+  });
 });
 
 describe('parseInbound', () => {

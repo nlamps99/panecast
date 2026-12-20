@@ -16,6 +16,7 @@ import {
 import { GestureDetector, useLongPressGesture, useNativeGesture, usePanGesture, usePinchGesture, useSimultaneousGestures } from 'react-native-gesture-handler';
 import * as Haptics from 'expo-haptics';
 
+import type { ScreenInlineImage } from '../protocol/frames';
 import type { TerminalSession, TerminalState } from '../session/terminalSession';
 import { DEFAULT_ATTR } from '../terminal/ansi';
 import { LayoutCache, type Span } from '../terminal/layout';
@@ -31,8 +32,9 @@ import { useAppearance } from '../state/appearance';
 import { clampFontSize, setPrefs, usePrefs } from '../state/prefs';
 import { colors, fonts, MONO_ADVANCE_EM } from './theme';
 import { fileName } from '../session/filePreview';
-import { extractScreenImagePaths, hasTerminalInlineGraphics, isImagePath } from '../terminal/imagePaths';
+import { extractMessageImages, hasTerminalInlineGraphics, isImagePath } from '../terminal/imagePaths';
 import { asPath } from '../terminal/paths';
+import { TerminalInlineImage } from './TerminalInlineImage';
 import { useTerminalImages } from './terminalImageContext';
 import type { ConversationImages } from './useConversationImages';
 import { TerminalTools } from './TerminalTools';
@@ -53,6 +55,45 @@ import { TerminalSelectionLayer, type SelectionGeometry, type SelectionHandle, t
 const SIDE_PADDING = 8;
 /** The inverted list's `paddingTop`: space below its newest line. */
 const LIST_BOTTOM_PADDING = 4;
+const EMPTY_SPANS: readonly Span[] = [];
+
+type InlineOpenTarget = {
+  path?: string;
+  uri?: string;
+  label: string;
+  leftPx: number;
+  widthPx: number;
+  fullRowTap: boolean;
+};
+
+type InlineRenderSpec = {
+  slotKey: string;
+  path?: string;
+  uri?: string;
+  label: string;
+  mimeType?: string;
+  leftPx: number;
+  topPx: number;
+  widthPx: number;
+  heightPx: number;
+  framed: boolean;
+};
+
+type InlineLineSlot = {
+  render?: InlineRenderSpec;
+  open: InlineOpenTarget;
+};
+
+type RowImageCard = {
+  key: string;
+  path?: string;
+  uri?: string;
+  mimeType?: string;
+  label: string;
+  rowIndex: number;
+};
+
+const EMPTY_INLINE_SLOTS: ReadonlyMap<string, InlineLineSlot> = new Map();
 
 /**
  * The terminal pane's last measured size. Switching terminals mounts a new
@@ -285,13 +326,209 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
   const selection = storedSelection && storedSelection.key === selectionScope && storedSelection.session === session
     && browse && storedSelection.frozen === browse.frozenRows ? storedSelection.selection : null;
 
+  const imageCtx = useTerminalImages();
+  const gridPlacements = useMemo<readonly ScreenInlineImage[]>(() => {
+    if (!imageCtx) return [];
+    if (!browse) return state.screen.inlineImages ?? [];
+    const olderLen = browse.olderRows.length;
+    const shiftedFrozen = (browse.frozenInlineImages ?? []).map((img) => ({ ...img, row: img.row + olderLen }));
+    if (browse.kind === 'application') return shiftedFrozen;
+    return [...(browse.olderInlineImages ?? []), ...shiftedFrozen];
+  }, [imageCtx, browse, state.screen.inlineImages]);
+
+  const cardPlacements = useMemo<readonly RowImageCard[]>(() => {
+    if (!imageCtx || !allRows.length) return [];
+    const coveredPaths = new Set<string>();
+    for (const img of gridPlacements) coveredPaths.add(img.path.replace(/^\.\//, ''));
+    const isCoveredRow = (rowIndex: number) => gridPlacements.some((g) => rowIndex >= g.row - 1 && rowIndex < g.row + g.rows);
+
+    const found: RowImageCard[] = [];
+    const scanLimit = Math.max(0, allRows.length - 200);
+    for (let i = allRows.length - 1; i >= scanLimit && found.length < 4; i--) {
+      if (isCoveredRow(i)) continue;
+      const raw = allRows[i];
+      if (!raw || !raw.includes('.')) continue;
+      const plain = plainTerminalRows([raw])[0];
+      if (!plain || !plain.includes('.')) continue;
+      const extracted = extractMessageImages(plain, undefined, 4 - found.length);
+      for (const item of extracted) {
+        if (!item.path) continue;
+        const norm = item.path.replace(/^\.\//, '');
+        if (coveredPaths.has(norm)) continue;
+        coveredPaths.add(norm);
+        found.push({
+          key: `row:${item.path}`,
+          path: item.path,
+          ...(item.mimeType ? { mimeType: item.mimeType } : {}),
+          label: fileName(item.path) || item.label,
+          rowIndex: i,
+        });
+        if (found.length >= 4) break;
+      }
+    }
+
+    if (agentImages?.images.length) {
+      let anchorRow = allRows.length - 1;
+      const bottomScan = Math.max(0, allRows.length - 40);
+      for (let i = allRows.length - 1; i >= bottomScan; i--) {
+        if (plainTerminalRows([allRows[i]])[0]?.trim()) {
+          anchorRow = i;
+          break;
+        }
+      }
+      for (let idx = 0; idx < agentImages.images.length && found.length < 6; idx++) {
+        const img = agentImages.images[idx];
+        const norm = img.path ? img.path.replace(/^\.\//, '') : '';
+        if (norm && coveredPaths.has(norm)) continue;
+        if (!img.path && !img.uri) continue;
+        if (norm) coveredPaths.add(norm);
+        const label = img.path
+          ? fileName(img.path)
+          : `${agentImages.label || '对话'} 图片${agentImages.images.length > 1 ? ` ${idx + 1}` : ''}`;
+        found.push({
+          key: `agent:${img.path ?? img.uri ?? idx}`,
+          ...(img.path ? { path: img.path } : {}),
+          ...(img.uri ? { uri: img.uri } : {}),
+          ...(img.mimeType ? { mimeType: img.mimeType } : {}),
+          label,
+          rowIndex: anchorRow,
+        });
+      }
+    }
+    return found;
+  }, [imageCtx, allRows, gridPlacements, agentImages]);
+
   const cursor = columns > 0 ? liveCursor(state, rows, (row) => cache.get(row, columns, terminalWrap).length === 1) : null;
-  // A cursor on a blank last row keeps that row, which would otherwise be trimmed as padding.
-  const keepRows = cursor ? allRows.length - cursor.rowFromBottom : 0;
-  const lines = useMemo(() => {
-    if (columns === 0) return [];
-    return positioned.lines(allRows, columns, cache, terminalWrap, keepRows);
-  }, [allRows, columns, cache, positioned, terminalWrap, keepRows]);
+  // A cursor or inline graphic on a blank bottom row keeps that row from being trimmed as padding.
+  const maxPlacementEnd = useMemo(() => gridPlacements.reduce((max, img) => Math.max(max, img.row + img.rows), 0), [gridPlacements]);
+  const keepRows = Math.max(cursor ? allRows.length - cursor.rowFromBottom : 0, Math.min(allRows.length, maxPlacementEnd));
+  const { lines, inlineSlots, inlineSlotsRevision } = useMemo(() => {
+    if (columns === 0) return { lines: [] as PositionedLine[], inlineSlots: EMPTY_INLINE_SLOTS, inlineSlotsRevision: '' };
+    const baseLines = positioned.lines(allRows, columns, cache, terminalWrap, keepRows);
+    if (!gridPlacements.length && !cardPlacements.length) {
+      return { lines: baseLines, inlineSlots: EMPTY_INLINE_SLOTS, inlineSlotsRevision: '' };
+    }
+
+    const slots = new Map<string, InlineLineSlot>();
+    const revParts: string[] = [];
+    const availWidth = Math.max(140, (terminalWrap ? width : contentWidth) - SIDE_PADDING * 2);
+    const cardWidthPx = Math.min(availWidth, 340);
+    const cardRows = Math.max(5, Math.min(10, Math.round(140 / Math.max(12, lineHeight))));
+
+    let mergedLines = baseLines;
+    if (cardPlacements.length > 0) {
+      const cardsByRFB = new Map<number, RowImageCard[]>();
+      for (const card of cardPlacements) {
+        const rfb = allRows.length - 1 - card.rowIndex;
+        if (rfb < 0) continue;
+        const list = cardsByRFB.get(rfb) ?? [];
+        list.push(card);
+        cardsByRFB.set(rfb, list);
+      }
+      if (cardsByRFB.size > 0) {
+        const expanded: PositionedLine[] = [];
+        for (const line of baseLines) {
+          if (line.segmentFromBottom === 0) {
+            const cards = cardsByRFB.get(line.rowFromBottom);
+            if (cards?.length) {
+              const totalSpacers = cards.length * cardRows;
+              for (let seg = -totalSpacers; seg <= -1; seg++) {
+                expanded.push({ spans: EMPTY_SPANS, plain: '', rowFromBottom: line.rowFromBottom, segmentFromBottom: seg });
+              }
+              cards.forEach((card, cIdx) => {
+                const topSeg = -(cIdx * cardRows + 1);
+                const botSeg = -((cIdx + 1) * cardRows);
+                const heightPx = Math.max(lineHeight * 2, cardRows * lineHeight - 6);
+                const open: InlineOpenTarget = {
+                  path: card.path,
+                  uri: card.uri,
+                  label: card.label,
+                  leftPx: 0,
+                  widthPx: cardWidthPx,
+                  fullRowTap: true,
+                };
+                for (let seg = botSeg; seg <= topSeg; seg++) {
+                  const k = positionedLineKey({ rowFromBottom: line.rowFromBottom, segmentFromBottom: seg });
+                  slots.set(k, seg === topSeg
+                    ? {
+                        open,
+                        render: {
+                          slotKey: `${card.key}@${line.rowFromBottom}`,
+                          path: card.path,
+                          uri: card.uri,
+                          label: card.label,
+                          mimeType: card.mimeType,
+                          leftPx: 0,
+                          topPx: 3,
+                          widthPx: cardWidthPx,
+                          heightPx,
+                          framed: true,
+                        },
+                      }
+                    : { open });
+                }
+                revParts.push(`c:${card.key}:${line.rowFromBottom}:${cardWidthPx}x${heightPx}`);
+              });
+            }
+          }
+          expanded.push(line);
+        }
+        mergedLines = expanded;
+      }
+    }
+
+    if (gridPlacements.length > 0 && allRows.length > 0) {
+      const cellPx = size * MONO_ADVANCE_EM;
+      for (const img of gridPlacements) {
+        const startRow = Math.max(0, Math.min(allRows.length - 1, img.row));
+        const endRow = Math.max(startRow, Math.min(allRows.length - 1, img.row + img.rows - 1));
+        const topRFB = allRows.length - 1 - startRow;
+        const botRFB = allRows.length - 1 - endRow;
+        const covered: PositionedLine[] = [];
+        for (const l of mergedLines) {
+          if (l.segmentFromBottom >= 0 && l.rowFromBottom >= botRFB && l.rowFromBottom <= topRFB) {
+            covered.push(l);
+          }
+        }
+        if (!covered.length) continue;
+        const anchorLine = covered[covered.length - 1];
+        const leftPx = Math.max(0, Math.min(availWidth - 48, Math.round((img.col ?? 0) * cellPx)));
+        const maxBoxWidth = Math.max(48, availWidth - leftPx);
+        const widthPx = img.cols ? Math.max(48, Math.min(maxBoxWidth, Math.round(img.cols * cellPx))) : maxBoxWidth;
+        const heightPx = Math.max(lineHeight, covered.length * lineHeight);
+        const label = fileName(img.path) || '终端图片';
+        for (const l of covered) {
+          const k = positionedLineKey(l);
+          if (slots.has(k)) continue;
+          const open: InlineOpenTarget = {
+            path: img.path,
+            label,
+            leftPx,
+            widthPx,
+            fullRowTap: !l.plain.trim(),
+          };
+          slots.set(k, l === anchorLine
+            ? {
+                open,
+                render: {
+                  slotKey: img.key,
+                  path: img.path,
+                  label,
+                  leftPx,
+                  topPx: 0,
+                  widthPx,
+                  heightPx,
+                  framed: false,
+                },
+              }
+            : { open });
+        }
+        revParts.push(`g:${img.key}:${topRFB}-${botRFB}:${widthPx}x${heightPx}`);
+      }
+    }
+
+    return { lines: mergedLines, inlineSlots: slots, inlineSlotsRevision: revParts.join('|') };
+  }, [allRows, columns, cache, positioned, terminalWrap, keepRows, gridPlacements, cardPlacements, width, contentWidth, lineHeight, size]);
 
   const restoreOffset = useCallback(() => {
     if (!list.current || viewportHeight <= 0 || !lines.length) return;
@@ -816,7 +1053,6 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
       .then((ok) => flashCopyNotice(ok ? (count > 1 ? `已复制 ${count} 行` : '已复制') : '复制失败'))
       .catch(() => flashCopyNotice('复制失败'));
   };
-  const imageCtx = useTerminalImages();
   const selectedImagePath = useMemo(() => {
     if (!selection || !imageCtx) return null;
     const raw = selectionText(lines, allRows, selection).trim().replace(/^(['"`])(.*)\1$/, '$2');
@@ -831,17 +1067,10 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
     endSelection();
     imageCtx.openPath(path, fileName(path));
   };
-  const screenImages = useMemo(
-    () => (compact && !desktop && imageCtx ? extractScreenImagePaths(rows, 3) : []),
-    [compact, desktop, imageCtx, rows],
-  );
   const hasInlineGraphics = useMemo(
-    () => Boolean(compact && !desktop && imageCtx && hasTerminalInlineGraphics(rows)),
-    [compact, desktop, imageCtx, rows],
+    () => Boolean(compact && !desktop && imageCtx && gridPlacements.length === 0 && hasTerminalInlineGraphics(rows)),
+    [compact, desktop, imageCtx, gridPlacements.length, rows],
   );
-  // The conversation's images, less any the screen already names.
-  const conversationImages = compact && !desktop && imageCtx && agentImages
-    ? agentImages.images.filter((image) => !image.path || !screenImages.includes(image.path)) : [];
   useEffect(() => () => {
     if (autoScroll.current) clearInterval(autoScroll.current);
     if (copyNoticeTimer.current) clearTimeout(copyNoticeTimer.current);
@@ -1025,7 +1254,7 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
   useEffect(() => { paintSelectionRef.current(); }, [selection, lines]);
   const selectionLine = (point: SelectionPoint) => {
     const first = firstLineOfRow(lines, point.row);
-    const index = first < 0 ? -1 : first + point.segment;
+    const index = first < 0 ? -1 : first + point.segment - lines[first].segmentFromBottom;
     return index >= 0 && index < lines.length && lines[index].rowFromBottom === point.row && lines[index].segmentFromBottom === point.segment ? index : -1;
   };
   let geometry: SelectionGeometry | null = null;
@@ -1120,13 +1349,114 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
     </Pressable> : null}
   </>;
 
+  const openInlineTarget = useCallback((target: InlineOpenTarget) => {
+    if (swallowTap.current) { swallowTap.current = false; return; }
+    if (longPressing.current || Date.now() - longPressEnded.current < LONG_PRESS_TAP_GUARD_MS) return;
+    if (endSelectionRef.current) { endSelectionRef.current(); return; }
+    if (!imageCtx) { tapRef.current(); return; }
+    if (target.path) imageCtx.openPath(target.path, target.label);
+    else if (target.uri) imageCtx.openUri(target.uri, target.label);
+  }, [imageCtx]);
+
   // Unchanged lines keep their object, key and props, so a screen diff only redraws the lines it changed.
   const renderLine = ({ item }: { item: PositionedLine }) => {
+    const slot = inlineSlots.size ? inlineSlots.get(positionedLineKey(item)) : undefined;
+    if (item.segmentFromBottom < 0) {
+      return (
+        <Pressable
+          testID={slot?.render ? `terminal-inline-card-row-${slot.render.label}` : undefined}
+          onPress={slot ? () => openInlineTarget(slot.open) : tap}
+          style={[styles.inlineSlotRow, { height: lineHeight }, slot?.render ? styles.inlineSlotAnchor : null]}
+          accessibilityRole={slot ? 'imagebutton' : undefined}
+          accessibilityLabel={slot?.render ? `查看图片 ${slot.render.label}` : undefined}
+        >
+          {slot?.render ? (
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                top: slot.render.topPx,
+                left: slot.render.leftPx,
+                width: slot.render.widthPx,
+                height: slot.render.heightPx,
+              }}
+            >
+              <TerminalInlineImage
+                slotKey={slot.render.slotKey}
+                path={slot.render.path}
+                uri={slot.render.uri}
+                label={slot.render.label}
+                mimeType={slot.render.mimeType}
+                widthPx={slot.render.widthPx}
+                heightPx={slot.render.heightPx}
+                framed={slot.render.framed}
+              />
+            </View>
+          ) : null}
+        </Pressable>
+      );
+    }
     const match = hitRows.has(item.rowFromBottom);
-    return <TerminalLine line={item} style={lineStyle} tint={tint} size={size} onPress={expanderFor(item) ?? tap} onPressIn={nativeSelect ? pressIn : undefined} onPressOut={nativeSelect ? pressOut : undefined}
-      cursor={cursor && item.rowFromBottom === cursor.rowFromBottom && item.segmentFromBottom === 0 ? cursor.column : undefined}
-      findNeedle={match ? needle : undefined} findCurrent={match && item.rowFromBottom === currentMatchFromBottom} />;
+    const basePress = expanderFor(item) ?? tap;
+    const onLinePress = slot
+      ? () => {
+          if (slot.open.fullRowTap) { openInlineTarget(slot.open); return; }
+          const pressed = pressedLine.current && pressedLine.current.line === item ? pressedLine.current.x : -1;
+          if (pressed >= slot.open.leftPx && pressed <= slot.open.leftPx + slot.open.widthPx) {
+            openInlineTarget(slot.open);
+            return;
+          }
+          basePress();
+        }
+      : basePress;
+    const lineNode = (
+      <TerminalLine
+        line={item}
+        style={lineStyle}
+        tint={tint}
+        size={size}
+        onPress={onLinePress}
+        onPressIn={nativeSelect ? pressIn : undefined}
+        onPressOut={nativeSelect ? pressOut : undefined}
+        cursor={cursor && item.rowFromBottom === cursor.rowFromBottom && item.segmentFromBottom === 0 ? cursor.column : undefined}
+        findNeedle={match ? needle : undefined}
+        findCurrent={match && item.rowFromBottom === currentMatchFromBottom}
+      />
+    );
+    if (!slot) return lineNode;
+    return (
+      <View
+        testID={slot.render ? `terminal-inline-grid-row-${slot.render.label}` : undefined}
+        style={[styles.inlineSlotRow, { height: lineHeight }, slot.render ? styles.inlineSlotAnchor : null]}
+      >
+        {lineNode}
+        {slot.render ? (
+          <View
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              top: slot.render.topPx,
+              left: slot.render.leftPx,
+              width: slot.render.widthPx,
+              height: slot.render.heightPx,
+            }}
+          >
+            <TerminalInlineImage
+              slotKey={slot.render.slotKey}
+              path={slot.render.path}
+              uri={slot.render.uri}
+              label={slot.render.label}
+              mimeType={slot.render.mimeType}
+              widthPx={slot.render.widthPx}
+              heightPx={slot.render.heightPx}
+              framed={slot.render.framed}
+            />
+          </View>
+        ) : null}
+      </View>
+    );
   };
+  const hasRenderedInlineImages = inlineSlots.size > 0;
   const terminalList = (
     <GestureDetector gesture={nativeScroll}>
     <FlatList
@@ -1137,7 +1467,7 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
       data={lines}
       keyExtractor={positionedLineKey}
       renderItem={renderLine}
-      extraData={cursor ? `${cursor.rowFromBottom}:${cursor.column}` : ''}
+      extraData={`${cursor ? `${cursor.rowFromBottom}:${cursor.column}` : ''}|${inlineSlotsRevision}`}
       getItemLayout={(_, index) => ({ length: lineHeight, offset: lineHeight * index, index })}
       initialNumToRender={60}
       maxToRenderPerBatch={60}
@@ -1157,7 +1487,7 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
       alwaysBounceVertical
       keyboardDismissMode="on-drag"
       keyboardShouldPersistTaps="handled"
-      removeClippedSubviews={Platform.OS === 'android'}
+      removeClippedSubviews={Platform.OS === 'android' && !hasRenderedInlineImages}
       contentContainerStyle={styles.content}
       ListFooterComponent={browse ? <HistoryEdge state={state} session={session} /> : undefined}
     />
@@ -1221,53 +1551,18 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
             accessibilityRole="button" accessibilityLabel="向下滚动程序" accessibilityHint="也可以在终端上下滑动"><Text style={styles.programButtonText}>↓</Text></Pressable>
         </View>
       ) : null}
-      {imageCtx && !selection && !toolsOpen && !findOpen && (hasInlineGraphics || screenImages.length > 0 || conversationImages.length > 0) ? (
+      {imageCtx && !selection && !toolsOpen && !findOpen && hasInlineGraphics ? (
         <View testID="terminal-image-chips" style={styles.imageChips} pointerEvents="box-none">
-          {hasInlineGraphics ? (
-            <Pressable
-              onPress={() => imageCtx.openSnapshot('终端内联图片')}
-              style={({ pressed }) => [styles.imageChip, pressed && styles.programButtonPressed]}
-              hitSlop={4}
-              accessibilityRole="button"
-              accessibilityLabel="查看终端内联图片画面"
-            >
-              <Text style={styles.imageChipBadge}>画面</Text>
-              <Text style={styles.imageChipText}>查看终端图片</Text>
-            </Pressable>
-          ) : null}
-          {screenImages.map((path) => {
-            const label = fileName(path);
-            return (
-              <Pressable
-                key={path}
-                onPress={() => imageCtx.openPath(path, label)}
-                style={({ pressed }) => [styles.imageChip, pressed && styles.programButtonPressed]}
-                hitSlop={4}
-                accessibilityRole="button"
-                accessibilityLabel={`查看图片 ${label}`}
-              >
-                <Text style={styles.imageChipBadge}>IMG</Text>
-                <Text style={styles.imageChipText} numberOfLines={1}>{label}</Text>
-              </Pressable>
-            );
-          })}
-          {conversationImages.map((image, index) => {
-            const label = `${agentImages?.label ?? '对话'} 图片${conversationImages.length > 1 ? ` ${index + 1}` : ''}`;
-            const open = () => { if (image.path) imageCtx.openPath(image.path, label); else if (image.uri) imageCtx.openUri(image.uri, label); };
-            return (
-              <Pressable
-                key={image.path ?? image.uri ?? index}
-                onPress={open}
-                style={({ pressed }) => [styles.imageChip, pressed && styles.programButtonPressed]}
-                hitSlop={4}
-                accessibilityRole="button"
-                accessibilityLabel={`查看${label}`}
-              >
-                <Text style={styles.imageChipBadge}>图</Text>
-                <Text style={styles.imageChipText} numberOfLines={1}>{label}</Text>
-              </Pressable>
-            );
-          })}
+          <Pressable
+            onPress={() => imageCtx.openSnapshot('终端内联图片')}
+            style={({ pressed }) => [styles.imageChip, pressed && styles.programButtonPressed]}
+            hitSlop={4}
+            accessibilityRole="button"
+            accessibilityLabel="查看终端内联图片画面"
+          >
+            <Text style={styles.imageChipBadge}>画面</Text>
+            <Text style={styles.imageChipText}>查看终端图片</Text>
+          </Pressable>
         </View>
       ) : null}
       {pinchSize !== null ? (
@@ -1489,6 +1784,8 @@ const styles = StyleSheet.create({
   // The selection layer draws handles and highlight past the lines on screen.
   clip: { overflow: 'hidden' },
   content: { paddingHorizontal: SIDE_PADDING, paddingTop: LIST_BOTTOM_PADDING },
+  inlineSlotRow: { overflow: 'visible' },
+  inlineSlotAnchor: { zIndex: 2 },
   edge: { minHeight: 48, paddingVertical: 2, alignItems: 'center', justifyContent: 'center' },
   edgeButton: { minHeight: 44, paddingHorizontal: 16, justifyContent: 'center' },
   edgeText: { color: colors.muted, fontSize: 12 },

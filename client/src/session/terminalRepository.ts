@@ -3,6 +3,7 @@ import type { RpcChannel, SurfaceTarget } from './terminalSession';
 import { agentItem } from './agentData';
 import { cacheStorage } from './cacheStorage';
 import { SnapshotCache } from './snapshotCache';
+import { parseInlineImages } from '../protocol/frames';
 import type { ScreenState } from '../protocol/screen';
 
 export type TerminalHead = Record<string, unknown>;
@@ -17,7 +18,13 @@ export function parseTerminalScreen(value: unknown): ScreenState | null {
   if (!value || typeof value !== 'object') return null;
   const raw = value as ScreenState;
   if (!Array.isArray(raw.rows) || raw.rows.length > 500 || !raw.rows.every(row => typeof row === 'string' && row.length < 100_000) || !raw.cursor) return null;
-  return { rows: raw.rows, rev: 0, cursor: { x: Number(raw.cursor.x) || 0, y: Number(raw.cursor.y) || 0 } };
+  const inlineImages = parseInlineImages(raw.inlineImages);
+  return {
+    rows: raw.rows,
+    rev: 0,
+    cursor: { x: Number(raw.cursor.x) || 0, y: Number(raw.cursor.y) || 0 },
+    ...(inlineImages?.length ? { inlineImages } : {}),
+  };
 }
 type LocalCaches = { heads: SnapshotCache<TerminalHead>; screens: SnapshotCache<ScreenState> };
 const caches = new Map<string, LocalCaches>();

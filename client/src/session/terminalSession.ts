@@ -1,5 +1,5 @@
 import { RpcCallError, type ConnectionStatus } from '../protocol/connection';
-import type { PushFrame } from '../protocol/frames';
+import { parseInlineImages, type PushFrame, type ScreenInlineImage } from '../protocol/frames';
 import { encodeKey, Keys, type Key, type KeyAction } from '../protocol/keys';
 import { applyDiff, applyFull, EMPTY_SCREEN, screenHash, type ScreenState } from '../protocol/screen';
 import { ReadingPositionSearch, type ReadingPosition } from './readingPosition';
@@ -39,6 +39,8 @@ export type Browse = {
   kind?: 'application';
   frozenRows: readonly string[];
   olderRows: readonly string[];
+  frozenInlineImages?: readonly ScreenInlineImage[];
+  olderInlineImages?: readonly ScreenInlineImage[];
   cursor: string | null;
   started: boolean;
   exhausted: boolean;
@@ -589,7 +591,7 @@ export class TerminalSession {
   }
 
   private async fillPreparedHistory(target: SurfaceTarget, first: HistoryPage, generation: number): Promise<void> {
-    let page = first, collected = first.rows;
+    let page = first, collected = first.rows, collectedImages = first.inlineImages ?? [];
     const seen = new Set<string>();
     try {
       for (let count = 1; page.nextCursor && collected.length < this.historyPageLines && count < 8; count++) {
@@ -606,8 +608,15 @@ export class TerminalSession {
         // takes the same promise. The first page never waits for this runway.
         if (generation !== this.historyToken || this.state.browse || this.disposed) return;
         this.preparedPages.delete(cursor);
+        collectedImages = [...(page.inlineImages ?? []), ...shiftInlineImages(collectedImages, page.rows.length)];
         collected = [...page.rows, ...collected];
-        this.preparedPage = { ...page, rows: collected, anchorRows: first.anchorRows };
+        this.preparedPage = {
+          ...page,
+          rows: collected,
+          anchorRows: first.anchorRows,
+          ...(collectedImages.length ? { inlineImages: collectedImages } : {}),
+          ...(first.anchorInlineImages?.length ? { anchorInlineImages: first.anchorInlineImages } : {}),
+        };
       }
     } catch {
       // The first page stays usable. A later browse can retry this cursor.
@@ -791,6 +800,7 @@ export class TerminalSession {
       browse: {
         frozenRows: this.state.screen.rows,
         olderRows: [],
+        ...(this.state.screen.inlineImages?.length ? { frozenInlineImages: this.state.screen.inlineImages } : {}),
         cursor: null,
         started: false,
         exhausted: false,
@@ -939,7 +949,17 @@ export class TerminalSession {
       // would fail forever; splicing a new snapshot onto old pages can duplicate
       // or skip output, so discard the old pagination boundary together.
       this.historyCursors.clear();
-      browse = { frozenRows: this.state.screen.rows, olderRows: [], cursor: null, started: false, exhausted: false, loading: false, error: null, liveChanged: false };
+      browse = {
+        frozenRows: this.state.screen.rows,
+        olderRows: [],
+        ...(this.state.screen.inlineImages?.length ? { frozenInlineImages: this.state.screen.inlineImages } : {}),
+        cursor: null,
+        started: false,
+        exhausted: false,
+        loading: false,
+        error: null,
+        liveChanged: false,
+      };
       this.update({ browse, restoredReading: null, readingNotice: '已重新读取当前终端的历史' });
     }
     const token = ++this.historyToken;
@@ -971,7 +991,9 @@ export class TerminalSession {
       if (!page) page = await readPage(first ? null : browse.cursor);
       else if (page.nextCursor) seen.add(page.nextCursor);
       let olderRows: readonly string[] = page.rows;
+      let collectedImages: ScreenInlineImage[] = page.inlineImages ?? [];
       let replacementAnchor: readonly string[] | null = null;
+      let replacementAnchorImages: readonly ScreenInlineImage[] | undefined;
       if (first && page.anchorRows !== null) {
         const anchor = page.anchorRows;
         let collected = page.rows;
@@ -981,26 +1003,35 @@ export class TerminalSession {
         // the frozen screen. Walk backwards before displaying any of them.
         for (let hop = 1; page.nextCursor && !aligned.ambiguous && !(restarting && !aligned.matched) && hop < MAX_HISTORY_ALIGNMENT_PAGES && Date.now() < deadline && (!aligned.matched || aligned.olderRows.length === 0); hop++) {
           page = await readPage(page.nextCursor, Math.max(100, deadline - Date.now()));
+          collectedImages = [...(page.inlineImages ?? []), ...shiftInlineImages(collectedImages, page.rows.length)];
           collected = [...page.rows, ...collected];
           aligned = alignHistory(browse.frozenRows, collected, anchor);
         }
-        if (aligned.matched) olderRows = aligned.olderRows;
-        else {
+        if (aligned.matched) {
+          olderRows = aligned.olderRows;
+          collectedImages = shiftInlineImages(collectedImages, 0, olderRows.length);
+        } else {
           // Never erase a frozen screen just because the computer was cleared
           // or history rotated. Replacing different text needs an explicit
           // reload; equivalent repeated rows can safely use the snapshot split.
           if (!restarting && !sameVisibleRows(browse.frozenRows, anchor)) throw new RpcCallError('history_alignment', '历史与当前画面无法衔接，当前内容已保留；请重新加载历史');
-          olderRows = collected; replacementAnchor = anchor;
+          olderRows = collected; replacementAnchor = anchor; replacementAnchorImages = page.anchorInlineImages;
         }
       }
       const current = this.state.browse;
       if (token !== this.historyToken || !current) return;
       this.historyCursors = seen;
+      const nextOlderImages = first
+        ? collectedImages
+        : [...(page.inlineImages ?? []), ...shiftInlineImages(current.olderInlineImages, page.rows.length)];
+      const nextFrozenImages = replacementAnchor !== null ? replacementAnchorImages : current.frozenInlineImages;
       this.update({
         browse: {
           ...current,
           frozenRows: replacementAnchor ?? current.frozenRows,
           olderRows: first ? olderRows : [...page.rows, ...current.olderRows],
+          frozenInlineImages: nextFrozenImages?.length ? nextFrozenImages : undefined,
+          olderInlineImages: nextOlderImages.length ? nextOlderImages : undefined,
           cursor: page.nextCursor,
           started: true,
           exhausted: page.nextCursor === null,
@@ -1328,7 +1359,13 @@ export class TerminalSession {
   }
 }
 
-export type HistoryPage = { rows: string[]; anchorRows: string[] | null; nextCursor: string | null };
+export type HistoryPage = {
+  rows: string[];
+  anchorRows: string[] | null;
+  nextCursor: string | null;
+  inlineImages?: ScreenInlineImage[];
+  anchorInlineImages?: ScreenInlineImage[];
+};
 
 function gridColumns(value: unknown): number | null {
   if (!value || typeof value !== 'object' || !('render_grid' in value)) return null;
@@ -1358,7 +1395,29 @@ export function parseHistoryPage(value: unknown): HistoryPage {
   if (record.anchor_rows !== undefined && record.anchor_rows !== null && !anchorRows) throw new RpcCallError('bad_response', '历史记录位置格式不对');
   if (record.next_cursor !== null && typeof record.next_cursor !== 'string') throw new RpcCallError('bad_response', '历史分页信息不完整，请重试');
   const nextCursor = typeof record.next_cursor === 'string' && record.next_cursor.length > 0 ? record.next_cursor : null;
-  return { rows, anchorRows, nextCursor };
+  const inlineImages = parseInlineImages(record.inline_images);
+  const anchorInlineImages = parseInlineImages(record.anchor_inline_images);
+  return {
+    rows,
+    anchorRows,
+    nextCursor,
+    ...(inlineImages?.length ? { inlineImages } : {}),
+    ...(anchorInlineImages?.length ? { anchorInlineImages } : {}),
+  };
+}
+
+function shiftInlineImages(images: readonly ScreenInlineImage[] | undefined, offset: number, maxRows?: number): ScreenInlineImage[] {
+  if (!images?.length) return [];
+  const out: ScreenInlineImage[] = [];
+  for (const img of images) {
+    const start = img.row + offset;
+    const end = start + img.rows;
+    if (end <= 0 || (maxRows !== undefined && start >= maxRows)) continue;
+    const clampedRow = Math.max(0, start);
+    const clampedRows = Math.max(1, (maxRows !== undefined ? Math.min(maxRows, end) : end) - clampedRow);
+    out.push({ ...img, row: clampedRow, rows: clampedRows });
+  }
+  return out;
 }
 
 /**

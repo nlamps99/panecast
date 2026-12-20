@@ -14,6 +14,17 @@ export type Hello = { deviceId: string; appVersion: string; protocolVersion: num
 
 export type CursorPos = { x: number; y: number };
 
+export type ScreenInlineImage = {
+  key: string;
+  path: string;
+  row: number;
+  rows: number;
+  col?: number;
+  cols?: number;
+  width?: number;
+  height?: number;
+};
+
 export type DiffOp =
   | { op: 'row'; y: number; text: string }
   | { op: 'cursor'; x: number; y: number }
@@ -27,9 +38,16 @@ export type ScreenFullFrame = {
   cols: number;
   rowsCount: number;
   cursor: CursorPos;
+  inlineImages?: ScreenInlineImage[];
 };
 
-export type ScreenDiffFrame = { type: 'screen.diff'; surfaceId: string; rev: number; ops: DiffOp[] };
+export type ScreenDiffFrame = {
+  type: 'screen.diff';
+  surfaceId: string;
+  rev: number;
+  ops: DiffOp[];
+  inlineImages?: ScreenInlineImage[];
+};
 
 export type ScreenChecksumFrame = { type: 'screen.checksum'; surfaceId: string; rev: number; hash: string };
 
@@ -91,6 +109,7 @@ function parsePush(value: Record<string, unknown>): PushFrame | null {
     case 'screen.full': {
       if (!isString(value.surface_id) || !isInt(value.rev) || !isStringArray(value.rows)) return null;
       const cursor = parseCursor(value.cursor) ?? { x: 0, y: 0 };
+      const inlineImages = parseInlineImages(value.inline_images);
       return {
         type: 'screen.full',
         surfaceId: value.surface_id,
@@ -99,6 +118,7 @@ function parsePush(value: Record<string, unknown>): PushFrame | null {
         cols: isInt(value.cols) ? value.cols : 0,
         rowsCount: isInt(value.rowsCount) ? value.rowsCount : value.rows.length,
         cursor,
+        ...(inlineImages?.length ? { inlineImages } : {}),
       };
     }
     case 'screen.diff': {
@@ -110,7 +130,14 @@ function parsePush(value: Record<string, unknown>): PushFrame | null {
         // stale until the next checksum resyncs it, which is the safer failure.
         if (op) ops.push(op);
       }
-      return { type: 'screen.diff', surfaceId: value.surface_id, rev: value.rev, ops };
+      const inlineImages = parseInlineImages(value.inline_images);
+      return {
+        type: 'screen.diff',
+        surfaceId: value.surface_id,
+        rev: value.rev,
+        ops,
+        ...(inlineImages !== undefined ? { inlineImages } : {}),
+      };
     }
     case 'screen.checksum':
       if (!isString(value.surface_id) || !isInt(value.rev) || !isString(value.hash)) return null;
@@ -143,6 +170,28 @@ function parseOp(value: unknown): DiffOp | null {
 function parseCursor(value: unknown): CursorPos | null {
   if (!isObject(value) || !isInt(value.x) || !isInt(value.y)) return null;
   return { x: value.x, y: value.y };
+}
+
+export function parseInlineImages(value: unknown): ScreenInlineImage[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const out: ScreenInlineImage[] = [];
+  for (const raw of value) {
+    if (out.length >= 32) break;
+    if (!isObject(raw)) continue;
+    if (!isString(raw.key) || !raw.key || !isString(raw.path) || !raw.path || raw.path.length > 4096) continue;
+    if (!isInt(raw.row) || raw.row < 0 || !isInt(raw.rows) || raw.rows < 1 || raw.rows > 500) continue;
+    out.push({
+      key: raw.key,
+      path: raw.path,
+      row: raw.row,
+      rows: raw.rows,
+      ...(isInt(raw.col) && raw.col >= 0 ? { col: raw.col } : {}),
+      ...(isInt(raw.cols) && raw.cols >= 1 && raw.cols <= 500 ? { cols: raw.cols } : {}),
+      ...(isInt(raw.width) && raw.width > 0 ? { width: raw.width } : {}),
+      ...(isInt(raw.height) && raw.height > 0 ? { height: raw.height } : {}),
+    });
+  }
+  return out;
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {

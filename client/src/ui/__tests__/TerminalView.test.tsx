@@ -3,6 +3,8 @@ import type { PushFrame } from '../../protocol/frames';
 import { TerminalSession, type RpcChannel } from '../../session/terminalSession';
 import { readingAnchor } from '../../session/readingPosition';
 import { TerminalView } from '../TerminalView';
+import { TerminalImageContext, type TerminalImageContextValue } from '../terminalImageContext';
+import type { ConversationImages } from '../useConversationImages';
 import { RpcCallError } from '../../protocol/connection';
 import { KeyBar } from '../KeyBar';
 import { setPrefs } from '../../state/prefs';
@@ -30,6 +32,8 @@ let mockLongPress: { enabled?: boolean; onActivate: (event: { x: number; y: numb
 const mockClipboard = jest.fn(async (_text: string) => true);
 let mockPinch: MockPinch = {};
 let mockPlaceholder: { text: string | null; action: { label: string; onPress: () => void } | null } = { text: null, action: null };
+let mockImageCtx: TerminalImageContextValue | null = null;
+let mockAgentImages: ConversationImages | undefined = undefined;
 
 jest.mock('react-native', () => {
   // A host adapter keeps the real TerminalView, session and history behavior
@@ -47,7 +51,7 @@ jest.mock('react-native', () => {
       : props.children;
     return React.createElement(name === 'Text' ? 'span' : 'div', { ref: node, 'data-testid': props.testID, 'data-native': name }, children);
   });
-  return { View: host('View'), Text: host('Text'), TextInput: host('TextInput'), Pressable: host('Pressable'), ScrollView: host('ScrollView'), FlatList: host('FlatList'), Platform: { get OS() { return mockOS; } },
+  return { View: host('View'), Text: host('Text'), TextInput: host('TextInput'), Pressable: host('Pressable'), ScrollView: host('ScrollView'), FlatList: host('FlatList'), Image: host('Image'), ActivityIndicator: host('ActivityIndicator'), Platform: { get OS() { return mockOS; } },
     StyleSheet: { create: (styles: unknown) => styles, hairlineWidth: 1, absoluteFill: {} } };
 });
 jest.mock('react-native-gesture-handler', () => ({ usePinchGesture: (config: MockPinch) => { mockPinch = config; return {}; }, useNativeGesture: () => ({}),
@@ -100,7 +104,7 @@ beforeAll(() => {
 beforeEach(() => {
   (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
   mockOS = 'ios'; mockCompact = false; mockWrap = true; mockReadOnly = false; mockShowKeys = false; mockNative.clear(); mockScrollToOffset.mockClear(); mockScrollTo.mockClear();
-  mockPan = {}; mockHandlePans = []; mockClipboard.mockClear(); mockPlaceholder = { text: null, action: null }; mockLineRenders.length = 0; mockFontSize = 13; mockZoom = null;
+  mockPan = {}; mockHandlePans = []; mockClipboard.mockClear(); mockPlaceholder = { text: null, action: null }; mockImageCtx = null; mockAgentImages = undefined; mockLineRenders.length = 0; mockFontSize = 13; mockZoom = null;
   container = document.createElement('div'); document.body.appendChild(container); root = createRoot(container);
   channel = new Channel(); session = new TerminalSession(channel);
 });
@@ -108,7 +112,8 @@ afterEach(async () => { await act(async () => root.unmount()); session.dispose()
 afterAll(() => dom.window.close());
 function Harness() {
   const state = useSyncExternalStore(session.subscribe, session.getState, session.getState);
-  return <><TerminalView session={session} state={state} fontSize={mockFontSize} onFontSizeChange={() => {}} placeholder={mockPlaceholder.text} placeholderAction={mockPlaceholder.action} onTap={() => {}} readOnly={mockReadOnly} compact={mockCompact} />{mockShowKeys ? <KeyBar session={session} /> : null}</>;
+  const body = <><TerminalView session={session} state={state} fontSize={mockFontSize} onFontSizeChange={() => {}} placeholder={mockPlaceholder.text} placeholderAction={mockPlaceholder.action} onTap={() => {}} readOnly={mockReadOnly} compact={mockCompact} agentImages={mockAgentImages} />{mockShowKeys ? <KeyBar session={session} /> : null}</>;
+  return mockImageCtx ? <TerminalImageContext.Provider value={mockImageCtx}>{body}</TerminalImageContext.Provider> : body;
 }
 function callback(id: string, name: string, event: unknown) { (mockNative.get(id)?.[name] as (event: unknown) => void)(event); }
 function scroll(offset: number, content = 2000) { return { nativeEvent: { contentOffset: { x: 0, y: offset }, contentSize: { width: 390, height: content }, layoutMeasurement: { width: 390, height: 480 } } }; }
@@ -844,5 +849,112 @@ describe('selecting text on phones', () => {
     expect(mockLongPress.enabled).toBe(false);
     mockOS = 'ios'; await act(async () => root.render(<Harness />));
     expect(mockLongPress.enabled).toBe(true);
+  });
+});
+
+describe('inline terminal images', () => {
+  const TINY_PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
+
+  it('renders cmux 2.0 inline_images directly across reserved blank rows and opens lightbox on tap', async () => {
+    mockCompact = true;
+    const opened: string[] = [];
+    channel.rpc.mockImplementation(async (method, params) => {
+      if (method === 'project.read') {
+        return { name: 'kitty.png', mime_type: 'image/png', size: 68, data_base64: TINY_PNG };
+      }
+      if (method === 'surface.history') {
+        return { rows: [], anchor_rows: channel.rows, next_cursor: null };
+      }
+      return params ?? {};
+    });
+    mockImageCtx = {
+      channel,
+      target: { workspaceId: 'cmux-workspace', surfaceId: 'cmux-surface' },
+      fallbackSurfaceId: 'cmux-surface',
+      windowId: null,
+      shared: false,
+      connected: true,
+      openPath: (path) => opened.push(path),
+      openUri: (uri) => opened.push(uri),
+      openSnapshot: () => opened.push('snapshot'),
+    };
+
+    const rows = ['$ viu kitty.png', '', '', '', ''];
+    channel.rows = rows;
+    await act(async () => {
+      session.setTarget({ workspaceId: 'cmux-workspace', surfaceId: 'cmux-surface' });
+      channel.push({
+        type: 'screen.full',
+        surfaceId: 'cmux-surface',
+        rev: 1,
+        rows,
+        cols: 80,
+        rowsCount: 5,
+        cursor: { x: 0, y: 0 },
+        inlineImages: [{ key: 'g:1', path: '/tmp/kitty.png', row: 1, rows: 4, cols: 16, width: 128, height: 80 }],
+      });
+      root.render(<Harness />);
+    });
+    await act(async () => {
+      callback('terminal-output', 'onLayout', { nativeEvent: { layout: { width: 390, height: 520 } } });
+      callback('terminal-viewport', 'onLayout', { nativeEvent: { layout: { width: 390, height: 480 } } });
+    });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+    // All 4 trailing blank rows are preserved (5 total lines in the list) and the image renders inline!
+    const listData = mockNative.get('terminal-output-list')?.data as { rowFromBottom: number }[];
+    expect(listData).toHaveLength(5);
+    const imgProps = mockNative.get('terminal-inline-img-kitty.png');
+    expect((imgProps?.source as { uri?: string } | undefined)?.uri).toBe(`data:image/png;base64,${TINY_PNG}`);
+
+    // Tapping the bottommost blank row covered by the multi-row image opens the lightbox!
+    const bottomBlankLine = mockLineRenders.find((p) => (p.dataSet as { terminalRow?: string } | undefined)?.terminalRow === '0');
+    expect(bottomBlankLine).toBeDefined();
+    await act(async () => (bottomBlankLine!.onPress as () => void)());
+    expect(opened).toEqual(['/tmp/kitty.png']);
+  });
+
+  it('renders printed image paths inline below their row while keeping long-press text selection exact', async () => {
+    mockCompact = true;
+    const opened: string[] = [];
+    channel.rpc.mockImplementation(async (method) => {
+      if (method === 'project.read') {
+        return { name: 'chart.png', mime_type: 'image/png', size: 68, data_base64: TINY_PNG };
+      }
+      if (method === 'surface.history') {
+        return { rows: [], anchor_rows: channel.rows, next_cursor: null };
+      }
+      return {};
+    });
+    mockImageCtx = {
+      channel,
+      target: { workspaceId: 'cmux-workspace', surfaceId: 'cmux-surface' },
+      fallbackSurfaceId: 'cmux-surface',
+      windowId: null,
+      shared: false,
+      connected: true,
+      openPath: (path) => opened.push(path),
+      openUri: (uri) => opened.push(uri),
+      openSnapshot: () => opened.push('snapshot'),
+    };
+
+    await mount(['Saved /tmp/chart.png', 'promptReady']);
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+
+    const imgProps = mockNative.get('terminal-inline-img-chart.png');
+    expect((imgProps?.source as { uri?: string } | undefined)?.uri).toBe(`data:image/png;base64,${TINY_PNG}`);
+    const cardRow = mockNative.get('terminal-inline-card-row-chart.png');
+    expect(cardRow).toBeDefined();
+    await act(async () => (cardRow!.onPress as () => void)());
+    expect(opened).toEqual(['/tmp/chart.png']);
+
+    // Long-pressing the text line ABOVE the inline spacer rows selects its exact word without offset drift!
+    const listData = mockNative.get('terminal-output-list')?.data as { plain: string; segmentFromBottom: number }[];
+    const savedIndex = listData.findIndex((l) => l.plain === 'Saved /tmp/chart.png');
+    expect(savedIndex).toBeGreaterThan(1);
+    await longPressAt(savedIndex, 0);
+    expect(mockNative.get('terminal-selection-menu')).toBeDefined();
+    await act(async () => (mockNative.get('复制选中的文字')!.onPress as () => void)());
+    expect(mockClipboard).toHaveBeenCalledWith('Saved');
   });
 });

@@ -1,4 +1,4 @@
-import type { CursorPos, DiffOp, ScreenDiffFrame, ScreenFullFrame } from './frames';
+import type { CursorPos, DiffOp, ScreenDiffFrame, ScreenFullFrame, ScreenInlineImage } from './frames';
 import { sha256, toHex, utf8Encode } from './sha256';
 
 /**
@@ -9,12 +9,18 @@ export type ScreenState = {
   rev: number;
   rows: readonly string[];
   cursor: CursorPos;
+  inlineImages?: readonly ScreenInlineImage[];
 };
 
 export const EMPTY_SCREEN: ScreenState = { rev: 0, rows: [], cursor: { x: 0, y: 0 } };
 
 export function applyFull(frame: ScreenFullFrame): ScreenState {
-  return { rev: frame.rev, rows: frame.rows.slice(), cursor: { ...frame.cursor } };
+  return {
+    rev: frame.rev,
+    rows: frame.rows.slice(),
+    cursor: { ...frame.cursor },
+    ...(frame.inlineImages?.length ? { inlineImages: frame.inlineImages.slice() } : {}),
+  };
 }
 
 /**
@@ -30,7 +36,15 @@ export function applyFull(frame: ScreenFullFrame): ScreenState {
 export function applyDiff(state: ScreenState, frame: ScreenDiffFrame): ScreenState {
   const resets = frame.ops.length > 0 && frame.ops[0].op === 'clear';
   if (!resets && frame.rev <= state.rev) return state;
-  return { ...applyOps(state, frame.ops), rev: frame.rev };
+  const next = applyOps(state, frame.ops);
+  const inlineImages = frame.inlineImages !== undefined
+    ? (frame.inlineImages.length ? frame.inlineImages.slice() : undefined)
+    : (resets ? undefined : state.inlineImages);
+  return {
+    ...next,
+    rev: frame.rev,
+    ...(inlineImages ? { inlineImages } : {}),
+  };
 }
 
 /**

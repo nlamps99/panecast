@@ -6,6 +6,8 @@ import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { CmuxTuiBackend, callCmuxControlSocket } from '../src/cmux-tui.mjs';
+import { RelaySession } from '../src/server.mjs';
+import { encodeRawPixelsToPng, materializeTerminalGraphic } from '../src/hub/conversation-images.mjs';
 import { cmuxInstallations, cmuxNextIdentity, fnv1a32, MANAGED_DEVICE_ID } from '../src/hub/cmux-managed.mjs';
 import { discoverSources } from '../src/hub/discover.mjs';
 import { SourceRegistry } from '../src/hub/registry.mjs';
@@ -635,4 +637,245 @@ test('cmux 2.0 resolves Chief-spawned sub-agent tabs from ~/.cmux/chief/<bundle_
 
   session.dispose();
   registry.close();
+});
+
+test('cmux 2.0 terminal graphics stream materializes RGBA images and maps placements across screen.full, screen.diff, scrollback, and surface.history', async (t) => {
+  const root = await tempDir(t);
+  // 4x3 RGBA pixel buffer (48 bytes) -> PNG materialization
+  const rgba = Buffer.alloc(4 * 3 * 4);
+  for (let i = 0; i < rgba.length; i += 4) {
+    rgba[i] = 56; rgba[i + 1] = 189; rgba[i + 2] = 248; rgba[i + 3] = 255;
+  }
+  const pngBuf = encodeRawPixelsToPng(4, 3, rgba, 4);
+  assert.ok(pngBuf && pngBuf.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10])));
+  assert.equal(pngBuf.readUInt32BE(16), 4);
+  assert.equal(pngBuf.readUInt32BE(20), 3);
+
+  const mat = materializeTerminalGraphic({ id: 77, generation: 1, format: 'rgba', width: 4, height: 3, data: rgba.toString('base64') });
+  assert.ok(mat?.path?.endsWith('.png'));
+  assert.equal(mat.width, 4);
+  assert.equal(mat.height, 3);
+  const diskBytes = await readFile(mat.path);
+  assert.deepEqual(diskBytes, pngBuf);
+
+  const attachStdout = new EventEmitter();
+  let screenState = {
+    text: 'before-img\n\n\n\n\nafter-img',
+    cols: 80,
+    rows: 8,
+    cursor_row: 5,
+    cursor_col: 0,
+    revision: '1',
+  };
+  let historyLines = [];
+  const snapshot = {
+    workspaces: [{ id: W1, index: 0, name: '图形终端', focused: true }],
+    screens: [{ id: 'screen_1', index: 0, workspace_id: W1, focused: true, name: null }],
+    panes: [{ id: 'pane_1', screen_id: 'screen_1', focused: true }],
+    tabs: [{ id: TAB1, pane_id: 'pane_1', content_kind: 'terminal', content_id: T1, index: 0, focused: true, name: 'Kitty' }],
+    terminals: [{ id: T1, cols: 80, rows: 8, title: 'zsh', cwd: root }],
+  };
+
+  const backend = new CmuxTuiBackend({
+    binary: '/Applications/cmux.app/Contents/Resources/bin/cmux',
+    session: 'cmux-app',
+    cmuxVersion: 2,
+    execute: async (_bin, args) => {
+      const cmd = args.slice(2, -1).join(' ');
+      if (cmd === 'session current snapshot') return { code: 0, stdout: JSON.stringify(snapshot), stderr: '' };
+      if (cmd === `terminal ${T1} screen read --details`) return { code: 0, stdout: JSON.stringify(screenState), stderr: '' };
+      if (cmd.startsWith(`terminal ${T1} history read --styled --limit `)) return { code: 0, stdout: JSON.stringify({ lines: historyLines }), stderr: '' };
+      return { code: 0, stdout: '{}', stderr: '' };
+    },
+    spawnAttach: (_bin, args) => {
+      assert.deepEqual(args, ['--session', 'cmux-app', 'terminal', T1, 'attach', '--read-only', '--jsonl']);
+      const child = new EventEmitter();
+      child.stdout = attachStdout;
+      child.exitCode = null;
+      child.kill = () => { child.exitCode = 0; child.emit('exit', 0); };
+      queueMicrotask(() => {
+        attachStdout.emit('data', JSON.stringify({
+          type: 'stream_item',
+          protocol: 'cmux.protocol/2',
+          sequence: 1,
+          item: {
+            kind: 'snapshot',
+            render: {
+              scrollback_rows: 0,
+              size: { cols: 80, rows: 8 },
+              graphics: {
+                generation: 1,
+                images: [{ id: 77, generation: 1, format: 'rgba', width: 4, height: 3, data: rgba.toString('base64') }],
+                placements: [{
+                  image_id: 77,
+                  placement_id: 1,
+                  ordinal: 0,
+                  anchor_row: 1,
+                  anchor_col: 2,
+                  grid_rows: 4,
+                  grid_cols: 12,
+                  pixel_width: 96,
+                  pixel_height: 72,
+                  viewport_row: 1,
+                  viewport_col: 2,
+                }],
+              },
+            },
+          },
+        }) + '\n');
+      });
+      return child;
+    },
+  });
+  t.after(() => backend.close());
+
+  const frames = [];
+  const relay = new RelaySession(backend, {}, (f) => frames.push(f), () => {}, () => {});
+  t.after(() => relay.dispose());
+  await relay.process(JSON.stringify({ protocolVersion: 1, deviceId: 'iphone' }));
+  await relay.dispatch('surface.subscribe', { workspace_id: W1, surface_id: T1, lines: 20 });
+
+  assert.equal(frames.length, 1);
+  assert.equal(frames[0].type, 'screen.full');
+  assert.equal(frames[0].inline_images?.length, 1);
+  assert.deepEqual(frames[0].inline_images[0], {
+    key: 'g:77:1:0:1',
+    path: mat.path,
+    row: 1,
+    rows: 4,
+    col: 2,
+    cols: 12,
+    width: 96,
+    height: 72,
+  });
+
+  // Scroll 6 new lines into scrollback WITHOUT resending placements (exact cmux 2.0 patch behavior).
+  historyLines = ['before-img', '', '', '', '', 'after-img'];
+  screenState = {
+    text: 'line 1\nline 2\nline 3\nline 4\nline 5\nline 6',
+    cols: 80,
+    rows: 8,
+    cursor_row: 6,
+    cursor_col: 0,
+    revision: '2',
+  };
+  attachStdout.emit('data', JSON.stringify({
+    type: 'stream_item',
+    protocol: 'cmux.protocol/2',
+    sequence: 2,
+    item: {
+      kind: 'patch',
+      render: {
+        full_reset: false,
+        scrollback_rows: 6,
+        rows: [],
+      },
+    },
+  }) + '\n');
+
+  await relay.poll(relay.subscriptions.get(T1));
+  assert.equal(frames.length, 2);
+  assert.equal(frames[1].type, 'screen.full');
+  assert.equal(frames[1].rows.length, 14);
+  assert.equal(frames[1].inline_images?.[0]?.row, 1, 'anchor_row stays aligned in scrollback');
+  assert.equal(frames[1].inline_images?.[0]?.rows, 4);
+
+  // History paging slices inline_images coordinates cleanly.
+  const hist = await relay.dispatch('surface.history', { workspace_id: W1, surface_id: T1, tail_lines: 8, limit: 200 });
+  assert.equal(hist.rows.length, 6);
+  assert.equal(hist.inline_images?.length, 1);
+  assert.equal(hist.inline_images[0].row, 1);
+  assert.equal(hist.inline_images[0].rows, 4);
+
+  // Evicting the image via removed_image_ids without changing text emits a screen.diff clearing inline_images!
+  attachStdout.emit('data', JSON.stringify({
+    type: 'stream_item',
+    protocol: 'cmux.protocol/2',
+    sequence: 3,
+    item: {
+      kind: 'patch',
+      render: {
+        full_reset: false,
+        rows: [],
+        graphics: {
+          generation: 2,
+          removed_image_ids: [77],
+          placements: [],
+        },
+      },
+    },
+  }) + '\n');
+  await relay.poll(relay.subscriptions.get(T1));
+  assert.equal(frames.length, 3);
+  assert.equal(frames[2].type, 'screen.diff');
+  assert.deepEqual(frames[2].inline_images, []);
+});
+
+test('Chief and cmux 2.0 native Agent chat messages extract image attachments for both conversation and terminal views', async (t) => {
+  const root = await tempDir(t);
+  const localImg = join(root, 'diagram.png');
+  const tinyPng = encodeRawPixelsToPng(2, 2, Buffer.alloc(16, 200), 4);
+  await writeFile(localImg, tinyPng);
+
+  const bChief = `browser_${'7'.repeat(32)}`;
+  const snapshot = {
+    workspaces: [{ id: W1, index: 0, name: '总管附图', focused: true }],
+    screens: [{ id: 'screen_1', index: 0, workspace_id: W1, focused: true, name: null }],
+    panes: [{ id: 'pane_1', screen_id: 'screen_1', focused: true }],
+    tabs: [
+      { id: TAB1, pane_id: 'pane_1', content_kind: 'conversation', content_id: bChief, index: 0, focused: true, name: null, extra: { conversation: { page: 'home-dock' } } },
+    ],
+    terminals: [],
+    browsers: [{ id: bChief, url: 'about:blank', title: 'about:blank' }],
+  };
+
+  const backend = new CmuxTuiBackend({
+    binary: '/Applications/cmux.app/Contents/Resources/bin/cmux',
+    session: 'cmux-app',
+    cmuxVersion: 2,
+    bundleId: 'com.cmuxterm.app',
+    home: root,
+    execute: async (_bin, args) => {
+      if (args.includes('snapshot')) return { code: 0, stdout: JSON.stringify(snapshot), stderr: '' };
+      if (args[0] === 'chat' && args[1] === 'list') {
+        return { code: 0, stdout: JSON.stringify([{ id: 'conv_1', title: 'Chief', chief: 'chief', default: true }]), stderr: '' };
+      }
+      if (args[0] === 'chat' && args[1] === 'read') {
+        return {
+          code: 0,
+          stdout: JSON.stringify([
+            {
+              id: 'm1',
+              seq: 1,
+              author: 'user:me',
+              parts: [
+                { type: 'text', text: '看看这张架构图' },
+                { type: 'image', data: tinyPng.toString('base64'), mime_type: 'image/png' },
+              ],
+            },
+            {
+              id: 'm2',
+              seq: 2,
+              author: 'chief',
+              text: `已输出标注版本：${localImg}`,
+            },
+          ]),
+          stderr: '',
+        };
+      }
+      return { code: 0, stdout: '{}', stderr: '' };
+    },
+  });
+
+  const conv = await backend.dispatch('terminal.conversation', { workspace_id: W1, surface_id: bChief });
+  assert.equal(conv.available, true);
+  assert.equal(conv.items.length, 2);
+  assert.equal(conv.items[0].images?.length, 1);
+  assert.ok(conv.items[0].images[0].path.endsWith('.png'));
+
+  const captured = await backend.capture({ workspace_id: W1, surface_id: bChief }, 120);
+  assert.equal(captured.surface.inline_images?.length, 2);
+  assert.equal(captured.surface.inline_images[0].path, conv.items[0].images[0].path);
+  assert.equal(captured.surface.inline_images[1].path, localImg);
+  assert.equal(captured.surface.inline_images[0].rows, 8);
 });
