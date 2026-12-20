@@ -9,7 +9,7 @@
     "userInterfaceStyle": "dark",
     "ios": {
       "bundleIdentifier": "com.nzx.panecast",
-      "buildNumber": "29",
+      "buildNumber": "30",
       "supportsTablet": true,
       "icon": "./assets/panecast.icon",
       "config": {
@@ -24,7 +24,7 @@
     },
     "android": {
       "package": "com.nzx.panecast",
-      "versionCode": 29,
+      "versionCode": 30,
       "adaptiveIcon": {
         "backgroundColor": "#182335",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
