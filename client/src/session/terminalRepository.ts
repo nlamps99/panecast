@@ -72,7 +72,10 @@ export class TerminalRepository {
   /** The sidebar's view of terminals: enough for running and finished marks, newer than `cache`. */
   private summaries = new Map<string, TerminalHead>();
   private jobs: Job[] = [];
-  private running = false;
+  // A long background batch must never block the visible conversation.
+  // At most one read in each lane, with per-target deduplication across both.
+  private foreground: Job | null = null;
+  private backgroundJob: Job | null = null;
   private nextBackgroundAt = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private viewing: string | null = null;
@@ -83,6 +86,7 @@ export class TerminalRepository {
   private unsubscribe: () => void;
   constructor(private channel: RpcChannel, readonly cache: SnapshotCache<TerminalHead>) {
     this.unsubscribe = channel.onStatus(() => {
+      this.foreground = this.backgroundJob = null;
       this.generation++; this.checked.clear(); this.pending.clear(); this.batch = null;
       for (const job of this.jobs.splice(0)) job.reject(new RpcCallError('closed', '连接已断开'));
     });
@@ -101,18 +105,31 @@ export class TerminalRepository {
     return this.enqueue(() => this.channel.call<T>(method, params, 10_000), false);
   }
   private pump() {
-    if (this.running || this.stopped || !this.jobs.length) return;
+    if (this.stopped || !this.jobs.length) return;
     if (this.timer) clearTimeout(this.timer); this.timer = null;
-    let index = this.jobs.findIndex(job => job.foreground); if (index < 0) index = 0;
+    let index = this.foreground ? -1 : this.jobs.findIndex(job => job.foreground);
+    if (index < 0 && !this.backgroundJob) index = this.jobs.findIndex(job => !job.foreground);
+    if (index < 0) return;
     const job = this.jobs[index];
     if (job.foreground && job.key && job.key !== this.viewing) {
       this.jobs.splice(index, 1); job.reject(new RpcCallError('cancelled', '会话已切换')); this.pump(); return;
     }
     const wait = this.nextBackgroundAt - Date.now();
     if (!job.foreground && wait > 0) { this.timer = setTimeout(() => { this.timer = null; this.pump(); }, wait); return; }
-    this.jobs.splice(index, 1); this.running = true;
+    this.jobs.splice(index, 1);
+    const lane = job.foreground ? 'foreground' : 'backgroundJob';
+    this[lane] = job;
     if (!job.foreground) this.nextBackgroundAt = Date.now() + 1000;
-    void job.run().then(job.resolve, job.reject).finally(() => { this.running = false; this.pump(); });
+    // A second click within the same turn can supersede a foreground request.
+    const read = job.foreground ? Promise.resolve().then(() => {
+      if (this.stopped || this[lane] !== job || job.key !== this.viewing) throw new RpcCallError('cancelled', '会话已切换');
+      return job.run();
+    }) : job.run();
+    void read.then(job.resolve, job.reject).finally(() => {
+      if (this[lane] === job) this[lane] = null;
+      this.pump();
+    });
+    this.pump();
   }
   readHead(target: SurfaceTarget, foreground = false): Promise<TerminalHead> {
     const key = terminalKey(target), pending = this.pending.get(key);
@@ -167,7 +184,11 @@ export class TerminalRepository {
       const results = Array.isArray(response?.results) ? response.results : [];
       const heads = new Map<string, TerminalHead | RpcCallError>();
       wanted.forEach((target, index) => {
-        const key = terminalKey(target), entry = results[index] as { ok?: unknown; result?: unknown; error?: { code?: unknown; message?: unknown } } | undefined;
+        const key = terminalKey(target);
+        // A full read can overtake an in-flight summary. Do not let an older
+        // batch evict the new conversation or rewind its running indicator.
+        if (this.pending.has(key) || (this.summaries.get(key) ?? this.peek(target)) !== previous[index]) return;
+        const entry = results[index] as { ok?: unknown; result?: unknown; error?: { code?: unknown; message?: unknown } } | undefined;
         if (entry?.ok === true && entry.result && typeof entry.result === 'object') { heads.set(key, this.acceptHead(target, entry.result as TerminalHead, previous[index])); return; }
         const error = new RpcCallError(typeof entry?.error?.code === 'string' ? entry.error.code : 'bad_response', typeof entry?.error?.message === 'string' ? entry.error.message : '对话状态格式不对');
         this.forgetOnError(key, error); heads.set(key, error);

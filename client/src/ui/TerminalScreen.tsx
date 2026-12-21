@@ -283,6 +283,11 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
   }), [chat, readOnly, machine, actions, fileTabs, shared, setTerminalPresentation, desktopShell, target]);
 
   const nonTerminal = Boolean(surface && !isTerminalSurface(surface));
+  useEffect(() => {
+    if (!compact || !terminalActive || nonTerminal || !target) return;
+    const timer = setInterval(() => { void session.checkLiveScreen(); }, 6000);
+    return () => clearInterval(timer);
+  }, [compact, terminalActive, nonTerminal, target, session]);
   const fallbackSurfaceId = nonTerminal ? siblings.find(isTerminalSurface)?.id ?? target?.surfaceId ?? null : target?.surfaceId ?? null;
   useEffect(() => {
     if (nonTerminal) session.cancelNonTerminalSubscription();

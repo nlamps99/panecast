@@ -333,3 +333,34 @@ describe('classifyClose', () => {
     expect(classifyClose(opened, code, reason)).toBe(expected);
   });
 });
+
+it('checks the return path after a live read times out even if push traffic continues', async () => {
+  const { connection, latest } = setup({ probeTimeoutMs: 3000 });
+  connection.start();
+  const socket = latest(); socket.open();
+  const read = connection.call('terminal.conversation', {}, 6000).catch(e => e.code);
+  await jest.advanceTimersByTimeAsync(5000);
+  socket.receive({ type: 'screen.checksum', surface_id: 'other', rev: 1, hash: 'h' });
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(await read).toBe('timeout');
+  expect(socket.sent.map(line => JSON.parse(line).method)).toContain('host.battery');
+  await jest.advanceTimersByTimeAsync(3000);
+  expect(socket.closed).not.toBeNull();
+  connection.stop();
+});
+
+it('keeps the session if only the read was slow, without resending input', async () => {
+  const { connection, latest } = setup({ probeTimeoutMs: 3000 });
+  connection.start();
+  const socket = latest(); socket.open();
+  const read = connection.call('surface.subscribe', {}, 6000).catch(e => e.code);
+  await jest.advanceTimersByTimeAsync(6000);
+  expect(await read).toBe('timeout');
+  const probe = socket.json(2);
+  expect(probe.method).toBe('host.battery');
+  socket.receive({ id: probe.id, ok: true, result: {} });
+  await jest.advanceTimersByTimeAsync(4000);
+  expect(socket.closed).toBeNull();
+  expect(socket.sent).toHaveLength(3);
+  connection.stop();
+});

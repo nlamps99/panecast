@@ -218,6 +218,10 @@ export class TerminalSession {
   private readonly log: (message: string) => void;
   private screens = new Map<string, ScreenState>();
   private receivedScreen = false;
+  private checksumAhead = false;
+  private transientSubscriptionError = false;
+  private checkingScreen = false;
+  private nextScreenCheck = 0;
 
   constructor(
     private readonly channel: RpcChannel,
@@ -320,6 +324,38 @@ export class TerminalSession {
     if (target) void this.subscribeCurrent();
   }
 
+  /** Called only by the visible phone screen. A quiet terminal may be healthy:
+   * compare its tail before replacing a subscription that stopped pushing. */
+  async checkLiveScreen(): Promise<void> {
+    const { target, subscription, screen, browse } = this.state;
+    if (this.disposed || !target || !this.channel.isOpen || this.replacing || browse || this.checkingScreen || Date.now() < this.nextScreenCheck) return;
+    if (subscription === 'error' && this.transientSubscriptionError) {
+      this.retrySubscription();
+      return;
+    }
+    if (subscription !== 'live') return;
+    const token = this.subscribeToken;
+    this.checkingScreen = true;
+    this.nextScreenCheck = Date.now() + 30_000;
+    try {
+      const result = await this.channel.call<{ text?: string }>('surface.read_text', {
+        workspace_id: target.workspaceId, surface_id: target.surfaceId, lines: 32,
+      }, 6000);
+      if (this.disposed || token !== this.subscribeToken || this.state.screen !== screen || this.state.browse ||
+          !sameTarget(target, this.state.target) || typeof result?.text !== 'string') return;
+      const tail = (rows: readonly string[]) => plainTerminalRows(rows.slice(-32)).join('\n').trimEnd().split('\n').slice(-12);
+      const remote = tail(result.text.split('\n'));
+      const local = tail(screen.rows);
+      if (remote.length !== local.length || remote.some((line, i) => line !== local[i])) {
+        this.resync('live screen differs from the terminal');
+      }
+    } catch {
+      // Older gateways may not expose read_text. A failed probe is not a changed screen.
+    } finally {
+      this.checkingScreen = false;
+    }
+  }
+
   /** "重试" after the terminal could not be opened: subscribe to the same target again. */
   retrySubscription(): void {
     if (this.disposed || !this.state.target || this.replacing || this.state.subscription === 'subscribing' || this.state.subscription === 'live') return;
@@ -339,6 +375,9 @@ export class TerminalSession {
     const target = this.state.target;
     if (!target || !this.channel.isOpen || this.options.canSubscribe?.(target) === false) return;
     const token = ++this.subscribeToken;
+    this.checksumAhead = false;
+    this.transientSubscriptionError = false;
+    this.nextScreenCheck = Date.now() + 12_000;
     this.update({ subscription: 'subscribing', subscriptionError: null });
     for (let attempt = 0; attempt < SUBSCRIBE_ATTEMPTS; attempt++) {
       try {
@@ -363,6 +402,8 @@ export class TerminalSession {
           if (token !== this.subscribeToken) return;
           continue;
         }
+        this.transientSubscriptionError = error instanceof RpcCallError &&
+          ['timeout', 'session_not_attached', 'rate_limited', 'send_failed', 'offline'].includes(error.code);
         const inaccessible = error instanceof RpcCallError && ['source_revoked', 'read_only', 'invalid_target', 'not_found'].includes(error.code);
         if (inaccessible) {
           const key = JSON.stringify([target.workspaceId, target.surfaceId]);
@@ -487,9 +528,15 @@ export class TerminalSession {
       case 'screen.checksum': {
         if (!target || frame.surfaceId !== target.surfaceId) return;
         if (this.state.subscription !== 'live') return;
-        // A checksum for another rev describes a screen we are not showing
-        // (frames can be reordered through the broker); wait for the next one.
-        if (frame.rev !== this.state.screen.rev) return;
+        // Tolerate a reordered checksum. If the next one is still ahead and
+        // no screen arrived, the missing diff might be the last output.
+        if (frame.rev > this.state.screen.rev) {
+          if (this.checksumAhead) this.resync('screen behind consecutive checksums');
+          this.checksumAhead = true;
+          return;
+        }
+        if (frame.rev < this.state.screen.rev) return;
+        this.checksumAhead = false;
         if (screenHash(this.state.screen.rows, this.state.screen.cursor) !== frame.hash) {
           this.resync('checksum mismatch');
         }
@@ -512,7 +559,9 @@ export class TerminalSession {
   }
 
   private setScreen(screen: ScreenState): void {
+    this.checksumAhead = false;
     this.receivedScreen = true;
+    this.nextScreenCheck = Date.now() + 12_000;
     const target = this.state.target;
     if (target) {
       const key = JSON.stringify([target.workspaceId, target.surfaceId]);

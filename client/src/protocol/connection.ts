@@ -222,7 +222,13 @@ export class RelayConnection {
     const id = String(this.nextId++);
     return new Promise<T>((resolve, reject) => {
       const timer = setTimeout(() => {
-        if (this.pending.delete(id)) reject(new RpcCallError('timeout', `${method} 超时`));
+        if (!this.pending.delete(id)) return;
+        reject(new RpcCallError('timeout', `${method} 超时`));
+        // Pushes can keep arriving when the phone's requests stop reaching
+        // the gateway. Check the return path before deciding to reconnect.
+        if (socket === this.socket && (method === 'terminal.conversation' || method === 'surface.subscribe' || method === 'surface.read_text')) {
+          this.probe();
+        }
       }, timeoutMs ?? this.opts.rpcTimeoutMs);
       this.pending.set(id, { resolve: resolve as (r: unknown) => void, reject, timer, method });
       try {

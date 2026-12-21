@@ -199,3 +199,45 @@ describe('delta head reads', () => {
     expect(channel.read.mock.calls[3][1]).toEqual({ workspace_id: 'project', surface_id: 'a', limit: 80 });
   });
 });
+
+it('continues showing the next turn while another window has an outstanding background read', async () => {
+  let finish!: (value: unknown) => void;
+  channel.read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const slow = repository.background('workspace.list');
+  repository.setViewing(a);
+  const visible = repository.readHead(a, true);
+  await tick();
+  const beforeOtherWindow = repository.peek(a)?.revision;
+  finish({ workspaces: [] });
+  await Promise.all([slow, visible]);
+  expect(beforeOtherWindow).toBe('one');
+});
+
+it('does not let an old connection hold up the next visible turn', async () => {
+  let finish!: (value: unknown) => void;
+  channel.read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  repository.setViewing(a);
+  const stale = repository.readHead(a, true).catch(() => null);
+  await tick();
+  for (const listener of channel.statuses) listener({ state: 'open' });
+  const current = repository.readHead(a, true);
+  await tick();
+  const restored = repository.peek(a)?.revision;
+  finish(snapshot('a', 'stale'));
+  await Promise.all([stale, current]);
+  expect(restored).toBe('one');
+  expect(repository.peek(a)?.revision).toBe('one');
+});
+
+it('ignores a late batch summary when the full foreground read already changed the conversation', async () => {
+  let finish!: (value: unknown) => void;
+  channel.read.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const slow = repository.readHeads([a]);
+  repository.setViewing(a);
+  await tick();
+  const current = repository.readHead(a, true);
+  await tick();
+  finish({ results: [{ ok: true, result: { ...snapshot('old'), summary: true } }] });
+  await Promise.all([current, slow]);
+  expect(repository.peek(a)?.conversation_id).toBe('a');
+});

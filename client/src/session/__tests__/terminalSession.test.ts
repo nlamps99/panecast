@@ -804,3 +804,60 @@ describe('TerminalSession input', () => {
     expect(session.getState().input).toEqual({ busy: false, error: '输入没有确认送达：没有连上电脑，之后的输入已取消。请先查看终端，需要时再输入一次' });
   });
 });
+
+it('repairs a missed final diff when subsequent checksums stay ahead', async () => {
+  const channel = new FakeChannel(), session = new TerminalSession(channel);
+  session.setTarget(target); await flush(); channel.push(firstTick(['running']));
+  for (let i = 0; i < 2; i++) channel.push({ type: 'screen.checksum', surfaceId: 's1', rev: 2, hash: 'later' });
+  await flush();
+  expect(channel.methods()).toEqual(['surface.subscribe', 'surface.unsubscribe', 'surface.subscribe']);
+  session.dispose();
+});
+
+describe('a focused phone checks a quiet terminal', () => {
+  beforeEach(() => { jest.useFakeTimers({ now: 100_000, doNotFake: ['queueMicrotask'] }); });
+  afterEach(() => jest.useRealTimers());
+
+  it('ignores an idle screen and resubscribes only when its tail is out of date', async () => {
+    const channel = new FakeChannel(), session = new TerminalSession(channel);
+    session.setTarget(target); await flush(); channel.push(firstTick(['running']));
+    await session.checkLiveScreen();
+    expect(channel.methods()).toEqual(['surface.subscribe']);
+    jest.advanceTimersByTime(12_000);
+    const idle = session.checkLiveScreen();
+    channel.calls.at(-1)!.resolve({ text: 'running\n' });
+    await idle;
+    expect(channel.methods()).toEqual(['surface.subscribe', 'surface.read_text']);
+    jest.advanceTimersByTime(30_000);
+    const changed = session.checkLiveScreen();
+    channel.calls.at(-1)!.resolve({ text: 'completed' });
+    await changed; await flush();
+    expect(channel.methods().slice(-2)).toEqual(['surface.unsubscribe', 'surface.subscribe']);
+    expect(session.getState().target).toEqual(target);
+    session.dispose();
+  });
+
+  it('ignores a late reply after switching windows', async () => {
+    const channel = new FakeChannel(), session = new TerminalSession(channel);
+    session.setTarget(target); await flush(); channel.push(firstTick(['a']));
+    jest.advanceTimersByTime(12_000);
+    const check = session.checkLiveScreen(), read = channel.calls.at(-1)!;
+    session.setTarget({ workspaceId: 'w2', surfaceId: 's2' }); await flush();
+    read.resolve({ text: 'late' }); await check; await flush();
+    expect(channel.methods().filter(method => method === 'surface.subscribe')).toHaveLength(2);
+    session.dispose();
+  });
+
+  it.each(['timeout', 'not_found'])('recovers a transient failure without retrying revoked targets (%s)', async code => {
+    const channel = new FakeChannel(), session = new TerminalSession(channel);
+    channel.autoReply.delete('surface.subscribe');
+    session.setTarget(target);
+    channel.calls[0].reject(new RpcCallError(code, 'failed')); await flush();
+    channel.autoReply.add('surface.subscribe');
+    jest.advanceTimersByTime(12_000);
+    await session.checkLiveScreen(); await flush();
+    expect(channel.methods()).toHaveLength(code === 'timeout' ? 2 : 1);
+    expect(session.getState().subscription).toBe(code === 'timeout' ? 'live' : 'error');
+    session.dispose();
+  });
+});
