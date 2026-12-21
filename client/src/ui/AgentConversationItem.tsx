@@ -5,7 +5,7 @@ import type { AgentToolGroup } from '../session/agentTimeline';
 import { useAppearance } from '../state/appearance';
 import { itemText, type AgentItem } from '../session/sourceStore';
 import { PATH_TEXT_DATA } from '../input/terminalCopy';
-import { MarkdownLite } from './MarkdownLite';
+import { isDiffBlock, MarkdownLite } from './MarkdownLite';
 import { ConversationImages, useTerminalImages } from './RemoteImage';
 import { colors, fonts } from './theme';
 
@@ -68,7 +68,13 @@ export const AgentMessage = memo(function AgentMessage({
   const hidePlaceholderText = Boolean(imageCtx && hasImages && content.trim() === '[图片]');
 
   if (isUser) {
-    const limit = 4000;
+    const userLines = content.split('\n');
+    const foldableUser = content.length > 680 || userLines.length > 16;
+    const previewText = !foldableUser || expanded
+      ? content
+      : userLines.length > 16
+      ? `${userLines.slice(0, 12).join('\n')}…`
+      : `${content.slice(0, 640)}…`;
     return (
       <View style={styles.userRow}>
         <View style={styles.userBubble}>
@@ -79,15 +85,15 @@ export const AgentMessage = memo(function AgentMessage({
               style={[styles.userText, scaled(chatScale, false)]}
               {...PATH_TEXT_DATA}
             >
-              {expanded ? content : content.slice(0, limit)}
+              {previewText}
             </Text>
           ) : null}
           <View testID={hidePlaceholderText ? `codex-item-${item.id}` : undefined}>
             <ConversationImages text={content} images={item.images} />
           </View>
-          {content.length > limit ? (
+          {foldableUser ? (
             <Pressable onPress={() => setExpanded(!expanded)} style={styles.inlineToggle} accessibilityRole="button" accessibilityState={{ expanded }}>
-              <Text style={styles.toggle}>{expanded ? '收起' : '展开全文'}</Text>
+              <Text style={styles.toggle}>{expanded ? '收起 ▴' : '展开全文 ▾'}</Text>
             </Pressable>
           ) : null}
         </View>
@@ -106,6 +112,8 @@ export const AgentMessage = memo(function AgentMessage({
       : item.tool || '工具';
     const headline = (item.command || content.split('\n')[0] || kindLabel).trim();
     const rest = item.command && content && content.trim() !== item.command.trim() ? content.trim() : (!item.command && content.includes('\n') ? content : '');
+    const shownRest = expanded ? rest : rest.slice(0, limit);
+    const diffOutput = Boolean(shownRest && isDiffBlock(shownRest, item.type === 'fileChange' ? 'diff' : undefined));
     return (
       <View style={styles.toolItemRow}>
         <View style={styles.toolCard}>
@@ -122,22 +130,49 @@ export const AgentMessage = memo(function AgentMessage({
             </Text>
             {isFailed ? <Text style={[styles.toolStatus, styles.failed]}>失败</Text> : isRunning ? <Text style={[styles.toolStatus, styles.running]}>进行中</Text> : null}
           </View>
-          {!hidePlaceholderText && rest ? (
-            <Text
-              testID={`codex-item-${item.id}`}
-              selectable
-              style={[styles.toolOutputText, scaled(chatScale, true)]}
-              {...PATH_TEXT_DATA}
-            >
-              {expanded ? rest : rest.slice(0, limit)}
-            </Text>
+          {!hidePlaceholderText && shownRest ? (
+            diffOutput ? (
+              <View testID={`codex-item-${item.id}`} style={styles.toolDiffBox}>
+                {shownRest.split('\n').map((line, idx) => {
+                  const add = line.startsWith('+') && !line.startsWith('+++');
+                  const del = line.startsWith('-') && !line.startsWith('---');
+                  const hunk = line.startsWith('@@');
+                  return (
+                    <View key={idx} style={[styles.toolDiffLine, add && styles.toolDiffAdd, del && styles.toolDiffDel, hunk && styles.toolDiffHunk]}>
+                      <Text
+                        selectable
+                        style={[
+                          styles.toolDiffText,
+                          scaled(chatScale, true),
+                          add && { color: colors.green },
+                          del && { color: colors.red },
+                          hunk && { color: colors.cyan },
+                        ]}
+                        {...PATH_TEXT_DATA}
+                      >
+                        {line || ' '}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+            ) : (
+              <Text
+                testID={`codex-item-${item.id}`}
+                selectable
+                style={[styles.toolOutputText, scaled(chatScale, true)]}
+                {...PATH_TEXT_DATA}
+              >
+                {shownRest}
+              </Text>
+            )
           ) : null}
           <View testID={hidePlaceholderText ? `codex-item-${item.id}` : undefined}>
             <ConversationImages text={content} images={item.images} />
           </View>
           {rest.length > limit ? (
             <Pressable onPress={() => setExpanded(!expanded)} style={styles.inlineToggle} accessibilityRole="button" accessibilityState={{ expanded }}>
-              <Text style={styles.toggle}>{expanded ? '收起输出' : '展开全部输出'}</Text>
+              <Text style={styles.toggle}>{expanded ? '收起输出 ▴' : '展开全部输出 ▾'}</Text>
             </Pressable>
           ) : null}
         </View>
@@ -300,6 +335,31 @@ const styles = StyleSheet.create({
     lineHeight: 18,
   },
   toolOutputText: {
+    color: colors.inkDim,
+    fontFamily: fonts.mono,
+    fontSize: 11.5,
+    lineHeight: 17,
+  },
+  toolDiffBox: {
+    borderRadius: 8,
+    overflow: 'hidden',
+    backgroundColor: 'rgba(0, 0, 0, 0.22)',
+    paddingVertical: 4,
+  },
+  toolDiffLine: {
+    paddingHorizontal: 8,
+    paddingVertical: 1,
+  },
+  toolDiffAdd: {
+    backgroundColor: 'rgba(52, 211, 153, 0.13)',
+  },
+  toolDiffDel: {
+    backgroundColor: 'rgba(248, 113, 113, 0.13)',
+  },
+  toolDiffHunk: {
+    backgroundColor: 'rgba(56, 189, 248, 0.09)',
+  },
+  toolDiffText: {
     color: colors.inkDim,
     fontFamily: fonts.mono,
     fontSize: 11.5,

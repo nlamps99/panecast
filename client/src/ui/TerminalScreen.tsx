@@ -122,6 +122,10 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
   const menu = useSheet();
   const tabsSheet = useSheet();
   const capsuleSwipe = useRef<{ x: number; y: number; swiped: boolean } | null>(null);
+  const stageGesture = useRef<{ x: number; y: number; edgeBack: boolean; axis: 'h' | 'v' | null; done: boolean } | null>(null);
+  const [tabToast, setTabToast] = useState<string | null>(null);
+  const tabToastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => { if (tabToastTimer.current) clearTimeout(tabToastTimer.current); }, []);
   const terminalView = useRef<TerminalViewHandle>(null);
   // 对话 and 纯净 both show the conversation record (TerminalChatView, TerminalCleanView) and send whole lines.
   const chat = terminalPresentation !== 'terminal';
@@ -350,9 +354,13 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
     if (!target || siblings.length < 2 || activeSiblingIndex < 0) return;
     const nextIndex = activeSiblingIndex + delta;
     if (nextIndex < 0 || nextIndex >= siblings.length) return;
+    const nextSurface = siblings[nextIndex];
     actions.clearError();
-    session.setTarget({ workspaceId: target.workspaceId, surfaceId: siblings[nextIndex].id });
+    session.setTarget({ workspaceId: target.workspaceId, surfaceId: nextSurface.id });
     selectionHaptic();
+    if (tabToastTimer.current) clearTimeout(tabToastTimer.current);
+    setTabToast(`${nextSurface.title} · ${nextIndex + 1}/${siblings.length}`);
+    tabToastTimer.current = setTimeout(() => setTabToast(null), 1100);
   };
   // A terminal's tab in the desktop header row.
   const terminalChip = (item: SurfaceInfo) => {
@@ -502,6 +510,7 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
     ? (target && actionError)
       ?? (target && workspaceActionState.error?.workspaceId === target.workspaceId ? actionErrorText(workspaceActionState.error) : null)
       ?? banner
+      ?? tabToast
     : null;
   const isAgentChatMode = chat || cmuxChat;
 
@@ -520,6 +529,42 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
           const { width, height } = event.nativeEvent.layout;
           setPaneSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
         }}
+        onTouchStart={(event) => {
+          if (!compact || sidebar) return;
+          const touch = event.nativeEvent.touches?.[0];
+          if (!touch) return;
+          stageGesture.current = {
+            x: touch.pageX,
+            y: touch.pageY,
+            edgeBack: touch.pageX <= insets.left + 26,
+            axis: null,
+            done: false,
+          };
+        }}
+        onTouchMove={(event) => {
+          const g = stageGesture.current;
+          const touch = event.nativeEvent.touches?.[0];
+          if (!compact || sidebar || !g || g.done || !touch) return;
+          const dx = touch.pageX - g.x;
+          const dy = touch.pageY - g.y;
+          if (!g.axis) {
+            if (Math.abs(dy) > 16 && Math.abs(dy) > Math.abs(dx)) { g.axis = 'v'; return; }
+            if (Math.abs(dx) > 18 && Math.abs(dx) > 1.8 * Math.abs(dy)) g.axis = 'h';
+          }
+          if (g.axis !== 'h') return;
+          if (g.edgeBack && dx > 68) {
+            g.done = true;
+            selectionHaptic();
+            backToWorkspaces();
+            return;
+          }
+          if (!g.edgeBack && chat && siblings.length > 1 && Math.abs(dx) > 78) {
+            g.done = true;
+            stepSiblingTab(dx < 0 ? 1 : -1);
+          }
+        }}
+        onTouchEnd={() => { stageGesture.current = null; }}
+        onTouchCancel={() => { stageGesture.current = null; }}
       >
         {compact && floatingNotice ? (
           <View style={styles.floatingToastWrap} pointerEvents="box-none">

@@ -45,9 +45,22 @@ function useSteadyStatus(status: ConnectionStatus): ConnectionStatus {
 }
 
 const styles = StyleSheet.create({
-  box: { gap: 8, padding: 10, borderRadius: 8, backgroundColor: colors.surface, borderLeftWidth: 3, borderLeftColor: colors.orange },
-  text: { color: colors.inkDim, fontSize: 12, lineHeight: 17 },
-  button: { alignSelf: 'flex-start', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 6, backgroundColor: colors.surfaceRaised },
-  buttonActive: { backgroundColor: colors.divider },
-  buttonText: { color: colors.green, fontSize: 13, fontWeight: '600' },
+  box: {
+    gap: 9,
+    padding: 12,
+    borderRadius: 14,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: 'rgba(251, 146, 60, 0.35)',
+  },
+  text: { color: colors.inkDim, fontSize: 12.5, lineHeight: 18 },
+  button: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 13,
+    paddingVertical: 6,
+    borderRadius: 15,
+    backgroundColor: colors.surfaceRaised,
+  },
+  buttonActive: { opacity: 0.78 },
+  buttonText: { color: colors.ink, fontSize: 12.5, fontWeight: '700' },
 });

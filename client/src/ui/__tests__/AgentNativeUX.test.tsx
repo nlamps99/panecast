@@ -4,7 +4,9 @@ import type { TerminalInputHandle } from '../../../modules/terminal-input';
 import type { TerminalSession } from '../../session/terminalSession';
 import { AgentMessage, AgentToolsSummary } from '../AgentConversationItem';
 import { InputBar } from '../InputBar';
+import { isDiffBlock, MarkdownLite } from '../MarkdownLite';
 import { NavRow, Section } from '../settings/Section';
+import { TabBar } from '../TabBar';
 
 let mockKeyboard = false;
 const mockClipboard = jest.fn(async (_text: string) => true);
@@ -257,5 +259,68 @@ describe('cmux 2.0 native Agent chat and floating capsule composer', () => {
     expect(rowBtn).not.toBeNull();
     await act(async () => { rowBtn!.click(); });
     expect(onOpenAppearance).toHaveBeenCalledTimes(1);
+  });
+
+  it('renders a 4-tab capsule bar with a floating active-session mini pill and rich prose Markdown', async () => {
+    const onOpenSession = jest.fn();
+    const longCode = Array.from({ length: 30 }, (_, i) => `const row${i} = ${i};`).join('\n');
+    const routes = [
+      { key: 'k-index', name: 'index' },
+      { key: 'k-sources', name: 'sources' },
+      { key: 'k-terminal', name: 'terminal' },
+      { key: 'k-inbox', name: 'inbox' },
+      { key: 'k-settings', name: 'settings' },
+    ];
+    const descriptors = Object.fromEntries(
+      routes.map((r) => [r.key, { options: { title: r.name === 'index' ? '工作区' : r.name === 'sources' ? '来源' : r.name === 'terminal' ? '终端' : r.name === 'inbox' ? '收件箱' : '设置' } }]),
+    );
+
+    await act(async () => {
+      root.render(
+        <>
+          <MarkdownLite
+            variant="prose"
+            text={`| 模块 | 状态 |\n| --- | --- |\n| 对话 | 已完成 |\n\n\`\`\`ts\n${longCode}\n\`\`\``}
+          />
+          <TabBar
+            state={{ index: 0, routes } as never}
+            descriptors={descriptors as never}
+            emitter={{} as never}
+            insets={{ top: 0, bottom: 0, left: 0, right: 0 }}
+            navigateToTab={jest.fn()}
+            order={['index', 'sources', 'inbox', 'settings']}
+            hiddenOn={['terminal']}
+            badges={{ inbox: 3 }}
+            activeSession={{
+              title: 'Chief',
+              workspaceTitle: 'panecast',
+              kindBadge: '总管',
+              attention: 'question',
+              onOpen: onOpenSession,
+            }}
+          />
+        </>,
+      );
+    });
+
+    // 4 primary tabs shown; terminal route is not occupying a 5th tab slot.
+    const tabs = [...container.querySelectorAll('button[role="tab"]')];
+    expect(tabs).toHaveLength(4);
+    expect(tabs.map((t) => t.getAttribute('aria-label'))).toEqual(['工作区', '来源', '收件箱，3 条未读', '设置']);
+
+    // Active session floating mini pill jumps back to the live session.
+    const livePill = container.querySelector<HTMLButtonElement>('[data-testid="active-session-pill"]');
+    expect(livePill).not.toBeNull();
+    expect(livePill?.textContent).toContain('Chief');
+    expect(livePill?.textContent).toContain('待确认');
+    await act(async () => { livePill!.click(); });
+    expect(onOpenSession).toHaveBeenCalledTimes(1);
+
+    // GFM table & long code folding work cleanly.
+    expect(container.textContent).toContain('模块');
+    expect(container.textContent).toContain('已完成');
+    expect(container.textContent).toContain('展开全部 30 行代码');
+    expect(container.textContent).not.toContain('row29');
+    expect(isDiffBlock('@@ -1,2 +1,2 @@\n-old\n+new')).toBe(true);
   });
 });

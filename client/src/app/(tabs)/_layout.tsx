@@ -9,7 +9,11 @@ import { useDesktopShortcuts } from '../../ui/useDesktopShortcuts';
 
 import { useMachine, useStore } from '../../state/hooks';
 import { useLiveLinesPref } from '../../state/useLiveLinesPref';
-import { TabBar } from '../../ui/TabBar';
+import { attentionEntries, attentionMarks, terminalKey } from '../../session/attention';
+import { surfaceKindBadge } from '../../session/surfaces';
+import { activityKey } from '../../session/terminalActivity';
+import { useTerminalActivity } from '../../ui/TerminalActivityBadge';
+import { TabBar, type ActiveSessionPill } from '../../ui/TabBar';
 import { colors } from '../../ui/theme';
 
 /**
@@ -33,17 +37,46 @@ export default function TabsLayout() {
   }, [computer?.id, pathname, desktop]);
   // The terminal's back button returns to whichever tab opened it.
   useEffect(() => { rememberTab(pathname); }, [pathname]);
-  const { unread } = useStore(inbox);
+  const { unread, items: inboxItems } = useStore(inbox);
+  const { target } = useStore(session);
+  const { workspaces, surfaces, known } = useStore(machine.workspaces);
+  const activity = useTerminalActivity(machine);
   // The layout lives as long as the connection, so the history-lines pref follows changes here.
   useLiveLinesPref(session);
   useDesktopShortcuts(machine, desktop, pathname);
+
+  let activeSession: ActiveSessionPill | null = null;
+  if (!desktop && target) {
+    const ws = workspaces.find((w) => w.id === target.workspaceId) ?? known.workspaces[target.workspaceId];
+    const list = surfaces[target.workspaceId] ?? known.surfaces[target.workspaceId] ?? [];
+    const surf = list.find((s) => s.id === target.surfaceId);
+    const act = activity[activityKey(target)];
+    const marks = attentionMarks(attentionEntries({ computerId: computer?.id ?? null, items: inboxItems, activity, terminals: [] }));
+    const attention = marks.terminals.get(terminalKey(target.workspaceId, target.surfaceId));
+    activeSession = {
+      title: surf?.title || '当前会话',
+      workspaceTitle: ws?.title || '',
+      kindBadge: surf ? surfaceKindBadge(surf) : null,
+      activity: act,
+      attention,
+      onOpen: () => router.navigate('/terminal'),
+    };
+  }
 
   const tabs = (
     <Tabs
       backBehavior="firstRoute"
       screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: colors.canvas } }}
       tabBar={(props) => (
-        desktop ? null : <TabBar {...props} order={['index', 'sources', 'terminal', 'inbox', 'settings']} hiddenOn={['terminal']} badges={{ inbox: unread }} />
+        desktop ? null : (
+          <TabBar
+            {...props}
+            order={['index', 'sources', 'inbox', 'settings']}
+            hiddenOn={['terminal']}
+            badges={{ inbox: unread }}
+            activeSession={activeSession}
+          />
+        )
       )}
     >
       <Tabs.Screen name="index" options={{ title: '工作区' }} />

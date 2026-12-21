@@ -137,23 +137,23 @@ const EMPTY_INBOX = { items: [] } as never;
 const emptyInbox = () => EMPTY_INBOX;
 
 const styles = StyleSheet.create({
-  section: { gap: 14 },
-  heading: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingTop: 8, paddingBottom: 4, paddingHorizontal: 2, borderRadius: 6 },
+  section: { gap: 12 },
+  heading: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingVertical: 6, paddingHorizontal: 6, borderRadius: 10 },
   hovered: { backgroundColor: colors.surfaceRaised },
-  fold: { width: 12, color: colors.inkDim, fontSize: 14 },
+  fold: { width: 12, color: colors.inkDim, fontSize: 13 },
   dot: { width: 7, height: 7, borderRadius: 4 },
-  name: { flexShrink: 1, color: colors.inkDim, fontSize: 12, fontWeight: '700', letterSpacing: 0.3 },
+  name: { flexShrink: 1, color: colors.inkDim, fontSize: 12.5, fontWeight: '700', letterSpacing: 0.2 },
   current: { color: colors.ink },
   note: { flex: 1, color: colors.muted, fontSize: 11, textAlign: 'right' },
-  list: { gap: 14 },
+  list: { gap: 12 },
   group: { gap: 4 },
   // As tall as the selected computer's rows, which carry the pin and close buttons.
-  row: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 38 },
-  workspace: { flex: 1, color: colors.ink, fontSize: 14, fontWeight: '600' },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 36 },
+  workspace: { flex: 1, color: colors.ink, fontSize: 14, fontWeight: '700' },
   pinned: { color: colors.yellow, fontSize: 13, paddingHorizontal: 8 },
-  surface: { flexDirection: 'row', alignItems: 'center', gap: 6, padding: 10, borderRadius: 8 },
+  surface: { flexDirection: 'row', alignItems: 'center', gap: 7, paddingHorizontal: 10, paddingVertical: 9, borderRadius: 12 },
   opening: { opacity: 0.6 },
-  surfaceText: { flex: 1, color: colors.inkDim, fontSize: 13 },
+  surfaceText: { flex: 1, color: colors.inkDim, fontSize: 13, fontWeight: '500' },
   hint: { color: colors.muted, fontSize: 13 },
   error: { color: colors.red, fontSize: 12 },
 });

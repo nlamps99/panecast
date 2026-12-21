@@ -67,16 +67,63 @@ function ProfileName({ profile, onSave }: { profile: KeyboardProfile; onSave(nam
   return <View style={styles.row}><TextInput defaultValue={profile.name} onChangeText={setName} maxLength={32} style={[styles.input, styles.grow]} accessibilityLabel="快捷键配置名称" onSubmitEditing={() => onSave(name)} /><SmallButton label="改名" a11y="保存配置名称" disabled={!name.trim() || name.trim() === profile.name} onPress={() => onSave(name)} /></View>;
 }
 function SmallButton({ label, a11y, disabled, onPress }: { label: string; a11y: string; disabled?: boolean; onPress(): void }) {
-  return <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={a11y} accessibilityState={{ disabled }} style={[styles.small, disabled && styles.dim]}><Text style={styles.label}>{label}</Text></Pressable>;
+  return <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={a11y} accessibilityState={{ disabled }} style={[styles.small, disabled && styles.dim]}><Text style={styles.smallLabel}>{label}</Text></Pressable>;
 }
 function Chip({ label, selected, disabled, onPress }: { label: string; selected?: boolean; disabled?: boolean; onPress(): void }) {
-  return <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityState={{ selected, disabled }} style={[styles.chip, selected && styles.selected, disabled && styles.dim]}><Text style={styles.label}>{label}</Text></Pressable>;
+  return <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityState={{ selected, disabled }} style={[styles.chip, selected && styles.selected, disabled && styles.dim]}><Text style={[styles.label, selected && styles.selectedLabel]}>{label}</Text></Pressable>;
 }
 const styles = StyleSheet.create({
-  body: { padding: 14, gap: 12 }, row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' }, grow: { flex: 1 },
-  chip: { paddingHorizontal: 10, paddingVertical: 9, borderRadius: 8, borderWidth: 1, borderColor: colors.divider, backgroundColor: colors.surfaceRaised }, selected: { borderColor: colors.green },
-  label: { color: colors.ink, fontSize: 13 }, title: { color: colors.ink, fontSize: 15, fontWeight: '600' }, note: { color: colors.muted, fontSize: 12, lineHeight: 18 }, error: { color: colors.red, fontSize: 12, padding: 14 },
-  keyRow: { flexDirection: 'row', alignItems: 'center', gap: 8, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.divider, paddingVertical: 2 },
-  number: { color: colors.muted, fontSize: 12, width: 18 }, keyName: { flex: 1, color: colors.ink, fontSize: 13 }, small: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 5 },
-  dim: { opacity: 0.35 }, input: { color: colors.ink, backgroundColor: colors.surfaceSunken, padding: 10, borderRadius: 8, fontSize: 14, minWidth: 100 },
+  body: { padding: 16, gap: 12 },
+  row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
+  grow: { flex: 1 },
+  chip: {
+    paddingHorizontal: 13,
+    height: 34,
+    justifyContent: 'center',
+    borderRadius: 17,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+    backgroundColor: colors.surfaceRaised,
+  },
+  selected: { backgroundColor: colors.ink, borderColor: colors.ink },
+  label: { color: colors.ink, fontSize: 13, fontWeight: '600' },
+  selectedLabel: { color: colors.canvas, fontWeight: '700' },
+  title: { color: colors.ink, fontSize: 15.5, fontWeight: '700', marginTop: 4 },
+  note: { color: colors.muted, fontSize: 12.5, lineHeight: 18 },
+  error: { color: colors.red, fontSize: 12.5, padding: 14 },
+  keyRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 13,
+    backgroundColor: colors.surfaceSunken,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+  },
+  number: { color: colors.muted, fontSize: 12, fontWeight: '600', width: 20 },
+  keyName: { flex: 1, color: colors.ink, fontSize: 13.5, fontWeight: '600' },
+  small: {
+    minWidth: 36,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+    backgroundColor: colors.surfaceRaised,
+  },
+  smallLabel: { color: colors.ink, fontSize: 12.5, fontWeight: '600' },
+  dim: { opacity: 0.35 },
+  input: {
+    color: colors.ink,
+    backgroundColor: colors.surfaceSunken,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: 14,
+    fontSize: 14.5,
+    minWidth: 100,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+  },
 });

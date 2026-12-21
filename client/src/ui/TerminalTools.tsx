@@ -1,4 +1,3 @@
-import * as Clipboard from '../platform/clipboard';
 import * as Linking from 'expo-linking';
 import { useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
@@ -23,8 +22,13 @@ export function TerminalTools({ visible, onClose, state, session }: { visible: b
   const displayed = rows.slice(start, end).join('\n');
   const links = useMemo(() => terminalLinks(displayed), [displayed]);
   const copy = async (text: string) => {
-    try { setMessage(await Clipboard.setStringAsync(text) ? '已复制' : '复制失败，请长按文字选择复制'); }
-    catch { setMessage('复制失败，请长按文字选择复制'); }
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const Clipboard = require('../platform/clipboard') as typeof import('../platform/clipboard');
+      setMessage(await Clipboard.setStringAsync(text) ? '已复制' : '复制失败，请长按文字选择复制');
+    } catch {
+      setMessage('复制失败，请长按文字选择复制');
+    }
   };
   return <Sheet visible={visible} title="搜索与复制输出" onClose={onClose}>
     <View style={s.body}>
@@ -43,8 +47,10 @@ export function TerminalTools({ visible, onClose, state, session }: { visible: b
       <View style={s.row}><Button label="复制这一段" onPress={() => void copy(displayed)} /><Button label="复制全部已加载输出" onPress={() => void copy(rows.join('\n'))} /></View>
       <Text style={s.note}>{message || `已加载 ${rows.length} 行，显示第 ${rows.length ? start + 1 : 0}–${end} 行。长按文字可跨行选择。`}</Text>
       {state.browse?.error ? <Text style={s.error}>{state.browse.error}</Text> : null}
-      <Text selectable style={s.output}>{rows.slice(start, end).map((line, index) => <Text key={start + index} style={search && hits.includes(start + index) ? s.hit : undefined}>{line}{start + index < end - 1 ? '\n' : ''}</Text>)}</Text>
-      {links.map((url) => <Pressable key={url} onPress={() => void Linking.openURL(url).catch(() => setMessage('无法打开这个链接'))} accessibilityRole="link" style={s.linkTarget}><Text style={s.link}>{url}</Text></Pressable>)}
+      <View style={s.outputCard}>
+        <Text selectable style={s.output}>{rows.slice(start, end).map((line, index) => <Text key={start + index} style={search && hits.includes(start + index) ? s.hit : undefined}>{line}{start + index < end - 1 ? '\n' : ''}</Text>)}</Text>
+      </View>
+      {links.map((url) => <Pressable key={url} onPress={() => void Linking.openURL(url).catch(() => setMessage('无法打开这个链接'))} accessibilityRole="link" style={s.linkTarget}><Text style={s.link} numberOfLines={1}>{url}</Text></Pressable>)}
     </View>
   </Sheet>;
 }
@@ -52,7 +58,40 @@ function Button({ label, disabled, onPress }: { label: string; disabled?: boolea
   return <Pressable disabled={disabled} onPress={onPress} hitSlop={4} style={[s.button, disabled && s.disabled]} accessibilityRole="button"><Text style={s.label}>{label}</Text></Pressable>;
 }
 const s = StyleSheet.create({
-  body: { padding: 14, gap: 12 }, row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' }, search: { color: colors.ink, backgroundColor: colors.surfaceSunken, padding: 12, borderRadius: 8 },
-  note: { color: colors.muted, fontSize: 12 }, output: { color: colors.ink, fontFamily: fonts.mono, fontSize: 12, lineHeight: 18 }, hit: { backgroundColor: colors.surfaceRaised, color: colors.yellow },
-  button: { minHeight: 36, paddingHorizontal: 12, justifyContent: 'center', borderRadius: 6, backgroundColor: colors.surfaceRaised }, disabled: { opacity: 0.4 }, label: { color: colors.ink, fontSize: 12 }, link: { color: colors.blue, fontSize: 13 }, linkTarget: { minHeight: 36, justifyContent: 'center' }, error: { color: colors.red, fontSize: 12 },
+  body: { padding: 16, gap: 12 },
+  row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
+  search: {
+    color: colors.ink,
+    backgroundColor: colors.surfaceSunken,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    borderRadius: 16,
+    fontSize: 14.5,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+  },
+  note: { color: colors.muted, fontSize: 12.5, lineHeight: 18 },
+  outputCard: {
+    borderRadius: 16,
+    padding: 12,
+    backgroundColor: colors.surfaceSunken,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+  },
+  output: { color: colors.ink, fontFamily: fonts.mono, fontSize: 12, lineHeight: 18 },
+  hit: { backgroundColor: 'rgba(251, 191, 36, 0.22)', color: colors.yellow },
+  button: { height: 34, paddingHorizontal: 14, justifyContent: 'center', borderRadius: 17, backgroundColor: colors.surfaceRaised },
+  disabled: { opacity: 0.38 },
+  label: { color: colors.ink, fontSize: 12.5, fontWeight: '600' },
+  link: { color: colors.blue, fontSize: 13, fontWeight: '500' },
+  linkTarget: {
+    height: 34,
+    paddingHorizontal: 12,
+    borderRadius: 17,
+    justifyContent: 'center',
+    backgroundColor: colors.surfaceSunken,
+    alignSelf: 'flex-start',
+    maxWidth: '100%',
+  },
+  error: { color: colors.red, fontSize: 12.5 },
 });
