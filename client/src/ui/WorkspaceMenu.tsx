@@ -98,15 +98,21 @@ function SheetButton({
 }
 
 const styles = StyleSheet.create({
-  sheet: { gap: 8 },
-  group: { borderRadius: 14, backgroundColor: colors.surface, overflow: 'hidden' },
-  heading: { gap: 6, paddingHorizontal: 16, paddingVertical: 14, alignItems: 'center' },
-  title: { color: colors.inkDim, fontSize: 14, fontWeight: '600', textAlign: 'center' },
+  sheet: { gap: 10 },
+  group: {
+    borderRadius: 20,
+    backgroundColor: colors.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+    overflow: 'hidden',
+  },
+  heading: { gap: 6, paddingHorizontal: 18, paddingVertical: 15, alignItems: 'center' },
+  title: { color: colors.ink, fontSize: 15, fontWeight: '700', textAlign: 'center' },
   message: { color: colors.muted, fontSize: 13, lineHeight: 18, textAlign: 'center' },
   button: { height: 54, alignItems: 'center', justifyContent: 'center' },
   divided: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.divider },
   pressed: { backgroundColor: colors.surfaceRaised },
-  buttonText: { color: colors.blue, fontSize: 17 },
+  buttonText: { color: colors.ink, fontSize: 16.5, fontWeight: '500' },
   destructive: { color: colors.red },
-  bold: { fontWeight: '600' },
+  bold: { fontWeight: '700' },
 });

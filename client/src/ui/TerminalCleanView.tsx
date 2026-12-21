@@ -56,11 +56,6 @@ export function TerminalCleanView({ store, session, connected, onShowTerminal, r
   return <View style={styles.container} testID="terminal-clean">
     {state.error ? <View style={styles.notice}><Text style={styles.error}>{state.error}</Text>
       <Pressable onPress={() => void store.refresh()} accessibilityRole="button" hitSlop={LINK_SLOP}><Text style={styles.link}>重试读取</Text></Pressable></View> : null}
-    {decision ? <TerminalDecisionCard key={decision.id} decision={decision} screen={terminal.screen} session={session}
-      enabled={active && connected && !readOnly && !terminal.input.busy && !state.blocked} onShowTerminal={onShowTerminal} /> : prompt ? <View style={styles.prompt}>
-      <Text style={styles.promptTitle}>终端等待选择</Text><Text selectable numberOfLines={6} style={styles.output}>{prompt}</Text>
-      <Pressable onPress={onShowTerminal} accessibilityRole="button" hitSlop={LINK_SLOP}><Text style={styles.link}>打开终端进行选择 →</Text></Pressable>
-    </View> : null}
     <View style={styles.list}><FlatList
       key={identity} ref={list} testID="terminal-clean-log" style={styles.list} contentContainerStyle={styles.content}
       data={rows} keyExtractor={(row) => row.key} inverted
@@ -86,13 +81,18 @@ export function TerminalCleanView({ store, session, connected, onShowTerminal, r
         {(state.loading && !state.items.length) || state.loadingOlder ? <ActivityIndicator color={colors.green} /> : null}
         {state.historyError ? <Pressable onPress={() => void store.loadOlder()} disabled={!connected || state.loadingOlder} accessibilityRole="button" hitSlop={LINK_SLOP}>
           <Text style={styles.link}>{state.historyError} · 重试</Text></Pressable> : null}
-        {state.items.length && !state.cursor && !state.loadingOlder ? <Text style={styles.dim}>── 对话开头 ──</Text> : null}
+        {state.items.length && !state.cursor && !state.loadingOlder ? <Text style={styles.dim}>已到对话开头</Text> : null}
       </View>}
       ListEmptyComponent={state.available === true && !state.loading ? <Text style={styles.dim}>发送消息，继续当前终端里的对话。</Text> : undefined}
     />
     {isAway ? <Pressable onPress={() => list.current?.scrollToOffset({ offset: 0, animated: true })} style={styles.jump} accessibilityRole="button" hitSlop={LINK_SLOP}>
-      <Text style={styles.link}>回到最新 ↓</Text></Pressable> : null}
+      <Text style={styles.jumpText}>↓ 最新</Text></Pressable> : null}
     </View>
+    {decision ? <TerminalDecisionCard key={decision.id} decision={decision} screen={terminal.screen} session={session}
+      enabled={active && connected && !readOnly && !terminal.input.busy && !state.blocked} onShowTerminal={onShowTerminal} /> : prompt ? <View style={styles.prompt}>
+      <Text style={styles.promptTitle}>终端等待选择</Text><Text selectable numberOfLines={6} style={styles.output}>{prompt}</Text>
+      <Pressable onPress={onShowTerminal} accessibilityRole="button" hitSlop={LINK_SLOP}><Text style={styles.link}>打开终端进行选择 →</Text></Pressable>
+    </View> : null}
     <CleanFooter footer={footer} connected={connected} reading={terminal.fromCache === true || terminal.subscription === 'subscribing'} choosing={Boolean(decision || prompt)}
       working={state.active ? currentActivity(state.items) : null} />
   </View>;
@@ -150,9 +150,8 @@ function CleanFooter({ footer, connected, reading, choosing, working }: {
 const UserLine = memo(function UserLine({ text, images }: { text: string; images?: readonly AgentImage[] }) {
   const imageCtx = useTerminalImages();
   const hidePlaceholder = Boolean(imageCtx && images?.length && text.trim() === '[图片]');
-  return <View style={styles.user} accessibilityLabel={`你：${text}`}>
-    <Text style={styles.userMark}>›</Text>
-    <View style={styles.messageCol}>
+  return <View style={styles.userWrap} accessibilityLabel={`你：${text}`}>
+    <View style={styles.userBubble}>
       {!hidePlaceholder && text ? <Text selectable style={styles.userText} {...PATH_TEXT_DATA}>{text}</Text> : null}
       <ConversationImages text={text} images={images} />
     </View>
@@ -161,11 +160,8 @@ const UserLine = memo(function UserLine({ text, images }: { text: string; images
 
 const AgentText = memo(function AgentText({ text, images }: { text: string; images?: readonly AgentImage[] }) {
   return <View style={styles.agent}>
-    <Text style={styles.agentMark}>⏺</Text>
-    <View style={styles.messageCol}>
-      <MarkdownLite text={text} />
-      <ConversationImages text={text} images={images} />
-    </View>
+    <MarkdownLite text={text} variant="prose" />
+    <ConversationImages text={text} images={images} />
   </View>;
 });
 
@@ -196,44 +192,81 @@ function ToolCall({ tool, open, onToggle }: { tool: CleanTool; open: boolean; on
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: colors.terminal },
+  container: { flex: 1, backgroundColor: colors.canvas },
   list: { flex: 1 },
-  content: { paddingHorizontal: 14, paddingVertical: 12, gap: 10 },
-  latest: { gap: 10 },
-  user: { flexDirection: 'row', gap: 8, paddingVertical: 6, paddingHorizontal: 8, borderRadius: 6, backgroundColor: colors.surfaceSunken },
-  userMark: { color: colors.green, fontFamily: fonts.mono, fontSize: 13, lineHeight: 20 },
-  userText: { color: colors.ink, fontFamily: fonts.mono, fontSize: 13, lineHeight: 20 },
-  messageCol: { flex: 1, minWidth: 0 },
-  agent: { flexDirection: 'row', gap: 8 },
-  agentMark: { color: colors.inkDim, fontSize: 10, lineHeight: 20, width: 12 },
-  tools: { paddingLeft: 20, gap: 2 },
-  toolsLine: { alignSelf: 'flex-start', paddingVertical: 2 },
-  toolsText: { color: colors.muted, fontFamily: fonts.mono, fontSize: 12, lineHeight: 18 },
-  call: { paddingLeft: 14 },
-  callLine: { paddingVertical: 1 },
+  content: { paddingHorizontal: 16, paddingVertical: 14, gap: 14 },
+  latest: { gap: 12 },
+  userWrap: { alignItems: 'flex-end', paddingLeft: 44 },
+  userBubble: {
+    paddingVertical: 9,
+    paddingHorizontal: 14,
+    borderRadius: 20,
+    backgroundColor: colors.surfaceRaised,
+    gap: 6,
+    maxWidth: '100%',
+  },
+  userText: { color: colors.ink, fontSize: 15, lineHeight: 22 },
+  agent: { gap: 8, paddingRight: 8 },
+  tools: { gap: 4 },
+  toolsLine: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+    borderRadius: 13,
+    backgroundColor: colors.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+  },
+  toolsText: { color: colors.inkDim, fontSize: 12.5, fontWeight: '500' },
+  call: { paddingLeft: 12, borderLeftWidth: 2, borderLeftColor: colors.divider, marginLeft: 8, gap: 3 },
+  callLine: { paddingVertical: 2 },
   callText: { color: colors.inkDim, fontFamily: fonts.mono, fontSize: 12, lineHeight: 18 },
-  output: { color: colors.inkDim, fontFamily: fonts.mono, fontSize: 11, lineHeight: 16, backgroundColor: colors.surfaceSunken, padding: 8, borderRadius: 6, marginVertical: 2 },
+  output: { color: colors.inkDim, fontFamily: fonts.mono, fontSize: 11.5, lineHeight: 17, backgroundColor: colors.surfaceSunken, padding: 10, borderRadius: 10, marginVertical: 2 },
   running: { color: colors.yellow },
   error: { color: colors.red, fontSize: 12 },
-  pressed: { opacity: 0.6 },
-  receipt: { color: colors.muted, fontSize: 11, alignSelf: 'flex-end', marginTop: 2 },
-  footer: { paddingHorizontal: 14, paddingTop: 7, paddingBottom: 8, gap: 2, borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.border, backgroundColor: colors.terminal },
+  pressed: { opacity: 0.65 },
+  receipt: { color: colors.muted, fontSize: 11, alignSelf: 'flex-end', marginTop: 3 },
+  footer: {
+    paddingHorizontal: 16,
+    paddingTop: 7,
+    paddingBottom: 8,
+    gap: 2,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    borderTopColor: colors.divider,
+    backgroundColor: colors.canvas,
+  },
   footerRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 8 },
   footerMark: { width: 12, fontFamily: fonts.mono, fontSize: 13, lineHeight: 19, textAlign: 'center' },
   promptMark: { color: colors.green },
   working: { color: colors.yellow },
-  footerText: { flex: 1, fontFamily: fonts.mono, fontSize: 12, lineHeight: 19 },
-  footerWorking: { color: colors.yellow, fontFamily: fonts.mono, fontSize: 12, lineHeight: 19 },
-  footerDetail: { color: colors.muted, fontFamily: fonts.mono, fontSize: 11 },
+  footerText: { flex: 1, fontSize: 12.5, lineHeight: 19 },
+  footerWorking: { color: colors.yellow, fontSize: 12.5, lineHeight: 19, fontWeight: '500' },
+  footerDetail: { color: colors.muted, fontSize: 11.5 },
   footerInput: { flex: 1, color: colors.ink, fontFamily: fonts.mono, fontSize: 12, lineHeight: 19 },
-  footerDim: { color: colors.muted, fontFamily: fonts.mono, fontSize: 12, lineHeight: 19 },
-  footerHint: { color: colors.muted, fontFamily: fonts.mono, fontSize: 11, lineHeight: 16, paddingLeft: 20 },
-  unavailable: { gap: 6, padding: 12, borderRadius: 8, backgroundColor: colors.surfaceSunken },
-  notice: { padding: 12, backgroundColor: colors.surface, gap: 4 },
-  prompt: { padding: 12, backgroundColor: colors.surfaceRaised, gap: 6, maxHeight: 210 },
-  promptTitle: { color: colors.yellow, fontSize: 13, fontWeight: '600' },
-  dim: { color: colors.muted, fontSize: 12, textAlign: 'center', paddingVertical: 8 },
-  link: { color: colors.green, fontSize: 13, paddingVertical: 4 },
+  footerDim: { color: colors.muted, fontSize: 12, lineHeight: 19 },
+  footerHint: { color: colors.muted, fontSize: 11, lineHeight: 16, paddingLeft: 20 },
+  unavailable: { gap: 8, padding: 14, borderRadius: 16, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.divider },
+  notice: { marginHorizontal: 12, marginTop: 6, padding: 12, borderRadius: 14, backgroundColor: colors.surface, gap: 4 },
+  prompt: { marginHorizontal: 12, marginBottom: 6, padding: 14, borderRadius: 18, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, gap: 8, maxHeight: 210 },
+  promptTitle: { color: colors.yellow, fontSize: 13.5, fontWeight: '700' },
+  dim: { color: colors.muted, fontSize: 12.5, textAlign: 'center', paddingVertical: 8 },
+  link: { color: colors.ink, fontSize: 13, fontWeight: '600', paddingVertical: 4 },
   boundary: { gap: 8, alignItems: 'center', paddingVertical: 12 },
-  jump: { position: 'absolute', bottom: 12, right: 12, backgroundColor: colors.surfaceRaised, borderRadius: 20, paddingHorizontal: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
+  jump: {
+    position: 'absolute',
+    bottom: 12,
+    alignSelf: 'center',
+    backgroundColor: colors.surfaceRaised,
+    borderRadius: 18,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+    shadowColor: '#000',
+    shadowOpacity: 0.3,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 6,
+  },
+  jumpText: { color: colors.ink, fontSize: 12.5, fontWeight: '600' },
 });

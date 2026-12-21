@@ -25,10 +25,23 @@ export function SignedOutNotice({ signIn = true }: { signIn?: boolean }) {
 }
 
 const s = StyleSheet.create({
-  card: { gap: 4, padding: 12, borderRadius: 10, backgroundColor: colors.surface, borderLeftWidth: 3, borderLeftColor: colors.yellow },
+  card: {
+    gap: 10,
+    padding: 15,
+    borderRadius: 18,
+    backgroundColor: colors.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(251, 191, 36, 0.4)',
+  },
   text: { color: colors.ink, fontSize: 14, lineHeight: 20 },
-  row: { flexDirection: 'row', gap: 8 },
-  button: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
-  primary: { color: colors.blue, fontSize: 15, fontWeight: '600' },
-  secondary: { color: colors.inkDim, fontSize: 15 },
+  row: { flexDirection: 'row', gap: 10 },
+  button: {
+    height: 36,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    borderRadius: 18,
+    backgroundColor: colors.surfaceRaised,
+  },
+  primary: { color: colors.ink, fontSize: 13.5, fontWeight: '700' },
+  secondary: { color: colors.inkDim, fontSize: 13.5, fontWeight: '500' },
 });

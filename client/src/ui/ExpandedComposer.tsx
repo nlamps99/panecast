@@ -99,9 +99,25 @@ export function ExpandedComposer({ initialText, title, connected, inputRef, atta
   </Modal>;
 }
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.canvas }, header: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingBottom: 8 },
-  title: { flex: 1, textAlign: 'center', color: colors.ink, fontSize: 15, fontWeight: '600' }, button: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
-  link: { color: colors.blue, fontSize: 13 }, tools: { flexDirection: 'row', alignItems: 'center', gap: 14, flexWrap: 'wrap' }, note: { color: colors.muted, fontSize: 12 },
-  hint: { paddingHorizontal: 18, paddingBottom: 10, lineHeight: 18 }, editor: { flex: 1, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.divider, backgroundColor: colors.surfaceSunken, borderRadius: 10, paddingHorizontal: 12 },
-  input: { flex: 1, minHeight: 80 }, send: { backgroundColor: colors.green, paddingHorizontal: 14, minHeight: 40, justifyContent: 'center', borderRadius: 8 }, sendText: { color: colors.canvas, fontSize: 14, fontWeight: '600' }, dim: { opacity: 0.45 },
+  screen: { flex: 1, backgroundColor: colors.canvas },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingBottom: 10 },
+  title: { flex: 1, textAlign: 'center', color: colors.ink, fontSize: 16, fontWeight: '700' },
+  button: { height: 36, justifyContent: 'center', paddingHorizontal: 13, borderRadius: 18, backgroundColor: colors.surfaceRaised },
+  link: { color: colors.inkDim, fontSize: 13, fontWeight: '600' },
+  tools: { flexDirection: 'row', alignItems: 'center', gap: 10, flexWrap: 'wrap', paddingBottom: 6 },
+  note: { color: colors.muted, fontSize: 12 },
+  hint: { paddingHorizontal: 18, paddingBottom: 10, lineHeight: 18 },
+  editor: {
+    flex: 1,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+    backgroundColor: colors.surface,
+    borderRadius: 20,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+  },
+  input: { flex: 1, minHeight: 80 },
+  send: { backgroundColor: colors.ink, paddingHorizontal: 18, height: 36, justifyContent: 'center', borderRadius: 18 },
+  sendText: { color: colors.canvas, fontSize: 14, fontWeight: '700' },
+  dim: { opacity: 0.42 },
 });

@@ -10,6 +10,7 @@ import { appStore, type InboxWatch, type Machine } from '../state/appStore';
 import { useAppState, useStore, useWatchedInboxes } from '../state/hooks';
 import { openOnComputer, openSurface } from '../state/navigation';
 import { Alert } from '../platform/alert';
+import { GlassSurface } from './GlassSurface';
 import { colors } from './theme';
 import { notifications } from '../notifications/instance';
 import { notificationGroup } from '../notifications/preferences';
@@ -143,31 +144,39 @@ function MachineToast({ machine }: { machine: Machine }) {
       {visible && shown ? (
         <Animated.View key={shown.seq} entering={FadeInUp.duration(180)} exiting={FadeOutUp.duration(160)}>
           <RNAnimated.View style={{ transform: [{ translateY: drag }] }} {...swipe.panHandlers}>
-          <Pressable
-            onPress={() => open(item)}
-            style={({ pressed }) => [styles.card, item.needsInput && styles.cardNeedsInput, pressed && styles.pressed]}
-            accessibilityRole="button"
-            accessibilityHint={watch ? `切换到 ${watch.computer.name} 并打开对应的终端，向上滑动可以关闭` : '打开对应的终端，向上滑动可以关闭'}
-            accessibilityActions={[{ name: 'escape', label: '关闭' }]}
-            onAccessibilityAction={(event) => { if (event.nativeEvent.actionName === 'escape') setShown(null); }}
-          >
-            <View style={styles.top}>
-              {item.needsInput ? <Text style={styles.chip}>待回应</Text> : null}
-              <Text style={styles.title} numberOfLines={1}>
-                {item.title}
-              </Text>
-            </View>
-            {subtitle ? (
-              <Text style={styles.subtitle} numberOfLines={1}>
-                {subtitle}
-              </Text>
-            ) : null}
-            {item.body ? (
-              <Text style={styles.body} numberOfLines={1}>
-                {item.body}
-              </Text>
-            ) : null}
-          </Pressable>
+          <GlassSurface style={styles.glassWrap} fallbackStyle={styles.glassFallback} glassStyle="regular" interactive>
+            <Pressable
+              onPress={() => open(item)}
+              style={({ pressed }) => [styles.card, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityHint={watch ? `切换到 ${watch.computer.name} 并打开对应的终端，向上滑动可以关闭` : '打开对应的终端，向上滑动可以关闭'}
+              accessibilityActions={[{ name: 'escape', label: '关闭' }]}
+              onAccessibilityAction={(event) => { if (event.nativeEvent.actionName === 'escape') setShown(null); }}
+            >
+              <View style={[styles.badgeCircle, item.needsInput && styles.badgeCircleNeedsInput]}>
+                <Text style={styles.badgeMark}>{item.needsInput ? '?' : '●'}</Text>
+              </View>
+              <View style={styles.textCol}>
+                <View style={styles.top}>
+                  {item.needsInput ? <Text style={styles.chip}>待回应</Text> : null}
+                  <Text style={styles.title} numberOfLines={1}>
+                    {item.title}
+                  </Text>
+                </View>
+                {subtitle ? (
+                  <Text style={styles.subtitle} numberOfLines={1}>
+                    {subtitle}
+                  </Text>
+                ) : null}
+                {item.body ? (
+                  <Text style={styles.body} numberOfLines={1}>
+                    {item.body}
+                  </Text>
+                ) : null}
+              </View>
+              <Text style={styles.chevron}>›</Text>
+            </Pressable>
+          </GlassSurface>
           </RNAnimated.View>
         </Animated.View>
       ) : null}
@@ -192,36 +201,54 @@ function openWatched(watch: InboxWatch, target: InboxItem) {
 const styles = StyleSheet.create({
   host: { position: 'absolute', zIndex: 100, pointerEvents: 'box-none' },
   desktopHost: { top: 12, right: 16, width: DESKTOP_WIDTH, maxWidth: '60%' },
-  card: {
-    gap: 3,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    borderRadius: 12,
+  glassWrap: {
+    borderRadius: 22,
+    overflow: 'hidden',
+  },
+  glassFallback: {
     backgroundColor: colors.surfaceRaised,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
-    borderLeftWidth: 3,
-    borderLeftColor: colors.green,
     shadowColor: '#000',
-    shadowOpacity: 0.35,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 4 },
-    elevation: 8,
+    shadowOpacity: 0.4,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 6 },
+    elevation: 10,
   },
-  cardNeedsInput: { borderLeftColor: colors.yellow },
-  pressed: { backgroundColor: colors.surface },
+  card: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
+  pressed: { opacity: 0.8 },
+  badgeCircle: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(52, 211, 153, 0.16)',
+  },
+  badgeCircleNeedsInput: {
+    backgroundColor: 'rgba(251, 191, 36, 0.2)',
+  },
+  badgeMark: { color: colors.ink, fontSize: 13, fontWeight: '700' },
+  textCol: { flex: 1, gap: 2, minWidth: 0 },
   top: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   chip: {
     overflow: 'hidden',
     paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: 4,
+    paddingVertical: 1.5,
+    borderRadius: 6,
     backgroundColor: colors.yellow,
     color: colors.canvas,
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '700',
   },
-  title: { flex: 1, color: colors.ink, fontSize: 14, fontWeight: '600' },
-  subtitle: { color: colors.blue, fontSize: 12 },
-  body: { color: colors.inkDim, fontSize: 13, lineHeight: 18 },
+  title: { flex: 1, color: colors.ink, fontSize: 14, fontWeight: '700' },
+  subtitle: { color: colors.inkDim, fontSize: 12, fontWeight: '500' },
+  body: { color: colors.muted, fontSize: 12.5, lineHeight: 17 },
+  chevron: { color: colors.muted, fontSize: 18, fontWeight: '600' },
 });

@@ -37,6 +37,20 @@ const ICONS = {
   keyboard: { ios: 'keyboard', android: 'keyboard', web: 'keyboard' },
   expandFull: { ios: 'arrow.up.left.and.arrow.down.right', android: 'open_in_full', web: 'open_in_full' },
   snippets: { ios: 'text.badge.plus', android: 'playlist_add', web: 'playlist_add' },
+  person: { ios: 'person.crop.circle.fill', android: 'account_circle', web: 'account_circle' },
+  palette: { ios: 'paintbrush.fill', android: 'palette', web: 'palette' },
+  wifi: { ios: 'wifi', android: 'wifi', web: 'wifi' },
+  bell: { ios: 'bell.badge.fill', android: 'notifications_active', web: 'notifications_active' },
+  shield: { ios: 'checkmark.shield.fill', android: 'verified_user', web: 'verified_user' },
+  info: { ios: 'info.circle.fill', android: 'info', web: 'info' },
+  qrcode: { ios: 'qrcode.viewfinder', android: 'qr_code_scanner', web: 'qr_code_scanner' },
+  key: { ios: 'key.fill', android: 'vpn_key', web: 'vpn_key' },
+  pin: { ios: 'pin.fill', android: 'push_pin', web: 'push_pin' },
+  trash: { ios: 'trash', android: 'delete', web: 'delete' },
+  clock: { ios: 'clock', android: 'schedule', web: 'schedule' },
+  chatBubble: { ios: 'bubble.left.and.bubble.right.fill', android: 'forum', web: 'forum' },
+  bolt: { ios: 'bolt.fill', android: 'bolt', web: 'bolt' },
+  wrench: { ios: 'wrench.and.screwdriver.fill', android: 'build', web: 'build' },
 } as const satisfies Record<string, SymbolName>;
 
 export type IconName = keyof typeof ICONS;

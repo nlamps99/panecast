@@ -32,7 +32,7 @@ export function ComputerSection() {
   };
 
   return (
-    <Section title="电脑" footnote={computers.computers.length > 0 ? '轻点一台电脑可以改名、切换或移除。' : undefined}>
+    <Section title="电脑" icon="computer" tint="green" footnote={computers.computers.length > 0 ? '轻点一台电脑可以改名、切换或移除。' : undefined}>
       {demo ? (
         <View style={s.row}>
           <Icon name="demo" size={18} color={colors.yellow} />

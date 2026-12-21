@@ -47,7 +47,7 @@ export function TransportPicker({ computerId, title = '连接方式' }: { comput
     : '这台电脑没有局域网配对，只能经服务器连接。要用局域网，请在电脑的 Wi-Fi 下重新扫码配对。';
 
   return (
-    <Section title={title} footnote={footnote}>
+    <Section title={title} icon="wifi" tint="indigo" footnote={footnote}>
       {OPTIONS.map((option, index) => {
         const disabled = option.needsLan && !hasLan;
         const selected = option.value === current;

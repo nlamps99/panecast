@@ -93,36 +93,179 @@ function SourcesContent() {
   return (
     <KeyboardAvoidingView behavior="padding" style={[styles.screen, { paddingTop: insets.top + 12, paddingLeft: insets.left + 16, paddingRight: insets.right + 16 }]}>
       <View style={styles.header}>
-        <Text style={styles.title}>{state.thread ? 'Codex 会话' : source ? source.name : '来源'}</Text>
-        {source ? <Button label="返回" onPress={() => { navigation.cancel(); navigation.markCompleted(`${computerId}:saved:`); if (routeSourceId) router.setParams({ sourceId: undefined, threadId: undefined }); if (state.thread) void store.selectSource(source.id); else { sessionMemory.rememberSource(computerId, null); void store.selectSource(null); } }} /> : <Button label="刷新" onPress={() => void store.refresh()} />}
-      </View>
-      <ComputerBar />
-      {connection.state !== 'open' ? <Text style={styles.warning}>正在连接电脑，恢复后才能操作</Text> : null}
-      {state.error ? <Text style={styles.error}>{state.error}</Text> : null}
-      {state.loading && !state.turns.length ? <ActivityIndicator color={colors.green} style={{ marginVertical: 8 }} /> : null}
-      {!source ? (
-        <ScrollView contentContainerStyle={styles.content}>
-          <Text style={styles.help}>这台电脑上能连的终端和 Codex 都列在这里。</Text>
-          {state.supported === false ? <Text style={styles.help}>这台电脑上的 Panecast 版本较旧，只能连一种终端。在电脑上安装新版 Panecast 后，这里会显示 cmux、tmux 和 Codex；现在的终端仍可以从「工作区」打开。</Text> : null}
-          {state.supported && !state.sources.length ? <Text style={styles.help}>这台电脑上还没有可连的终端或 Codex。在电脑上打开 cmux、tmux 或用过 Codex 后，一分钟内会自动出现，也可以点右上角的「刷新」。</Text> : null}
-          {state.sources.map((item) => (
-            <Pressable key={item.id} onPress={() => void open(item)} disabled={!item.enabled || (item.status !== 'online' && !store.hasCachedSource(item.id))} style={styles.card} accessibilityRole="button" accessibilityLabel={`打开 ${item.name}`}>
-              <View style={styles.row}><Text style={styles.cardTitle}>{item.name}</Text><Text style={{ color: item.status === 'online' ? colors.green : colors.muted }}>{item.status !== 'online' && store.hasCachedSource(item.id) ? '本机记录' : statuses[item.status]}</Text></View>
-              <Text style={styles.meta}>{item.type} · {modes[item.mode]} · {item.capabilities.control && item.status === 'online' ? '可操作' : '只读'}</Text>
-              {item.error ? <Text style={styles.error}>{item.error}</Text> : null}
+        <View style={styles.headerTitleRow}>
+          {source ? (
+            <Pressable
+              onPress={() => {
+                navigation.cancel();
+                navigation.markCompleted(`${computerId}:saved:`);
+                if (routeSourceId) router.setParams({ sourceId: undefined, threadId: undefined });
+                if (state.thread) void store.selectSource(source.id);
+                else { sessionMemory.rememberSource(computerId, null); void store.selectSource(null); }
+              }}
+              hitSlop={8}
+              style={({ pressed }) => [styles.circleBtn, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="返回"
+            >
+              <Icon name="back" size={16} color={colors.ink} />
             </Pressable>
-          ))}
-          <Text style={styles.help}>能不能操作、能看哪些来源，由电脑上的设置决定。标为「仅历史」的 Codex 只能看保存的对话，要继续对话，得连到正在运行的 Codex。</Text>
+          ) : null}
+          <View style={styles.headerTextCol}>
+            <Text style={[styles.title, source && styles.titleCompact]} numberOfLines={1}>
+              {state.thread ? 'Codex 会话' : source ? source.name : '来源'}
+            </Text>
+            {!state.thread ? <ComputerBar /> : null}
+          </View>
+        </View>
+        {!source ? (
+          <Pressable
+            onPress={() => void store.refresh()}
+            hitSlop={8}
+            style={({ pressed }) => [styles.circleBtn, pressed && styles.pressed]}
+            accessibilityRole="button"
+            accessibilityLabel="刷新"
+          >
+            <Icon name="sync" size={15} color={colors.ink} />
+          </Pressable>
+        ) : !state.thread ? (
+          <View style={styles.headerRightActions}>
+            <Pressable
+              onPress={() => void store.loadThreads()}
+              hitSlop={8}
+              style={({ pressed }) => [styles.circleBtn, pressed && styles.pressed]}
+              accessibilityRole="button"
+              accessibilityLabel="刷新"
+            >
+              <Icon name="sync" size={15} color={colors.ink} />
+            </Pressable>
+            {source.capabilities.control ? (
+              <Pressable
+                disabled={state.busy || connection.state !== 'open' || source.status !== 'online'}
+                onPress={() => { setNewConversation(true); void store.loadProjects(); }}
+                hitSlop={8}
+                style={({ pressed }) => [
+                  styles.primaryPillBtn,
+                  (state.busy || connection.state !== 'open' || source.status !== 'online') && styles.dim,
+                  pressed && styles.pressed,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="新建对话"
+              >
+                <Icon name="add" size={14} color={colors.canvas} />
+                <Text style={styles.primaryPillText}>新建对话</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
+      </View>
+      {connection.state !== 'open' ? (
+        <View style={styles.warningPill}>
+          <Text style={styles.warning}>正在连接电脑，恢复后才能操作</Text>
+        </View>
+      ) : null}
+      {state.error ? <Text style={styles.error}>{state.error}</Text> : null}
+      {state.loading && !state.turns.length ? <ActivityIndicator color={colors.inkDim} style={{ marginVertical: 8 }} /> : null}
+      {!source ? (
+        <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+          <Text style={styles.subtitleNote}>当前电脑上可连接的终端多路复用器与独立 AI 代理。</Text>
+          {state.supported === false ? <View style={styles.emptyCard}><Text style={styles.help}>这台电脑上的 Panecast 版本较旧，只能连一种终端。在电脑上安装新版 Panecast 后，这里会显示 cmux、tmux 和 Codex；现在的终端仍可以从「工作区」打开。</Text></View> : null}
+          {state.supported && !state.sources.length ? <View style={styles.emptyCard}><Text style={styles.help}>这台电脑上还没有可连的终端或 Codex。在电脑上打开 cmux、tmux 或用过 Codex 后会自动出现，也可以点右上角刷新。</Text></View> : null}
+          {state.sources.map((item) => {
+            const online = item.status === 'online';
+            const cachedOnly = !online && store.hasCachedSource(item.id);
+            const iconName = item.type === 'codex' ? 'sparkles' : item.type === 'cmux' ? 'workspaces' : 'terminal';
+            const tileBg = item.type === 'codex' ? 'rgba(192, 132, 252, 0.16)' : item.type === 'cmux' ? 'rgba(52, 211, 153, 0.15)' : 'rgba(96, 165, 250, 0.15)';
+            const tileColor = item.type === 'codex' ? colors.magenta : item.type === 'cmux' ? colors.green : colors.blue;
+            return (
+              <Pressable
+                key={item.id}
+                onPress={() => void open(item)}
+                disabled={!item.enabled || (!online && !cachedOnly)}
+                style={({ pressed }) => [
+                  styles.sourceCard,
+                  (!item.enabled || (!online && !cachedOnly)) && styles.dim,
+                  pressed && styles.cardPressed,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel={`打开 ${item.name}`}
+              >
+                <View style={[styles.sourceTile, { backgroundColor: tileBg }]}>
+                  <Icon name={iconName} size={18} color={tileColor} />
+                </View>
+                <View style={styles.sourceTextCol}>
+                  <View style={styles.sourceTitleRow}>
+                    <Text style={styles.cardTitle} numberOfLines={1}>{item.name}</Text>
+                    <View style={[styles.statusPill, online && styles.statusPillOnline]}>
+                      <View style={[styles.statusDot, { backgroundColor: online ? colors.green : colors.muted }]} />
+                      <Text style={[styles.statusPillText, online && styles.statusPillTextOnline]}>
+                        {cachedOnly ? '本机记录' : statuses[item.status]}
+                      </Text>
+                    </View>
+                  </View>
+                  <Text style={styles.meta} numberOfLines={1}>
+                    {modes[item.mode]} · {item.capabilities.control && online ? '可操作' : '只读'}
+                  </Text>
+                  {item.error ? <Text style={styles.error}>{item.error}</Text> : null}
+                </View>
+                <Icon name="forward" size={14} color={colors.muted} />
+              </Pressable>
+            );
+          })}
+          <Text style={styles.footnote}>标为「仅历史」的 Codex 只能查看已保存对话；连上运行中的桌面 Codex 即可继续对话或新建分支。</Text>
         </ScrollView>
       ) : state.thread ? (
         <Conversation key={`${source.id}:${state.thread.id}`} source={source} store={store} connected={connection.state === 'open'} />
       ) : (
-        <ScrollView contentContainerStyle={styles.content}>
-          <View style={styles.row}><Text style={styles.meta}>{modes[source.mode]} · {source.capabilities.control ? '可操作' : '只读'}</Text><Button label="刷新" onPress={() => void store.loadThreads()} /></View>
-          {source.capabilities.control ? <Button label="新建对话" disabled={state.busy || connection.state !== 'open' || source.status !== 'online'} onPress={() => { setNewConversation(true); void store.loadProjects(); }} /> : null}
-          {!state.loading && !state.threads.length ? <Text style={styles.help}>没有可显示的会话</Text> : null}
-          {state.threads.map((thread) => <Pressable key={thread.id} style={styles.card} onPress={() => { navigation.cancel(); navigation.markCompleted(`${computerId}:saved:`); if (routeSourceId) router.setParams({ sourceId: undefined, threadId: undefined }); void store.openThread(thread.id); }} accessibilityRole="button"><Text style={styles.cardTitle}>{thread.name}</Text><Text style={styles.meta} numberOfLines={2}>{thread.cwd}</Text><Text style={styles.meta}>{thread.writerState === 'other_process' ? '仍在原 Codex 进程中打开' : thread.live === false || thread.status?.type === 'history' ? '已保存的历史' : thread.status?.type === 'active' ? '正在运行 · 已连接' : thread.live ? '已连接 · 可继续' : thread.status?.type ?? '已保存'}</Text></Pressable>)}
-          {state.threadCursor ? <Button label="更多会话" disabled={state.loading} onPress={() => void store.loadThreads(true)} /> : null}
+        <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
+          <Text style={styles.subtitleNote}>{modes[source.mode]} · {source.capabilities.control ? '可直接在手机继续或新建对话' : '只读历史浏览'}</Text>
+          {!state.loading && !state.threads.length ? (
+            <View style={styles.emptyCard}>
+              <Text style={styles.cardTitle}>还没有可显示的会话</Text>
+              <Text style={styles.help}>点击右上角「新建对话」，选择一个电脑项目目录即可开始。</Text>
+            </View>
+          ) : null}
+          {state.threads.map((thread) => {
+            const occupied = thread.writerState === 'other_process';
+            const savedHistory = thread.live === false || thread.status?.type === 'history';
+            const activeRun = thread.status?.type === 'active';
+            const statusText = occupied
+              ? '原进程使用中'
+              : savedHistory
+              ? '历史会话 · 发消息即恢复'
+              : activeRun
+              ? '正在运行'
+              : thread.live
+              ? '已连接'
+              : thread.status?.type ?? '已保存';
+            const dotColor = occupied ? colors.yellow : activeRun || thread.live ? colors.green : colors.mutedDim;
+            return (
+              <Pressable
+                key={thread.id}
+                style={({ pressed }) => [styles.threadCard, pressed && styles.cardPressed]}
+                onPress={() => {
+                  navigation.cancel();
+                  navigation.markCompleted(`${computerId}:saved:`);
+                  if (routeSourceId) router.setParams({ sourceId: undefined, threadId: undefined });
+                  void store.openThread(thread.id);
+                }}
+                accessibilityRole="button"
+              >
+                <View style={styles.threadLeading}>
+                  <View style={[styles.threadDot, { backgroundColor: dotColor }]} />
+                </View>
+                <View style={styles.sourceTextCol}>
+                  <Text style={styles.cardTitle} numberOfLines={1}>{thread.name}</Text>
+                  {thread.cwd ? <Text style={styles.threadCwd} numberOfLines={1}>{thread.cwd}</Text> : null}
+                  <Text style={[styles.threadStatus, (activeRun || thread.live) && !occupied && { color: colors.green }, occupied && { color: colors.yellow }]}>
+                    {statusText}
+                  </Text>
+                </View>
+                <Icon name="forward" size={14} color={colors.muted} />
+              </Pressable>
+            );
+          })}
+          {state.threadCursor ? <Button label="加载更多会话" disabled={state.loading} onPress={() => void store.loadThreads(true)} /> : null}
         </ScrollView>
       )}
       {newConversation && source ? <NewConversation store={store} onClose={() => setNewConversation(false)} /> : null}
@@ -357,36 +500,176 @@ function RequestCard({ request, store, enabled }: { request: AgentRequest; store
   </View>;
 }
 
-function Button({ label, onPress, disabled = false }: { label: string; onPress(): void; disabled?: boolean }) {
-  return <Pressable onPress={onPress} disabled={disabled} style={[styles.button, disabled && { opacity: 0.4 }]} accessibilityRole="button" accessibilityState={{ disabled }}><Text style={styles.buttonText}>{label}</Text></Pressable>;
+function Button({ label, onPress, disabled = false, primary = false }: { label: string; onPress(): void; disabled?: boolean; primary?: boolean }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      disabled={disabled}
+      style={({ pressed }) => [styles.button, primary && styles.buttonPrimary, disabled && styles.dim, pressed && styles.pressed]}
+      accessibilityRole="button"
+      accessibilityState={{ disabled }}
+    >
+      <Text style={[styles.buttonText, primary && styles.buttonTextPrimary]}>{label}</Text>
+    </Pressable>
+  );
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: colors.canvas, gap: 8 },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }, title: { color: colors.ink, fontSize: 26, fontWeight: '700' },
-  content: { paddingVertical: 12, paddingBottom: 24, gap: 12 }, row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 },
-  card: { backgroundColor: colors.surface, borderRadius: 14, padding: 16, gap: 10 }, cardTitle: { color: colors.ink, fontSize: 16, fontWeight: '600' },
-  meta: { color: colors.inkDim, fontSize: 12 }, help: { color: colors.inkDim, fontSize: 13, lineHeight: 21, paddingVertical: 6 },
-  error: { color: colors.red, fontSize: 13, lineHeight: 20 }, warning: { color: colors.yellow, fontSize: 13 },
-  button: { borderRadius: 16, backgroundColor: colors.surfaceRaised, paddingVertical: 8, paddingHorizontal: 14, alignSelf: 'flex-start', maxWidth: '100%' }, buttonText: { color: colors.ink, fontSize: 13, fontWeight: '500' },
+  screen: { flex: 1, backgroundColor: colors.canvas, gap: 10 },
+  header: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 },
+  headerTitleRow: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  headerTextCol: { flex: 1, minWidth: 0, gap: 6 },
+  headerRightActions: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingTop: 2 },
+  title: { color: colors.ink, fontSize: 30, fontWeight: '700', letterSpacing: -0.5 },
+  titleCompact: { fontSize: 22 },
+  circleBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surfaceRaised,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+  },
+  primaryPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    height: 36,
+    paddingHorizontal: 14,
+    borderRadius: 18,
+    backgroundColor: colors.ink,
+  },
+  primaryPillText: { color: colors.canvas, fontSize: 13.5, fontWeight: '700' },
+  pressed: { opacity: 0.75 },
+  cardPressed: { backgroundColor: colors.surfaceRaised },
+  content: { paddingVertical: 6, paddingBottom: 28, gap: 10 },
+  row: { flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 8 },
+  subtitleNote: { color: colors.muted, fontSize: 13, lineHeight: 18, paddingHorizontal: 2 },
+  footnote: { color: colors.mutedDim, fontSize: 12, lineHeight: 18, paddingHorizontal: 4, paddingTop: 4 },
+  emptyCard: {
+    backgroundColor: colors.surface,
+    borderRadius: 18,
+    padding: 18,
+    gap: 6,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+  },
+  sourceCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 13,
+    backgroundColor: colors.surface,
+    borderRadius: 18,
+    paddingHorizontal: 14,
+    paddingVertical: 14,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+  },
+  sourceTile: { width: 40, height: 40, borderRadius: 13, alignItems: 'center', justifyContent: 'center' },
+  sourceTextCol: { flex: 1, minWidth: 0, gap: 3 },
+  sourceTitleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
+  statusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 10,
+    backgroundColor: colors.surfaceRaised,
+  },
+  statusPillOnline: { backgroundColor: 'rgba(52, 211, 153, 0.14)' },
+  statusDot: { width: 6, height: 6, borderRadius: 3 },
+  statusPillText: { color: colors.muted, fontSize: 11, fontWeight: '600' },
+  statusPillTextOnline: { color: colors.green },
+  threadCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    backgroundColor: colors.surface,
+    borderRadius: 18,
+    paddingHorizontal: 14,
+    paddingVertical: 13,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+  },
+  threadLeading: { width: 12, alignItems: 'center', justifyContent: 'center' },
+  threadDot: { width: 8, height: 8, borderRadius: 4 },
+  threadCwd: { color: colors.muted, fontFamily: fonts.mono, fontSize: 11.5 },
+  threadStatus: { color: colors.inkDim, fontSize: 12, fontWeight: '500' },
+  card: {
+    backgroundColor: colors.surface,
+    borderRadius: 20,
+    padding: 18,
+    gap: 12,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+  },
+  cardTitle: { flexShrink: 1, color: colors.ink, fontSize: 16, fontWeight: '600', letterSpacing: -0.2 },
+  meta: { color: colors.muted, fontSize: 12.5 },
+  help: { color: colors.inkDim, fontSize: 13.5, lineHeight: 20 },
+  error: { color: colors.red, fontSize: 13, lineHeight: 19 },
+  warningPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 14,
+    backgroundColor: 'rgba(251, 191, 36, 0.12)',
+  },
+  warning: { color: colors.yellow, fontSize: 12.5, fontWeight: '500' },
+  button: {
+    borderRadius: 18,
+    backgroundColor: colors.surfaceRaised,
+    paddingVertical: 9,
+    paddingHorizontal: 16,
+    alignSelf: 'flex-start',
+    maxWidth: '100%',
+  },
+  buttonPrimary: { backgroundColor: colors.ink },
+  buttonText: { color: colors.ink, fontSize: 13.5, fontWeight: '600' },
+  buttonTextPrimary: { color: colors.canvas, fontWeight: '700' },
   conversation: { flex: 1, gap: 8, paddingBottom: 6 },
   threadHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingVertical: 2 },
   threadMetaCol: { flex: 1, minWidth: 0, gap: 2 },
   threadActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  smallPill: { height: 30, paddingHorizontal: 10, borderRadius: 15, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.divider, alignItems: 'center', justifyContent: 'center' },
-  smallPillText: { color: colors.inkDim, fontSize: 12, fontWeight: '500' },
+  smallPill: { height: 30, paddingHorizontal: 11, borderRadius: 15, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.divider, alignItems: 'center', justifyContent: 'center' },
+  smallPillText: { color: colors.inkDim, fontSize: 12, fontWeight: '600' },
   dim: { opacity: 0.4 },
-  message: { padding: 12, backgroundColor: colors.surface, borderRadius: 12, gap: 8 }, userMessage: { backgroundColor: colors.surfaceRaised },
-  messageText: { color: colors.ink, fontSize: 14.5, lineHeight: 22 }, code: { color: colors.ink, fontFamily: fonts.mono, fontSize: 12, lineHeight: 19 },
-  input: { flex: 1, minHeight: 42, maxHeight: 140, color: colors.ink, backgroundColor: colors.surface, borderRadius: 12, padding: 12, fontSize: 14.5 },
+  message: { padding: 12, backgroundColor: colors.surface, borderRadius: 14, gap: 8 },
+  userMessage: { backgroundColor: colors.surfaceRaised },
+  messageText: { color: colors.ink, fontSize: 14.5, lineHeight: 22 },
+  code: { color: colors.ink, fontFamily: fonts.mono, fontSize: 12, lineHeight: 19, backgroundColor: colors.surfaceSunken, padding: 10, borderRadius: 12 },
+  input: {
+    flex: 1,
+    minHeight: 44,
+    maxHeight: 140,
+    color: colors.ink,
+    backgroundColor: colors.surfaceSunken,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    fontSize: 15,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+  },
   composerCapsule: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, borderRadius: 24, paddingLeft: 14, paddingRight: 6, paddingVertical: 6, overflow: 'hidden', marginBottom: 4 },
-  composerFallback: { backgroundColor: 'rgba(30, 32, 44, 0.94)', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255, 255, 255, 0.13)' },
-  capsuleInput: { flex: 1, minHeight: 32, maxHeight: 120, color: colors.terminalText, fontSize: 15.5, paddingTop: 6, paddingBottom: 6 },
+  composerFallback: { backgroundColor: 'rgba(22, 24, 30, 0.96)', borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
+  capsuleInput: { flex: 1, minHeight: 32, maxHeight: 120, color: colors.ink, fontSize: 15.5, paddingTop: 6, paddingBottom: 6 },
   circleAction: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
-  sendCircleReady: { backgroundColor: colors.terminalText },
+  sendCircleReady: { backgroundColor: colors.ink },
   sendCircleIdle: { backgroundColor: 'rgba(255, 255, 255, 0.08)' },
-  stopCircle: { backgroundColor: 'rgba(255, 255, 255, 0.14)' },
-  resume: { gap: 6, paddingBottom: 10 }, project: { padding: 10, gap: 5, borderRadius: 10, marginBottom: 6 }, projectSelected: { backgroundColor: colors.surfaceRaised, borderWidth: 1, borderColor: colors.inkDim },
+  stopCircle: { backgroundColor: 'rgba(255, 255, 255, 0.16)' },
+  resume: {
+    gap: 10,
+    padding: 14,
+    marginBottom: 6,
+    borderRadius: 18,
+    backgroundColor: colors.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+  },
+  project: { padding: 12, gap: 4, borderRadius: 14, marginBottom: 6, backgroundColor: colors.surfaceSunken },
+  projectSelected: { backgroundColor: colors.surfaceRaised, borderWidth: 1, borderColor: colors.border },
   delivery: { color: colors.inkDim, fontSize: 12, lineHeight: 18, paddingTop: 6 },
   historyBoundary: { alignItems: 'center', gap: 8, paddingVertical: 12 },
 });

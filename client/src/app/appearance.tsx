@@ -62,8 +62,10 @@ export default function AppearanceScreen() {
   return <View style={s.screen}>
     <ScrollView contentContainerStyle={[s.content, { paddingTop: insets.top + 16, paddingBottom: insets.bottom + 24, paddingLeft: insets.left + 16, paddingRight: insets.right + 16 }]}>
       <View style={s.header}>
-        <Text style={s.title} accessibilityRole="header">外观</Text>
-        <Pressable onPress={close} hitSlop={8} accessibilityRole="button" accessibilityLabel="返回设置"><Text style={s.back}>完成</Text></Pressable>
+        <Text style={s.title} accessibilityRole="header">外观与主题</Text>
+        <Pressable onPress={close} hitSlop={8} style={({ pressed }) => [s.donePill, pressed && s.pressed]} accessibilityRole="button" accessibilityLabel="返回设置">
+          <Text style={s.back}>完成</Text>
+        </Pressable>
       </View>
 
       <TerminalPreview appearance={appearance} fontSize={size} />
@@ -173,40 +175,50 @@ function ColorRow({ title, value, themeValue, automatic = false, swatches, onCha
 
 const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.canvas },
-  content: { gap: 22 },
+  content: { gap: 20 },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  title: { color: colors.ink, fontSize: 28, fontWeight: '700' },
-  back: { color: colors.blue, fontSize: 16, fontWeight: '600' },
-  themes: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 10, padding: 10 },
-  card: { borderRadius: 12, borderWidth: 1.5, overflow: 'hidden' },
-  cardSelected: { borderWidth: 2.5 },
-  pressed: { opacity: 0.7 },
-  cardTerminal: { margin: 8, marginBottom: 0, padding: 8, borderRadius: 8, borderWidth: StyleSheet.hairlineWidth, gap: 1 },
+  title: { color: colors.ink, fontSize: 30, fontWeight: '700', letterSpacing: -0.5 },
+  donePill: {
+    height: 34,
+    paddingHorizontal: 15,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surfaceRaised,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+  },
+  back: { color: colors.ink, fontSize: 14.5, fontWeight: '700' },
+  themes: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 12, padding: 12 },
+  card: { borderRadius: 16, borderWidth: 1.5, overflow: 'hidden' },
+  cardSelected: { borderWidth: 2 },
+  pressed: { opacity: 0.72 },
+  cardTerminal: { margin: 8, marginBottom: 0, padding: 9, borderRadius: 11, borderWidth: StyleSheet.hairlineWidth, gap: 2 },
   cardCode: { fontFamily: fonts.mono, fontSize: 11, lineHeight: 15 },
-  cardText: { padding: 8, gap: 2 },
+  cardText: { padding: 10, gap: 2 },
   cardTitleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  cardName: { fontSize: 14, fontWeight: '600' },
-  cardCheck: { fontSize: 11, fontWeight: '600' },
-  cardDetail: { fontSize: 11, lineHeight: 15 },
+  cardName: { fontSize: 14.5, fontWeight: '700' },
+  cardCheck: { fontSize: 11, fontWeight: '700' },
+  cardDetail: { fontSize: 11.5, lineHeight: 16 },
   choiceRow: { flexWrap: 'wrap', justifyContent: 'space-between' },
-  segment: { flexDirection: 'row', padding: 2, borderRadius: 8, backgroundColor: colors.surfaceSunken },
-  segmentItem: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: 6 },
+  segment: { flexDirection: 'row', padding: 3, borderRadius: 16, backgroundColor: colors.surfaceSunken },
+  segmentItem: { paddingHorizontal: 11, paddingVertical: 6, borderRadius: 13 },
   segmentSelected: { backgroundColor: colors.surfaceRaised },
-  segmentText: { color: colors.muted, fontSize: 13 },
-  segmentTextSelected: { color: colors.ink, fontWeight: '600' },
+  segmentText: { color: colors.muted, fontSize: 13, fontWeight: '500' },
+  segmentTextSelected: { color: colors.ink, fontWeight: '700' },
   colorRow: { flexDirection: 'column', alignItems: 'stretch', gap: 10, paddingVertical: 12 },
   colorHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   swatches: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   swatch: { width: 30, height: 30, borderRadius: 15, borderWidth: 1, borderColor: colors.border },
-  swatchSelected: { borderWidth: 3, borderColor: colors.green },
-  follow: { flexDirection: 'row', alignItems: 'center', gap: 4, height: 30, paddingHorizontal: 8, borderRadius: 15, borderWidth: 1, borderColor: colors.border },
+  swatchSelected: { borderWidth: 3, borderColor: colors.ink },
+  follow: { flexDirection: 'row', alignItems: 'center', gap: 5, height: 30, paddingHorizontal: 10, borderRadius: 15, borderWidth: 1, borderColor: colors.border },
   followDot: { width: 14, height: 14, borderRadius: 7, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
-  followText: { color: colors.ink, fontSize: 12 },
+  followText: { color: colors.ink, fontSize: 12, fontWeight: '600' },
   hexRow: { flexDirection: 'row', gap: 8, alignItems: 'center' },
-  hex: { flex: 1, height: 34, paddingHorizontal: 10, borderRadius: 8, backgroundColor: colors.surfaceSunken, color: colors.ink, fontSize: 14 },
-  hexApply: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 34, paddingHorizontal: 12, borderRadius: 8, backgroundColor: colors.surfaceRaised },
-  hexApplyText: { color: colors.ink, fontSize: 13 },
-  dim: { opacity: 0.5 },
-  reset: { alignItems: 'center', paddingVertical: 14, borderRadius: 12, backgroundColor: colors.surface },
-  resetText: { color: colors.red, fontSize: 15 },
+  hex: { flex: 1, height: 38, paddingHorizontal: 12, borderRadius: 14, backgroundColor: colors.surfaceSunken, color: colors.ink, fontSize: 14, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.divider },
+  hexApply: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 38, paddingHorizontal: 14, borderRadius: 19, backgroundColor: colors.surfaceRaised },
+  hexApplyText: { color: colors.ink, fontSize: 13, fontWeight: '600' },
+  dim: { opacity: 0.45 },
+  reset: { alignItems: 'center', paddingVertical: 15, borderRadius: 18, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.divider },
+  resetText: { color: colors.red, fontSize: 15, fontWeight: '600' },
 });

@@ -8,6 +8,7 @@ import { appStore, PairingError } from '../state/appStore';
 import { useAppState } from '../state/hooks';
 import { storageSupported } from '../state/pairingStorage';
 import { Icon } from '../ui/Icon';
+import { SettingsTile } from '../ui/settings/Section';
 import { ConnectionGuide } from '../ui/ConnectionGuide';
 import { describePairingInput } from '../ui/pairingInput';
 import { SignedOutNotice } from '../ui/SignedOutNotice';
@@ -138,22 +139,63 @@ export default function PairScreen() {
     <KeyboardAvoidingView style={styles.fill} behavior="padding">
     <ScrollView
       style={styles.fill}
-      contentContainerStyle={[styles.screen, { paddingTop, paddingBottom: insets.bottom + 12 }]}
+      contentContainerStyle={[styles.screen, { paddingTop, paddingBottom: insets.bottom + 16 }]}
       keyboardShouldPersistTaps="handled"
       keyboardDismissMode="on-drag"
+      showsVerticalScrollIndicator={false}
     >
       <Header title={title} presented={presented} />
       <SignedOutNotice signIn={false} />
-      <Pressable style={styles.button} onPress={() => router.push('/account')} accessibilityRole="button"><Text style={styles.buttonText}>账号登录与电脑管理</Text></Pressable>
+      <Pressable
+        style={({ pressed }) => [styles.accountCard, pressed && styles.pressed]}
+        onPress={() => router.push('/account')}
+        accessibilityRole="button"
+      >
+        <SettingsTile icon="person" tint="blue" size={38} />
+        <View style={styles.accountTextCol}>
+          <Text style={styles.accountTitle}>账号登录与电脑管理</Text>
+          <Text style={styles.accountSubtitle}>登录与电脑一致的账号，设备自动同步</Text>
+        </View>
+        <Icon name="forward" size={14} color={colors.muted} />
+      </Pressable>
+
       <Text style={styles.body}>{instructions}</Text>
       {repairing?.share ? null : <ConnectionGuide />}
-      {desktop || manual ? null : <View style={[styles.cameraBox, { width: cameraSize, height: cameraSize }]}>{camera}</View>}
+
+      {!desktop ? (
+        <View style={styles.modeSwitch} accessibilityRole="tablist">
+          <Pressable
+            onPress={() => { setManual(false); setError(null); }}
+            style={[styles.modePill, !manual && styles.modePillActive]}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: !manual }}
+          >
+            <Icon name="qrcode" size={14} color={!manual ? colors.ink : colors.muted} />
+            <Text style={[styles.modePillText, !manual && styles.modePillTextActive]}>扫码配对</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => { setManual(true); setError(null); }}
+            style={[styles.modePill, manual && styles.modePillActive]}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: manual }}
+          >
+            <Icon name="key" size={14} color={manual ? colors.ink : colors.muted} />
+            <Text style={[styles.modePillText, manual && styles.modePillTextActive]}>粘贴链接或密钥</Text>
+          </Pressable>
+        </View>
+      ) : null}
+
+      {desktop || manual ? null : (
+        <View style={[styles.cameraBox, { width: cameraSize, height: cameraSize }]}>
+          {camera}
+        </View>
+      )}
       {manual ? (
-        <View style={styles.manual}>
+        <View style={styles.manualCard}>
           <TextInput
             value={manualText}
             onChangeText={setManualText}
-            placeholder="粘贴配对链接或分享密钥"
+            placeholder="粘贴配对链接或分享密钥…"
             placeholderTextColor={colors.muted}
             autoCapitalize="none"
             autoCorrect={false}
@@ -167,12 +209,12 @@ export default function PairScreen() {
             <Text style={[styles.recognised, !recognised.ok && styles.unrecognised]} accessibilityLiveRegion="polite">{recognised.text}</Text>
           ) : null}
           <Pressable
-            style={[styles.button, (!manualText || busy) && styles.buttonDim]}
+            style={({ pressed }) => [styles.button, (!manualText || busy) && styles.buttonDim, pressed && styles.pressed]}
             disabled={!manualText || busy}
             onPress={() => void attempt(manualText)}
             accessibilityRole="button"
           >
-            <Text style={styles.buttonText}>连接</Text>
+            <Text style={styles.buttonText}>立即连接</Text>
           </Pressable>
         </View>
       ) : null}
@@ -183,18 +225,9 @@ export default function PairScreen() {
         </View>
       ) : null}
       {error ? <Text style={styles.error} accessibilityRole="alert">{error}</Text> : null}
-      {desktop ? null : manual ? (
-        <Pressable onPress={() => { setManual(false); setError(null); }} accessibilityRole="button" style={styles.linkButton}>
-          <Text style={styles.link}>改用扫码</Text>
-        </Pressable>
-      ) : (
-        <Pressable onPress={() => { setManual(true); setError(null); }} accessibilityRole="button" style={styles.linkButton}>
-          <Text style={styles.link}>没法扫码，或者有分享密钥？点这里粘贴</Text>
-        </Pressable>
-      )}
       {presented ? null : (
-        <Pressable onPress={() => appStore.enterDemo()} style={styles.demo} accessibilityRole="button">
-          <Text style={styles.link}>还没有电脑可连？先看看演示</Text>
+        <Pressable onPress={() => appStore.enterDemo()} style={({ pressed }) => [styles.demo, pressed && styles.pressed]} accessibilityRole="button">
+          <Text style={styles.demoText}>还没有电脑可连？先体验演示模式</Text>
         </Pressable>
       )}
     </ScrollView>
@@ -220,47 +253,102 @@ function Header({ title, presented }: { title: string; presented: boolean }) {
 
 const styles = StyleSheet.create({
   fill: { flex: 1, backgroundColor: colors.canvas },
-  screen: { flexGrow: 1, width: '100%', maxWidth: 700, alignSelf: 'center', backgroundColor: colors.canvas, paddingHorizontal: 20, gap: 12 },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12 },
-  header: { flexDirection: 'row', alignItems: 'center', gap: 12 },
-  title: { flex: 1, color: colors.ink, fontSize: 24, fontWeight: '600' },
+  screen: { flexGrow: 1, width: '100%', maxWidth: 680, alignSelf: 'center', backgroundColor: colors.canvas, paddingHorizontal: 18, gap: 14 },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 20 },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 2 },
+  title: { flex: 1, color: colors.ink, fontSize: 30, fontWeight: '700', letterSpacing: -0.5 },
   close: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
+    width: 34,
+    height: 34,
+    borderRadius: 17,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.surfaceRaised,
   },
-  body: { color: colors.inkDim, fontSize: 15, lineHeight: 22 },
+  accountCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 13,
+    padding: 15,
+    borderRadius: 18,
+    backgroundColor: colors.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+  },
+  accountTextCol: { flex: 1, minWidth: 0, gap: 2 },
+  accountTitle: { color: colors.ink, fontSize: 16, fontWeight: '700' },
+  accountSubtitle: { color: colors.muted, fontSize: 12.5 },
+  pressed: { opacity: 0.75 },
+  body: { color: colors.inkDim, fontSize: 14, lineHeight: 21 },
   code: { fontFamily: fonts.mono, color: colors.green },
+  modeSwitch: {
+    flexDirection: 'row',
+    padding: 3,
+    borderRadius: 20,
+    backgroundColor: colors.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+  },
+  modePill: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    height: 36,
+    borderRadius: 17,
+  },
+  modePillActive: { backgroundColor: colors.surfaceRaised },
+  modePillText: { color: colors.muted, fontSize: 13.5, fontWeight: '500' },
+  modePillTextActive: { color: colors.ink, fontWeight: '700' },
   cameraBox: {
     alignSelf: 'center',
-    borderRadius: 12,
+    borderRadius: 28,
     overflow: 'hidden',
-    backgroundColor: colors.surfaceSunken,
+    backgroundColor: colors.surface,
+    borderWidth: 1,
+    borderColor: colors.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  status: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  error: { color: colors.red, fontSize: 14, lineHeight: 20 },
-  button: { backgroundColor: colors.blue, borderRadius: 8, paddingHorizontal: 16, paddingVertical: 10, alignItems: 'center' },
-  buttonDim: { opacity: 0.5 },
-  buttonText: { color: colors.canvas, fontSize: 15, fontWeight: '600' },
-  link: { color: colors.blue, fontSize: 14 },
-  linkButton: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center' },
-  demo: { marginTop: 'auto', alignSelf: 'center', minHeight: 44, justifyContent: 'center' },
+  status: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8 },
+  error: { color: colors.red, fontSize: 13.5, lineHeight: 20 },
+  button: { backgroundColor: colors.ink, borderRadius: 23, height: 46, paddingHorizontal: 20, alignItems: 'center', justifyContent: 'center' },
+  buttonDim: { opacity: 0.4 },
+  buttonText: { color: colors.canvas, fontSize: 15, fontWeight: '700' },
+  link: { color: colors.ink, fontSize: 14, fontWeight: '600' },
+  demo: {
+    marginTop: 'auto',
+    alignSelf: 'center',
+    height: 40,
+    paddingHorizontal: 18,
+    borderRadius: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+  },
+  demoText: { color: colors.inkDim, fontSize: 13.5, fontWeight: '600' },
   recognised: { color: colors.green, fontSize: 13, lineHeight: 18 },
   unrecognised: { color: colors.yellow },
-  manual: { gap: 8 },
+  manualCard: {
+    gap: 12,
+    padding: 16,
+    borderRadius: 20,
+    backgroundColor: colors.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+  },
   manualInput: {
     color: colors.ink,
     fontFamily: fonts.mono,
-    fontSize: 13,
+    fontSize: 13.5,
+    backgroundColor: colors.surfaceSunken,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    borderRadius: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 10,
+    borderColor: colors.divider,
+    borderRadius: 14,
+    paddingHorizontal: 14,
+    height: 46,
   },
 });

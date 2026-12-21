@@ -1,7 +1,7 @@
-import * as Clipboard from '../platform/clipboard';
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
+import { Icon } from './Icon';
 import { Sheet, useSheet } from './Sheet';
 import { colors, fonts } from './theme';
 
@@ -12,42 +12,89 @@ export function ConnectionGuide() {
   const sheet = useSheet();
   const [message, setMessage] = useState('');
   const copy = async (text: string, what: string) => {
-    try { setMessage(await Clipboard.setStringAsync(text) ? `${what}已复制` : '复制失败，可以长按文字复制'); }
-    catch { setMessage('复制失败，可以长按文字复制'); }
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const Clipboard = require('../platform/clipboard') as typeof import('../platform/clipboard');
+      setMessage(await Clipboard.setStringAsync(text) ? `${what}已复制` : '复制失败，可以长按文字复制');
+    } catch {
+      setMessage('复制失败，可以长按文字复制');
+    }
   };
   return <>
-    <Pressable onPress={sheet.open} accessibilityRole="button" style={s.open} hitSlop={{ top: 4, bottom: 4 }}><Text style={s.link}>第一次用？看看怎么连接电脑</Text></Pressable>
+    <Pressable onPress={sheet.open} accessibilityRole="button" style={({ pressed }) => [s.openPill, pressed && { opacity: 0.75 }]} hitSlop={{ top: 4, bottom: 4 }}>
+      <Icon name="info" size={14} color={colors.inkDim} />
+      <Text style={s.openText}>第一次用？3 步连接你的电脑</Text>
+    </Pressable>
     <Sheet visible={sheet.visible} title="连接你的电脑" onClose={() => sheet.close()} onClosed={sheet.onClosed}>
       <View style={s.body}>
-        <Text style={s.title}>1. 在电脑上安装 Panecast</Text>
-        <Text style={s.text}>在电脑浏览器打开下载页，按页面上的命令安装：</Text>
-        <Text selectable style={s.code}>{DOWNLOAD_PAGE}</Text>
-        <Copy label="复制网址" onPress={() => void copy(DOWNLOAD_PAGE, '网址')} />
-        <Text style={s.title}>2. 登录并启动</Text>
-        <Text style={s.text}>在电脑的终端里依次运行，按提示登录或注册账号：</Text>
-        <Text selectable style={s.code}>panecast setup{'\n'}panecast start</Text>
-        <Copy label="复制命令" onPress={() => void copy('panecast setup && panecast start', '命令')} />
-        <Text style={s.title}>3. 手机连上电脑</Text>
-        <Text style={s.text}>在手机上登录同一个账号（配对页的「账号登录与电脑管理」或「设置 → 账号」），电脑会自动出现。不想登录账号的话，在电脑上运行下面的命令，再在配对页扫它显示的二维码：</Text>
-        <Text selectable style={s.code}>panecast pair</Text>
-        <Copy label="复制命令" onPress={() => void copy('panecast pair', '命令')} />
-        <Text style={s.text}>电脑关机或休眠时，手机连不上它。连不上时，可以在「设置 → 连接诊断」里检查。</Text>
-        {message ? <Text style={s.link} accessibilityLiveRegion="polite">{message}</Text> : null}
+        <View style={s.stepCard}>
+          <Text style={s.title}>1. 在电脑上安装 Panecast</Text>
+          <Text style={s.text}>在电脑浏览器打开下载页，按页面提示一键安装：</Text>
+          <View style={s.codeRow}>
+            <Text selectable style={s.code}>{DOWNLOAD_PAGE}</Text>
+            <Copy label="复制网址" onPress={() => void copy(DOWNLOAD_PAGE, '网址')} />
+          </View>
+        </View>
+        <View style={s.stepCard}>
+          <Text style={s.title}>2. 登录并启动后台服务</Text>
+          <Text style={s.text}>在电脑终端依次执行并登录账号：</Text>
+          <View style={s.codeRow}>
+            <Text selectable style={s.code}>panecast setup && panecast start</Text>
+            <Copy label="复制命令" onPress={() => void copy('panecast setup && panecast start', '命令')} />
+          </View>
+        </View>
+        <View style={s.stepCard}>
+          <Text style={s.title}>3. 手机连接电脑</Text>
+          <Text style={s.text}>手机登录同一账号即可自动出现；或运行下方命令扫码配对：</Text>
+          <View style={s.codeRow}>
+            <Text selectable style={s.code}>panecast pair</Text>
+            <Copy label="复制命令" onPress={() => void copy('panecast pair', '命令')} />
+          </View>
+        </View>
+        <Text style={s.footnote}>电脑关机或休眠时无法连接；遇到异常可在「设置 → 连接诊断」一键自检。</Text>
+        {message ? <Text style={s.copiedToast} accessibilityLiveRegion="polite">{message}</Text> : null}
       </View>
     </Sheet>
   </>;
 }
 
 function Copy({ label, onPress }: { label: string; onPress(): void }) {
-  return <Pressable onPress={onPress} accessibilityRole="button" style={s.copy} hitSlop={{ top: 6, bottom: 6 }}><Text style={s.link}>{label}</Text></Pressable>;
+  return (
+    <Pressable onPress={onPress} accessibilityRole="button" style={({ pressed }) => [s.copyPill, pressed && { opacity: 0.72 }]} hitSlop={{ top: 6, bottom: 6 }}>
+      <Text style={s.copyText}>{label}</Text>
+    </Pressable>
+  );
 }
 
 const s = StyleSheet.create({
-  open: { paddingVertical: 10, alignSelf: 'flex-start' },
+  openPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    alignSelf: 'flex-start',
+    height: 32,
+    paddingHorizontal: 12,
+    borderRadius: 16,
+    backgroundColor: colors.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+  },
+  openText: { color: colors.inkDim, fontSize: 12.5, fontWeight: '600' },
   body: { padding: 18, gap: 12 },
-  title: { color: colors.ink, fontSize: 16, fontWeight: '600' },
-  text: { color: colors.inkDim, fontSize: 14, lineHeight: 21 },
-  code: { color: colors.green, fontFamily: fonts.mono, fontSize: 13, lineHeight: 20 },
-  copy: { alignSelf: 'flex-start', paddingVertical: 8 },
-  link: { color: colors.blue, fontSize: 14 },
+  stepCard: {
+    gap: 8,
+    padding: 14,
+    borderRadius: 16,
+    backgroundColor: colors.surfaceSunken,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+  },
+  title: { color: colors.ink, fontSize: 15, fontWeight: '700' },
+  text: { color: colors.inkDim, fontSize: 13.5, lineHeight: 20 },
+  codeRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' },
+  code: { flex: 1, color: colors.green, fontFamily: fonts.mono, fontSize: 12.5, lineHeight: 19 },
+  copyPill: { paddingHorizontal: 11, paddingVertical: 5, borderRadius: 12, backgroundColor: colors.surfaceRaised },
+  copyText: { color: colors.ink, fontSize: 12, fontWeight: '600' },
+  footnote: { color: colors.muted, fontSize: 12, lineHeight: 18, paddingHorizontal: 4 },
+  copiedToast: { color: colors.green, fontSize: 13, fontWeight: '600', textAlign: 'center' },
 });

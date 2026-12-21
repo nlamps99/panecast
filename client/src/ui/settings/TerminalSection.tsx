@@ -20,7 +20,7 @@ export function TerminalSection() {
   // The split view needs a tablet-sized screen (see TerminalScreen), so a phone never uses it.
   const canSplit = desktop || Math.min(width, height) >= 600;
   return (
-    <Section title="终端" footnote="字号、字体、行距和颜色在「外观」里设置。">
+    <Section title="终端" icon="terminal" tint="graphite" footnote="字号、字体、行距和颜色在「外观与主题」里设置。">
       <View style={s.row}>
         <View style={s.rowText}>
           <Text style={s.rowTitle}>实时行数</Text>

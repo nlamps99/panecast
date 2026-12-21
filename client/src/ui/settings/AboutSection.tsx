@@ -15,7 +15,7 @@ function openHelp(page: 'support' | 'privacy'): void {
 
 export function AboutSection() {
   return (
-    <Section title="关于">
+    <Section title="关于" icon="info" tint="sky">
       <View style={s.row}>
         <Text style={[s.rowTitle, s.grow]}>Panecast</Text>
         <Text style={s.rowValue}>

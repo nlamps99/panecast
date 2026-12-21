@@ -4,6 +4,7 @@ import type { TerminalInputHandle } from '../../../modules/terminal-input';
 import type { TerminalSession } from '../../session/terminalSession';
 import { AgentMessage, AgentToolsSummary } from '../AgentConversationItem';
 import { InputBar } from '../InputBar';
+import { NavRow, Section } from '../settings/Section';
 
 let mockKeyboard = false;
 const mockClipboard = jest.fn(async (_text: string) => true);
@@ -231,5 +232,30 @@ describe('cmux 2.0 native Agent chat and floating capsule composer', () => {
     expect(sendBtn?.disabled).toBe(false);
     await act(async () => { sendBtn!.click(); });
     expect(onSubmit).toHaveBeenCalledWith('帮我派一个子代理跑测试');
+  });
+
+  it('renders cmux 2.0 style SettingsTile and NavRow in grouped sections', async () => {
+    const onOpenAppearance = jest.fn();
+    await act(async () => {
+      root.render(
+        <Section title="通用设置" icon="settings" tint="blue">
+          <NavRow
+            icon="palette"
+            tint="purple"
+            title="外观与主题"
+            detail="整体配色、终端等宽字体与对话字号"
+            value="黑曜"
+            onPress={onOpenAppearance}
+          />
+        </Section>,
+      );
+    });
+    expect(container.textContent).toContain('通用设置');
+    expect(container.textContent).toContain('外观与主题');
+    expect(container.textContent).toContain('黑曜');
+    const rowBtn = container.querySelector<HTMLButtonElement>('button[aria-label*="外观与主题"]');
+    expect(rowBtn).not.toBeNull();
+    await act(async () => { rowBtn!.click(); });
+    expect(onOpenAppearance).toHaveBeenCalledTimes(1);
   });
 });

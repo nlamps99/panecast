@@ -31,7 +31,7 @@ export function NotificationSection() {
 
   if (!notifications.supported) {
     return (
-      <Section title="通知">
+      <Section title="通知" icon="bell" tint="red">
         <View style={s.row}>
           <Text style={[s.rowDetail, s.grow]}>网页版收不到通知，请用手机 App。</Text>
         </View>
@@ -47,7 +47,7 @@ export function NotificationSection() {
   const canRetry = summary.kind === 'token_failed' || summary.kind === 'failed' || (summary.kind === 'broker_only' && summary.lanFailed !== null);
 
   return (
-    <Section title="通知" footnote={ios ? IOS_FOOTNOTE : ANDROID_FOOTNOTE}>
+    <Section title="通知" icon="bell" tint="red" footnote={ios ? IOS_FOOTNOTE : ANDROID_FOOTNOTE}>
       <View style={s.row}>
         <Text style={[s.rowTitle, s.grow]}>通知权限</Text>
         <View style={[s.dot, { backgroundColor: permission.color }]} />

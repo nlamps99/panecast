@@ -1,6 +1,5 @@
 import { ActivityIndicator, Image, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import * as Clipboard from '../platform/clipboard';
 import { desktopBridge } from '../platform/desktop';
 import { pullData, pullLink } from '../platform/pullFile';
 import { previewsAsImage, previewsAsText, type Puller, type RemoteEntry, type RemoteFilesStore } from '../session/remoteFiles';
@@ -12,13 +11,21 @@ import { colors, fonts } from './theme';
 /** Pulls files with this device's own apps: Quick Look on a phone, Downloads on the Mac, a tab in a browser. */
 export const platformPuller: Puller = { link: (link, options) => pullLink(link, options), data: (file) => pullData(file) };
 
+async function copyText(text: string): Promise<boolean> {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const Clipboard = require('../platform/clipboard') as typeof import('../platform/clipboard');
+    return Boolean(await Clipboard.setStringAsync(text));
+  } catch {
+    return false;
+  }
+}
+
 async function copyLink(store: RemoteFilesStore, entry: RemoteEntry): Promise<void> {
   const link = await store.link(entry);
   if (!link) return;
-  try {
-    if (await Clipboard.setStringAsync(link.url)) store.say(`已复制 ${entry.name} 的下载链接，1 小时内有效`);
-    else store.say('复制失败', true);
-  } catch { store.say('复制失败', true); }
+  if (await copyText(link.url)) store.say(`已复制 ${entry.name} 的下载链接，1 小时内有效`);
+  else store.say('复制失败', true);
 }
 
 /** In a browser, a window opened during the tap survives the wait for the link. */
@@ -51,7 +58,7 @@ export function RemoteFileList({ store }: { store: RemoteFilesStore }) {
         <Button label="返回" accessibilityLabel="返回文件列表" onPress={() => store.closePreview()} />
         <Button label="取回到手机" strong onPress={() => pull(store, entry)} disabled={pulling !== null} />
         {imageUri ? <Button label="复制链接" onPress={() => void copyLink(store, entry)} disabled={pulling !== null || linking !== null} /> : null}
-        {file.text !== undefined ? <Button label="复制内容" onPress={() => void Clipboard.setStringAsync(file.text!).then((ok) => store.say(ok ? '已复制文件内容' : '复制失败', !ok), () => store.say('复制失败', true))} /> : null}
+        {file.text !== undefined ? <Button label="复制内容" onPress={() => void copyText(file.text!).then((ok) => store.say(ok ? '已复制文件内容' : '复制失败', !ok))} /> : null}
       </View>
       <Text style={s.title} numberOfLines={2}>{entry.name} · {formatSize(file.size)}</Text>
       <Status store={store} />
@@ -169,41 +176,41 @@ function Button({ label, onPress, disabled, strong, accessibilityLabel }: { labe
 }
 
 const s = StyleSheet.create({
-  body: { gap: 8, paddingBottom: 12 },
-  row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 14 },
-  crumbs: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 4, paddingHorizontal: 14, paddingTop: 4 },
+  body: { gap: 9, paddingBottom: 14 },
+  row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: 16 },
+  crumbs: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 4, paddingHorizontal: 16, paddingTop: 4 },
   crumbItem: { flexDirection: 'row', alignItems: 'center', gap: 4, maxWidth: '60%' },
-  crumb: { color: colors.blue, fontSize: 14 },
-  crumbCurrent: { color: colors.ink, fontWeight: '600' },
+  crumb: { color: colors.inkDim, fontSize: 13.5, fontWeight: '500' },
+  crumbCurrent: { color: colors.ink, fontWeight: '700' },
   crumbSep: { color: colors.muted, fontSize: 14 },
   spacer: { flex: 1 },
-  rootPath: { color: colors.muted, fontSize: 11, fontFamily: fonts.mono, paddingHorizontal: 14 },
-  link: { color: colors.blue, fontSize: 13 },
-  dim: { opacity: 0.5 },
+  rootPath: { color: colors.muted, fontSize: 11, fontFamily: fonts.mono, paddingHorizontal: 16 },
+  link: { color: colors.ink, fontSize: 13, fontWeight: '600' },
+  dim: { opacity: 0.45 },
   loading: { paddingVertical: 24 },
-  errorRow: { gap: 8, paddingHorizontal: 14 },
+  errorRow: { gap: 8, paddingHorizontal: 16 },
   error: { color: colors.red },
-  status: { marginHorizontal: 14, padding: 10, borderRadius: 8, backgroundColor: colors.surfaceRaised, gap: 8 },
+  status: { marginHorizontal: 16, padding: 12, borderRadius: 14, backgroundColor: colors.surfaceRaised, gap: 8 },
   statusRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  statusText: { flex: 1, color: colors.inkDim, fontSize: 12 },
-  track: { height: 3, borderRadius: 2, backgroundColor: colors.divider, overflow: 'hidden' },
-  fill: { height: 3, backgroundColor: colors.green },
-  entry: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 48, paddingHorizontal: 14, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.divider },
-  entryMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 8 },
+  statusText: { flex: 1, color: colors.inkDim, fontSize: 12.5 },
+  track: { height: 4, borderRadius: 2, backgroundColor: colors.divider, overflow: 'hidden' },
+  fill: { height: 4, backgroundColor: colors.green },
+  entry: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 50, paddingHorizontal: 16, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.divider },
+  entryMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 9 },
   entryText: { flex: 1, minWidth: 0 },
-  pressed: { opacity: 0.6 },
-  badge: { width: 40, fontSize: 11, fontWeight: '700', textAlign: 'center' },
-  name: { flex: 1, color: colors.ink, fontSize: 14 },
-  detail: { color: colors.muted, fontSize: 12, fontFamily: fonts.mono, marginTop: 2 },
+  pressed: { opacity: 0.65 },
+  badge: { width: 42, fontSize: 11, fontWeight: '700', textAlign: 'center' },
+  name: { flex: 1, color: colors.ink, fontSize: 14.5, fontWeight: '500' },
+  detail: { color: colors.muted, fontSize: 11.5, fontFamily: fonts.mono, marginTop: 2 },
   chevron: { color: colors.muted, fontSize: 18 },
-  copy: { paddingVertical: 8, paddingLeft: 6 },
-  title: { color: colors.ink, fontSize: 14, fontWeight: '600', paddingHorizontal: 14 },
-  note: { color: colors.muted, fontSize: 12, paddingHorizontal: 14, paddingVertical: 8 },
-  code: { color: colors.inkDim, fontFamily: fonts.mono, fontSize: 12, lineHeight: 18, paddingHorizontal: 14 },
-  imageBox: { marginHorizontal: 14, borderRadius: 10, overflow: 'hidden', backgroundColor: colors.canvas, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.divider },
+  copy: { paddingVertical: 6, paddingHorizontal: 10, borderRadius: 12, backgroundColor: colors.surfaceRaised },
+  title: { color: colors.ink, fontSize: 14.5, fontWeight: '700', paddingHorizontal: 16 },
+  note: { color: colors.muted, fontSize: 12, lineHeight: 17, paddingHorizontal: 16, paddingVertical: 8 },
+  code: { color: colors.inkDim, fontFamily: fonts.mono, fontSize: 12, lineHeight: 18, paddingHorizontal: 16 },
+  imageBox: { marginHorizontal: 16, borderRadius: 16, overflow: 'hidden', backgroundColor: colors.canvas, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.divider },
   previewImage: { width: '100%', height: 320 },
-  button: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 8, backgroundColor: colors.surfaceRaised },
-  buttonStrong: { backgroundColor: colors.green },
-  buttonText: { color: colors.ink, fontSize: 13 },
-  buttonTextStrong: { color: colors.canvas, fontWeight: '600' },
+  button: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16, backgroundColor: colors.surfaceRaised },
+  buttonStrong: { backgroundColor: colors.ink },
+  buttonText: { color: colors.ink, fontSize: 13, fontWeight: '600' },
+  buttonTextStrong: { color: colors.canvas, fontWeight: '700' },
 });

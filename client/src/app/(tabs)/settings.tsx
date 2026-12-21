@@ -13,24 +13,44 @@ import { KeyboardProfileSection } from '../../ui/settings/KeyboardProfileSection
 import { activeTheme, colors } from '../../ui/theme';
 import { StatusBarScrim } from '../../ui/StatusBarScrim';
 import { router } from 'expo-router';
-import { ActionRow, Section } from '../../ui/settings/Section';
+import { NavRow, Section } from '../../ui/settings/Section';
 
 /** Each section is its own component so features can grow independently. */
 export default function SettingsScreen() {
   const insets = useSafeAreaInsets();
   const { machine, account } = useAppState();
   const computer = machine?.mode === 'relay' ? machine.computer : null;
+  const initials = account?.user.username ? account.user.username.slice(0, 2).toUpperCase() : undefined;
   return (
     <View style={styles.screen}>
     <ScrollView
       style={styles.screen}
       contentContainerStyle={[styles.content, { paddingTop: insets.top + 12, paddingLeft: insets.left + 16, paddingRight: insets.right + 16 }]}
+      showsVerticalScrollIndicator={false}
     >
       <Text style={styles.title}>设置</Text>
-      <Section title="账号"><ActionRow label={account ? `${account.user.username} · 管理账号与电脑` : '登录账号，同步电脑列表'} divided={false} onPress={() => router.push('/account')} /></Section>
+      <Section>
+        <NavRow
+          icon={initials ? undefined : 'person'}
+          initials={initials}
+          tint="blue"
+          title={account ? account.user.username : '账号与多端同步'}
+          detail={account ? '管理已绑定电脑与登录状态' : '登录同一账号，电脑自动出现在列表'}
+          value={account ? '已登录' : '去登录'}
+          onPress={() => router.push('/account')}
+        />
+        <NavRow
+          icon="palette"
+          tint="purple"
+          title="外观与主题"
+          detail="整体配色、终端等宽字体与对话字号"
+          value={activeTheme.name}
+          divided
+          onPress={() => router.push('/appearance')}
+        />
+      </Section>
       <ComputerSection />
       {computer ? <TransportPicker computerId={computer.id} /> : null}
-      <Section title="外观"><ActionRow label={`主题「${activeTheme.name}」· 颜色、字体、字号`} divided={false} onPress={() => router.push('/appearance')} /></Section>
       <TerminalSection />
       <KeyboardProfileSection />
       <NotificationSection />
@@ -46,6 +66,6 @@ export default function SettingsScreen() {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.canvas },
-  content: { paddingBottom: 24, gap: 22 },
-  title: { color: colors.ink, fontSize: 28, fontWeight: '700' },
+  content: { paddingBottom: 28, gap: 20 },
+  title: { color: colors.ink, fontSize: 30, fontWeight: '700', letterSpacing: -0.5 },
 });

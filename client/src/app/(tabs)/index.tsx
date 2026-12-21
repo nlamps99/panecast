@@ -178,12 +178,15 @@ export default function WorkspacesScreen() {
     >
       <View style={styles.header}>
         <View style={styles.titleRow}>
-          <Text style={styles.title}>工作区</Text>
+          <View style={styles.titleCol}>
+            <Text style={styles.title}>工作区</Text>
+            <ComputerBar />
+          </View>
           <View style={styles.headerButtons}>
             <Pressable
               onPress={() => setQuickOpen(true)}
               hitSlop={8}
-              style={({ pressed }) => [styles.addButton, pressed && styles.pressed]}
+              style={({ pressed }) => [styles.circleButton, pressed && styles.pressed]}
               accessibilityRole="button"
               accessibilityLabel={waitingAttentionCount > 0 ? `快速跳转与命令面板，${waitingAttentionCount} 个终端待处理` : '快速跳转与命令面板'}
             >
@@ -194,16 +197,29 @@ export default function WorkspacesScreen() {
               onPress={openCreate}
               disabled={!canCreate}
               hitSlop={8}
-              style={({ pressed }) => [styles.addButton, pressed && styles.pressed, !canCreate && !creating && styles.dimmed]}
+              style={({ pressed }) => [styles.createButton, pressed && styles.createPressed, !canCreate && !creating && styles.dimmed]}
               accessibilityRole="button"
               accessibilityLabel="新建工作区"
               accessibilityState={{ disabled: !canCreate, busy: creating }}
             >
-              {creating ? <ActivityIndicator size="small" color={colors.green} /> : <Icon name="add" size={18} color={colors.green} />}
+              {creating ? <ActivityIndicator size="small" color={colors.canvas} /> : <Icon name="add" size={18} color={colors.canvas} />}
             </Pressable>
           </View>
         </View>
-        <ComputerBar />
+      </View>
+
+      <View style={styles.search}>
+        <Icon name="search" size={15} color={colors.muted} />
+        <TextInput
+          defaultValue=""
+          onChangeText={setQuery}
+          placeholder="搜索工作区、代理或终端…"
+          placeholderTextColor={colors.muted}
+          autoCapitalize="none"
+          autoCorrect={false}
+          clearButtonMode="while-editing"
+          style={styles.searchInput}
+        />
       </View>
 
       <SignedOutNotice />
@@ -227,65 +243,65 @@ export default function WorkspacesScreen() {
               accessibilityLabel={`打开 ${chiefSurface.surface.title}`}
             >
               <View style={styles.chiefBadge}>
-                <Icon name="sparkles" size={14} color={colors.terminalText} />
+                <Icon name="sparkles" size={16} color={colors.ink} />
               </View>
               <View style={styles.chiefTextCol}>
-                <Text style={styles.chiefTitle} numberOfLines={1}>{chiefSurface.surface.title || 'Chief 总管'}</Text>
+                <View style={styles.chiefHeadingRow}>
+                  <Text style={styles.chiefTitle} numberOfLines={1}>{chiefSurface.surface.title || 'Chief 总管'}</Text>
+                  <Text style={styles.chiefTag}>总管</Text>
+                </View>
                 <Text style={styles.chiefSubtitle} numberOfLines={1}>直达总管对话 · 派发任务或查看子代理进度</Text>
               </View>
-              <Icon name="forward" size={15} color={colors.muted} />
+              <View style={styles.chevronCircle}>
+                <Icon name="forward" size={13} color={colors.inkDim} />
+              </View>
             </Pressable>
           ) : null}
           {needsYou.length > 0 ? (
-            <View style={styles.needsYouList}>
-              {needsYou.map((entry) => (
-                <Pressable
-                  key={entry.key}
-                  disabled={status.state !== 'open'}
-                  onPress={() => { if (entry.surfaceId) openSurface(machine, entry.workspaceId, entry.surfaceId); }}
-                  style={({ pressed }) => [styles.needsYouChip, pressed && styles.pressed]}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${entry.kind === 'question' ? '待确认' : '已完成'}：${entry.title}`}
-                >
-                  <View style={[styles.needsYouDot, { backgroundColor: entry.kind === 'question' ? colors.yellow : colors.green }]} />
-                  <Text style={styles.needsYouKind}>{entry.kind === 'question' ? '待确认' : '刚完成'}</Text>
-                  <Text style={styles.needsYouTitle} numberOfLines={1}>{entry.title}</Text>
-                  <Text style={styles.needsYouMeta} numberOfLines={1}>{entry.workspaceTitle}</Text>
-                </Pressable>
-              ))}
+            <View style={styles.needsYouGroup}>
+              <Text style={styles.sectionHeading}>待你查看</Text>
+              <View style={styles.needsYouCard}>
+                {needsYou.map((entry, idx) => (
+                  <Pressable
+                    key={entry.key}
+                    disabled={status.state !== 'open'}
+                    onPress={() => { if (entry.surfaceId) openSurface(machine, entry.workspaceId, entry.surfaceId); }}
+                    style={({ pressed }) => [styles.needsYouRow, idx > 0 && styles.needsYouDivided, pressed && styles.pressed]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${entry.kind === 'question' ? '待确认' : '已完成'}：${entry.title}`}
+                  >
+                    <View style={[styles.needsYouBadge, entry.kind === 'question' ? styles.needsYouQuestion : styles.needsYouDone]}>
+                      <Text style={[styles.needsYouBadgeText, { color: entry.kind === 'question' ? colors.yellow : colors.green }]}>
+                        {entry.kind === 'question' ? '待确认' : '刚完成'}
+                      </Text>
+                    </View>
+                    <View style={styles.needsYouTextCol}>
+                      <Text style={styles.needsYouTitle} numberOfLines={1}>{entry.title}</Text>
+                      <Text style={styles.needsYouMeta} numberOfLines={1}>{entry.workspaceTitle}</Text>
+                    </View>
+                    <Icon name="forward" size={13} color={colors.muted} />
+                  </Pressable>
+                ))}
+              </View>
             </View>
           ) : null}
         </View>
       ) : null}
       {recent.length > 0 ? <View style={styles.recentBlock}>
-        <Text style={styles.recentTitle}>最近访问</Text>
+        <Text style={styles.sectionHeading}>最近活跃</Text>
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.recentList}>
           {recent.map(({ computerId: other, computerName, activity: state, ...entry }) => <Pressable key={`${other ?? ''}:${entry.workspaceId}:${entry.surfaceId}`}
             // Another computer's terminal switches to it, whatever this connection is doing.
-            disabled={!other && status.state !== 'open'} style={styles.recentCard}
+            disabled={!other && status.state !== 'open'} style={({ pressed }) => [styles.recentCard, pressed && styles.pressed]}
             accessibilityRole="button" accessibilityLabel={other ? `继续 ${computerName} 上 ${entry.workspaceTitle} 的 ${entry.title}` : `继续 ${entry.workspaceTitle} 的 ${entry.title}`} onPress={() => {
               setRecentError(null);
               void (other ? openOnComputer(other, entry) : openRecentSurface(machine, entry)).catch((failure: unknown) => setRecentError(failure instanceof Error ? failure.message : '无法打开这个终端'));
-            }}><View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><TerminalActivityBadge activity={state} /><Text style={[styles.recentName, { flex: 1 }]} numberOfLines={1}>{entry.title}</Text></View><Text style={styles.recentMeta} numberOfLines={1}>{other ? `${computerName} · ${entry.workspaceTitle}` : entry.workspaceTitle}</Text></Pressable>)}
+            }}><View style={styles.recentTopRow}><TerminalActivityBadge activity={state} /><Text style={styles.recentName} numberOfLines={1}>{entry.title}</Text></View><Text style={styles.recentMeta} numberOfLines={1}>{other ? `${computerName} · ${entry.workspaceTitle}` : entry.workspaceTitle}</Text></Pressable>)}
         </ScrollView>
         {recentError ? <Text style={styles.error}>{recentError}</Text> : null}
       </View> : null}
 
       <WindowChips windows={windows} selectedId={selectedWindowId} activity={activity} onSelect={(id) => void machine.workspaces.selectWindow(id)} />
-
-      <View style={styles.search}>
-        <Icon name="search" size={15} color={colors.muted} />
-        <TextInput
-          defaultValue=""
-          onChangeText={setQuery}
-          placeholder="筛选工作区或终端"
-          placeholderTextColor={colors.muted}
-          autoCapitalize="none"
-          autoCorrect={false}
-          clearButtonMode="while-editing"
-          style={styles.searchInput}
-        />
-      </View>
 
       {error ? <Text style={styles.error}>读取工作区失败：{error}</Text> : null}
       {closeError ? <ErrorRow text={closeError} onDismiss={() => setCloseError(null)} /> : null}
@@ -466,8 +482,9 @@ function WorkspaceCard({ workspace, surfaces, surfacesUnread, activity, connecte
     ? `${panelCount} 个预览面板`
     : `${terminalCount} 个终端 · ${panelCount} 个预览`;
   const meta = busy === 'rename' ? '正在重命名…' : busy === 'close' ? '正在关闭…' : `${count}${workspace.access === 'read' ? ' · 只读' : workspace.access === 'shared' ? ' · 别人分享的窗口' : ''}${workspace.selected ? ' · 电脑上正在用' : ''}`;
+  const hasAgentTab = surfaces.some((s) => Boolean(s.cmuxChat));
   const card = (
-    <View style={[styles.card, isCurrent && styles.cardCurrent, busy && styles.cardBusy]}>
+    <View style={[styles.card, isCurrent && styles.cardCurrent, needsAttention > 0 && styles.cardAttention, busy && styles.cardBusy]}>
       <Pressable
         onPress={() => { if (swiped) swipeable.current?.close(); else if (primary) onOpen(primary.id); }}
         onLongPress={() => onMenu()}
@@ -490,20 +507,37 @@ function WorkspaceCard({ workspace, surfaces, surfacesUnread, activity, connecte
           else onMenu(action === 'rename' || action === 'close' ? action : 'menu');
         }}
       >
-        <View style={[styles.index, isCurrent && styles.indexCurrent]}>
-          <Text style={[styles.indexText, isCurrent && styles.indexTextCurrent]}>{String(workspace.index + 1).padStart(2, '0')}</Text>
+        <View
+          style={[
+            styles.leadingTile,
+            isCurrent && styles.leadingTileCurrent,
+            needsAttention > 0 && styles.leadingTileAttention,
+            running.length > 0 && needsAttention === 0 && styles.leadingTileRunning,
+          ]}
+        >
+          {needsAttention > 0 ? (
+            <Text style={styles.leadingQuestion}>?</Text>
+          ) : running.length > 0 ? (
+            <TerminalActivityBadge activity={surfaceActivity(running[0])} />
+          ) : (
+            <Icon
+              name={hasAgentTab ? 'sparkles' : 'terminal'}
+              size={15}
+              color={isCurrent ? colors.green : colors.inkDim}
+            />
+          )}
         </View>
         <View style={styles.cardText}>
           <View style={styles.cardTitleRow}>
-            {running.length ? <TerminalActivityBadge activity={surfaceActivity(running[0])} /> : null}
             <Text style={styles.cardTitle} numberOfLines={1}>
               {workspace.title}
             </Text>
             {swipe && pinned ? <Text style={styles.pinMark}>★</Text> : null}
           </View>
           <Text style={styles.cardMeta} numberOfLines={1}>
-            {needsAttention ? <Text style={{ color: colors.yellow }}>{needsAttention} 项待处理 · </Text> : null}
-            {running.length && !busy ? <Text style={{ color: colors.green }}>{surfaces.length > 1 ? `${running.length} 个正在运行` : '正在运行'} · </Text> : null}{meta}
+            {needsAttention ? <Text style={styles.metaAttention}>{needsAttention} 项待处理 · </Text> : null}
+            {running.length && !busy ? <Text style={styles.metaRunning}>{surfaces.length > 1 ? `${running.length} 个正在运行` : '正在运行'} · </Text> : null}
+            {meta}
           </Text>
         </View>
         {swipe ? null : <Pressable onPress={(event) => { event.stopPropagation(); onPin(!pinned); }} hitSlop={6} style={styles.pin} accessibilityRole="button" accessibilityLabel={`${pinLabel} ${workspace.title}`}>
@@ -518,7 +552,7 @@ function WorkspaceCard({ workspace, surfaces, surfacesUnread, activity, connecte
         {busy ? (
           <ActivityIndicator size="small" color={colors.muted} />
         ) : (
-          <Icon name="forward" size={14} color={isCurrent ? colors.green : colors.muted} />
+          <Icon name="forward" size={14} color={isCurrent ? colors.ink : colors.muted} />
         )}
       </Pressable>
       {error ? (
@@ -526,8 +560,9 @@ function WorkspaceCard({ workspace, surfaces, surfacesUnread, activity, connecte
           <ErrorRow text={error} onDismiss={onDismissError} />
         </View>
       ) : null}
-      {surfaces.length > 1 || (surfaces.length === 1 && (surfaces[0].title !== workspace.title || !isTerminalSurface(surfaces[0])))
-        ? surfaces.map((surface) => {
+      {surfaces.length > 1 || (surfaces.length === 1 && (surfaces[0].title !== workspace.title || !isTerminalSurface(surfaces[0]))) ? (
+        <View style={styles.surfacesTray}>
+          {surfaces.map((surface) => {
             const current = surface.id === currentSurfaceId;
             const runningHere = surfaceActivity(surface)?.status === 'running';
             const kindBadge = surfaceKindBadge(surface);
@@ -537,22 +572,29 @@ function WorkspaceCard({ workspace, surfaces, surfacesUnread, activity, connecte
                 onPress={() => onOpen(surface.id)}
                 onLongPress={() => onMenu()}
                 disabled={busy !== null}
-                style={({ pressed }) => [styles.surface, pressed && styles.pressed]}
+                style={({ pressed }) => [
+                  styles.surfacePill,
+                  (current || surface.focused) && styles.surfacePillActive,
+                  pressed && styles.pressed,
+                ]}
                 accessibilityRole="button"
                 accessibilityLabel={`打开终端 ${surface.title}`}
                 accessibilityValue={runningHere ? { text: '正在运行' } : undefined}
               >
-                {runningHere ? <View style={styles.surfaceMarkBox}><TerminalActivityBadge activity={surfaceActivity(surface)} /></View>
-                  : <Text style={[styles.surfaceMark, current && styles.surfaceMarkCurrent]}>{current ? '›' : '·'}</Text>}
+                {runningHere ? (
+                  <TerminalActivityBadge activity={surfaceActivity(surface)} />
+                ) : (
+                  <View style={[styles.surfaceDot, (current || surface.focused) && styles.surfaceDotActive]} />
+                )}
                 {kindBadge ? <Text style={styles.surfaceKindBadge}>{kindBadge}</Text> : null}
-                <Text style={[styles.surfaceTitle, current && styles.surfaceTitleCurrent]} numberOfLines={1}>
+                <Text style={[styles.surfaceTitle, (current || surface.focused) && styles.surfaceTitleCurrent]} numberOfLines={1}>
                   {surface.title}
                 </Text>
-                {surface.focused ? <Text style={styles.surfaceBadge}>电脑上正在用</Text> : null}
               </Pressable>
             );
-          })
-        : null}
+          })}
+        </View>
+      ) : null}
     </View>
   );
   if (!swipe) return card;
@@ -597,102 +639,140 @@ function WorkspaceCard({ workspace, surfaces, surfacesUnread, activity, connecte
 }
 
 const styles = StyleSheet.create({
-  recentBlock: { gap: 8 }, recentTitle: { color: colors.inkDim, fontSize: 13 }, recentList: { gap: 8 }, recentCard: { width: 160, borderRadius: 8, backgroundColor: colors.surface, padding: 10, gap: 4 }, recentName: { color: colors.ink, fontSize: 13 }, recentMeta: { color: colors.muted, fontSize: 11 },
-  pin: { padding: 5 }, pinText: { color: colors.mutedDim, fontSize: 20 }, pinActive: { color: colors.yellow },
-  pinMark: { color: colors.yellow, fontSize: 13 },
-  swipeContainer: { borderRadius: 12 },
+  sectionHeading: { color: colors.muted, fontSize: 12.5, fontWeight: '600', letterSpacing: 0.2, paddingHorizontal: 4 },
+  recentBlock: { gap: 8 },
+  recentList: { gap: 8 },
+  recentCard: {
+    width: 164,
+    borderRadius: 16,
+    backgroundColor: colors.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 4,
+  },
+  recentTopRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  recentName: { flex: 1, color: colors.ink, fontSize: 13.5, fontWeight: '600' },
+  recentMeta: { color: colors.muted, fontSize: 11.5 },
+  pin: { padding: 5 },
+  pinText: { color: colors.mutedDim, fontSize: 19 },
+  pinActive: { color: colors.yellow },
+  pinMark: { color: colors.yellow, fontSize: 12.5 },
+  swipeContainer: { borderRadius: 18, overflow: 'hidden' },
   swipeActions: { flexDirection: 'row' },
   swipeAction: { width: 76, alignItems: 'center', justifyContent: 'center' },
   pinAction: { backgroundColor: colors.surfaceRaised },
   closeAction: { backgroundColor: colors.red },
-  swipeText: { color: colors.ink, fontSize: 15, fontWeight: '600' },
+  swipeText: { color: colors.ink, fontSize: 14.5, fontWeight: '600' },
   swipeOverlay: { position: 'absolute', top: 0, right: 0, bottom: 0, flexDirection: 'row' },
   swipePressed: { backgroundColor: 'rgba(0, 0, 0, 0.2)' },
   closeText: { color: colors.canvas },
   screen: { flex: 1, backgroundColor: colors.canvas },
-  content: { paddingBottom: 24, gap: 12 },
-  header: { gap: 6, marginBottom: 4 },
-  titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
-  title: { color: colors.ink, fontSize: 28, fontWeight: '700' },
-  headerButtons: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  content: { paddingBottom: 28, gap: 14 },
+  header: { marginBottom: 2 },
+  titleRow: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 },
+  titleCol: { flex: 1, minWidth: 0, gap: 6 },
+  title: { color: colors.ink, fontSize: 30, fontWeight: '700', letterSpacing: -0.5 },
+  headerButtons: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingTop: 2 },
   quickOpenDot: { position: 'absolute', top: 7, right: 7, width: 7, height: 7, borderRadius: 4, backgroundColor: colors.yellow },
-  sectionBlock: { gap: 12 },
+  sectionBlock: { gap: 10 },
   groupHeader: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 10,
-    paddingVertical: 7,
-    borderRadius: 9,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 14,
     backgroundColor: colors.surfaceSunken,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.divider,
   },
   groupDot: { width: 8, height: 8, borderRadius: 4 },
   groupChevron: { color: colors.muted, fontFamily: fonts.mono, fontSize: 12 },
   groupTitle: { flex: 1, color: colors.inkDim, fontSize: 13, fontWeight: '600' },
   groupCount: { color: colors.muted, fontFamily: fonts.mono, fontSize: 12 },
-  addButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+  circleButton: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: colors.surfaceRaised,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+  },
+  createButton: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.ink,
+  },
+  createPressed: { opacity: 0.78 },
+  dimmed: { opacity: 0.38 },
+  banner: { color: colors.yellow, fontSize: 13, lineHeight: 18, padding: 12, borderRadius: 14, backgroundColor: colors.surface },
+  offline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingLeft: 14,
+    paddingRight: 8,
+    paddingVertical: 6,
+    borderRadius: 16,
     backgroundColor: colors.surface,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.divider,
   },
-  dimmed: { opacity: 0.4 },
-  banner: { color: colors.yellow, fontSize: 13, lineHeight: 18, padding: 12, borderRadius: 10, backgroundColor: colors.surface },
-  offline: { flexDirection: 'row', alignItems: 'center', gap: 10, paddingLeft: 12, paddingVertical: 4, borderRadius: 10, backgroundColor: colors.surface, borderLeftWidth: 3, borderLeftColor: colors.orange },
-  offlineText: { flex: 1, color: colors.ink, fontSize: 13, lineHeight: 18, paddingVertical: 8 },
-  retry: { minWidth: 64, minHeight: 44, paddingHorizontal: 14, alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
-  retryText: { color: colors.blue, fontSize: 15, fontWeight: '600' },
+  offlineText: { flex: 1, color: colors.inkDim, fontSize: 13, lineHeight: 18, paddingVertical: 6 },
+  retry: { paddingHorizontal: 14, height: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 17, backgroundColor: colors.surfaceRaised },
+  retryText: { color: colors.ink, fontSize: 13.5, fontWeight: '600' },
   search: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    height: 40,
-    paddingHorizontal: 12,
-    borderRadius: 10,
-    backgroundColor: colors.surfaceSunken,
+    gap: 9,
+    height: 42,
+    paddingHorizontal: 14,
+    borderRadius: 21,
+    backgroundColor: colors.surface,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.divider,
   },
   searchInput: { flex: 1, color: colors.ink, fontSize: 15, paddingVertical: 0 },
   error: { color: colors.red, fontSize: 13 },
-  errorRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 10, borderRadius: 8, backgroundColor: colors.surfaceSunken },
+  errorRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 10, padding: 11, borderRadius: 12, backgroundColor: colors.surfaceSunken },
   errorRowText: { flex: 1, color: colors.red, fontSize: 13, lineHeight: 18 },
   errorRowDismiss: { color: colors.muted, fontSize: 12, lineHeight: 18 },
   card: {
-    borderRadius: 12,
+    borderRadius: 18,
     backgroundColor: colors.surface,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.divider,
     overflow: 'hidden',
   },
-  cardCurrent: { borderColor: colors.green },
+  cardCurrent: { borderColor: 'rgba(52, 211, 153, 0.45)' },
+  cardAttention: { borderColor: 'rgba(251, 191, 36, 0.4)' },
   cardBusy: { opacity: 0.6 },
-  cardError: { paddingHorizontal: 12, paddingBottom: 12 },
-  cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 12, paddingVertical: 12 },
+  cardError: { paddingHorizontal: 14, paddingBottom: 12 },
+  cardHeader: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 13 },
   pressed: { backgroundColor: colors.surfaceRaised },
-  index: {
-    width: 40,
-    height: 40,
-    borderRadius: 8,
+  leadingTile: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.surfaceSunken,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.divider,
+    backgroundColor: colors.surfaceRaised,
   },
-  indexCurrent: { borderColor: colors.green },
-  indexText: { color: colors.muted, fontFamily: fonts.mono, fontSize: 13 },
-  indexTextCurrent: { color: colors.green },
-  cardText: { flex: 1, gap: 3 },
+  leadingTileCurrent: { backgroundColor: 'rgba(52, 211, 153, 0.14)' },
+  leadingTileRunning: { backgroundColor: 'rgba(52, 211, 153, 0.14)' },
+  leadingTileAttention: { backgroundColor: 'rgba(251, 191, 36, 0.18)' },
+  leadingQuestion: { color: colors.yellow, fontSize: 16, fontWeight: '700' },
+  cardText: { flex: 1, gap: 3, minWidth: 0 },
   cardTitleRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  cardTitle: { flexShrink: 1, color: colors.ink, fontSize: 16, fontWeight: '600' },
-  cardMeta: { color: colors.muted, fontSize: 12 },
+  cardTitle: { flexShrink: 1, color: colors.ink, fontSize: 16, fontWeight: '600', letterSpacing: -0.2 },
+  cardMeta: { color: colors.muted, fontSize: 12.5 },
+  metaAttention: { color: colors.yellow, fontWeight: '600' },
+  metaRunning: { color: colors.green, fontWeight: '500' },
   unread: {
     minWidth: 20,
     height: 20,
@@ -703,73 +783,111 @@ const styles = StyleSheet.create({
     backgroundColor: colors.red,
   },
   unreadText: { color: colors.canvas, fontSize: 11, fontWeight: '700' },
-  surface: {
+  surfacesTray: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 7,
+    paddingHorizontal: 14,
+    paddingBottom: 13,
+    paddingTop: 2,
+  },
+  surfacePill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 14,
-    paddingVertical: 11,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: colors.divider,
+    gap: 6,
+    maxWidth: '100%',
+    height: 30,
+    paddingHorizontal: 10,
+    borderRadius: 15,
+    backgroundColor: colors.surfaceSunken,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
   },
-  surfaceMark: { width: 12, color: colors.muted, fontFamily: fonts.mono, fontSize: 14 },
-  surfaceMarkBox: { width: 12, alignItems: 'center' },
-  surfaceMarkCurrent: { color: colors.green },
-  surfaceTitle: { flex: 1, color: colors.inkDim, fontSize: 14 },
-  surfaceTitleCurrent: { color: colors.ink },
+  surfacePillActive: {
+    backgroundColor: colors.surfaceRaised,
+    borderColor: colors.border,
+  },
+  surfaceDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: colors.mutedDim },
+  surfaceDotActive: { backgroundColor: colors.green },
+  surfaceTitle: { flexShrink: 1, color: colors.inkDim, fontSize: 12.5, fontWeight: '500' },
+  surfaceTitleCurrent: { color: colors.ink, fontWeight: '600' },
   surfaceKindBadge: {
     color: colors.inkDim,
     fontSize: 10,
     fontWeight: '700',
-    fontFamily: fonts.mono,
-    paddingHorizontal: 6,
+    paddingHorizontal: 5,
     paddingVertical: 1,
     borderRadius: 5,
-    backgroundColor: 'rgba(255, 255, 255, 0.07)',
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
     overflow: 'hidden',
   },
-  quickDock: { gap: 8 },
+  quickDock: { gap: 12 },
   chiefCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 11,
+    gap: 12,
     paddingHorizontal: 14,
-    paddingVertical: 12,
-    borderRadius: 16,
-    backgroundColor: colors.surfaceRaised,
+    paddingVertical: 13,
+    borderRadius: 20,
+    backgroundColor: colors.surface,
     borderWidth: StyleSheet.hairlineWidth,
-    borderColor: 'rgba(255, 255, 255, 0.14)',
+    borderColor: colors.border,
   },
   chiefBadge: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
+    width: 38,
+    height: 38,
+    borderRadius: 13,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: 'rgba(255, 255, 255, 0.10)',
+    backgroundColor: colors.surfaceRaised,
   },
   chiefTextCol: { flex: 1, minWidth: 0, gap: 2 },
-  chiefTitle: { color: colors.terminalText, fontSize: 15, fontWeight: '600' },
-  chiefSubtitle: { color: colors.muted, fontSize: 12 },
-  needsYouList: { gap: 6 },
-  needsYouChip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
+  chiefHeadingRow: { flexDirection: 'row', alignItems: 'center', gap: 7 },
+  chiefTitle: { flexShrink: 1, color: colors.ink, fontSize: 15.5, fontWeight: '700' },
+  chiefTag: {
+    color: colors.inkDim,
+    fontSize: 10.5,
+    fontWeight: '600',
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 6,
+    backgroundColor: colors.surfaceRaised,
+    overflow: 'hidden',
+  },
+  chiefSubtitle: { color: colors.muted, fontSize: 12.5 },
+  chevronCircle: {
+    width: 26,
+    height: 26,
     borderRadius: 13,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surfaceRaised,
+  },
+  needsYouGroup: { gap: 7 },
+  needsYouCard: {
+    borderRadius: 18,
     backgroundColor: colors.surface,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.divider,
+    overflow: 'hidden',
   },
-  needsYouDot: { width: 7, height: 7, borderRadius: 4 },
-  needsYouKind: { color: colors.terminalText, fontSize: 11.5, fontWeight: '600' },
-  needsYouTitle: { flex: 1, color: colors.ink, fontSize: 13.5, fontWeight: '500' },
-  needsYouMeta: { color: colors.muted, fontSize: 11.5, maxWidth: 110 },
-  surfaceBadge: { color: colors.muted, fontSize: 11 },
-  empty: { alignItems: 'center', gap: 6, paddingVertical: 40 },
-  emptyTitle: { color: colors.inkDim, fontSize: 15 },
-  emptyText: { color: colors.muted, fontSize: 13, textAlign: 'center' },
+  needsYouRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+  },
+  needsYouDivided: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.divider },
+  needsYouBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
+  needsYouQuestion: { backgroundColor: 'rgba(251, 191, 36, 0.16)' },
+  needsYouDone: { backgroundColor: 'rgba(52, 211, 153, 0.15)' },
+  needsYouBadgeText: { fontSize: 11, fontWeight: '700' },
+  needsYouTextCol: { flex: 1, minWidth: 0, gap: 1 },
+  needsYouTitle: { color: colors.ink, fontSize: 14, fontWeight: '600' },
+  needsYouMeta: { color: colors.muted, fontSize: 12 },
+  empty: { alignItems: 'center', gap: 8, paddingVertical: 44 },
+  emptyTitle: { color: colors.inkDim, fontSize: 16, fontWeight: '600' },
+  emptyText: { color: colors.muted, fontSize: 13.5, textAlign: 'center', lineHeight: 19 },
   hint: { color: colors.mutedDim, fontSize: 12, textAlign: 'center', marginTop: 4 },
 });

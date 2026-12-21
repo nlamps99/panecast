@@ -51,13 +51,13 @@ export type ThemeId = 'night' | 'black' | 'dracula' | 'light' | 'paper' | 'green
 
 const night: Theme = {
   id: 'night',
-  name: '夜蓝',
-  description: '默认。深蓝底，柔和不刺眼',
+  name: '黑曜',
+  description: '默认。深曜石墨底与纯净白字，原生通透不刺眼',
   dark: true,
   colors: {
-    canvas: '#1a1b26', surface: '#24283b', surfaceRaised: '#292e42', surfaceSunken: '#1f2335', terminal: '#16161e',
-    ink: '#c0caf5', inkDim: '#a9b1d6', muted: '#565f89', mutedDim: '#414868', divider: '#3b4261', border: '#545c7e',
-    blue: '#7aa2f7', cyan: '#7dcfff', green: '#9ece6a', yellow: '#e0af68', orange: '#ff9e64', red: '#f7768e', magenta: '#bb9af7',
+    canvas: '#0b0c10', surface: '#16181e', surfaceRaised: '#22252e', surfaceSunken: '#111318', terminal: '#0d0e13',
+    ink: '#f4f5f8', inkDim: '#b4bac8', muted: '#7c8498', mutedDim: '#4c5264', divider: '#262934', border: '#363b4a',
+    blue: '#60a5fa', cyan: '#38bdf8', green: '#34d399', yellow: '#fbbf24', orange: '#fb923c', red: '#f87171', magenta: '#c084fc',
     terminalText: '#f1f2f8',
   },
   terminalBackground: '#1a1b26',

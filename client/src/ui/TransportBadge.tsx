@@ -64,15 +64,15 @@ export function TransportBadge({ channel, showHint = false }: { channel: StatusS
 const styles = StyleSheet.create({
   wrap: { alignItems: 'flex-start', gap: 4 },
   badge: {
-    borderRadius: 4,
+    borderRadius: 8,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.divider,
-    backgroundColor: colors.surfaceSunken,
-    paddingHorizontal: 5,
-    paddingVertical: 1,
+    backgroundColor: colors.surfaceRaised,
+    paddingHorizontal: 7,
+    paddingVertical: 1.5,
   },
-  badgeLan: { borderColor: colors.yellow },
-  text: { color: colors.muted, fontSize: 11 },
+  badgeLan: { borderColor: 'rgba(251, 191, 36, 0.45)', backgroundColor: 'rgba(251, 191, 36, 0.12)' },
+  text: { color: colors.inkDim, fontSize: 10.5, fontWeight: '600' },
   textLan: { color: colors.yellow },
   hint: { color: colors.mutedDim, fontSize: 12 },
 });

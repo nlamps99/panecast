@@ -10,6 +10,7 @@ import { isPending, type InboxItem } from '../../session/inboxStore';
 import { notifications } from '../../notifications/instance';
 import { useMachine, useStore } from '../../state/hooks';
 import { openSurface } from '../../state/navigation';
+import { Icon } from '../../ui/Icon';
 import { colors } from '../../ui/theme';
 import { StatusBarScrim } from '../../ui/StatusBarScrim';
 import { contextMenuProps, useContextMenu } from '../../ui/ContextMenu';
@@ -126,7 +127,13 @@ export default function InboxScreen() {
       ItemSeparatorComponent={Separator}
       ListEmptyComponent={
         <View style={styles.empty}>
-          <Text style={styles.emptyTitle}>{filter === 'pending' ? '没有待处理事项' : filter === 'resolved' ? '还没有已处理事项' : filter === 'unread' && items.length > 0 ? '没有未读通知' : '还没有通知'}</Text>
+          <View style={styles.emptyBadge}>
+            <Icon name="inbox" size={22} color={colors.muted} />
+          </View>
+          <Text style={styles.emptyTitle}>
+            {filter === 'pending' ? '没有待处理事项' : filter === 'resolved' ? '还没有已处理事项' : filter === 'unread' && items.length > 0 ? '没有未读通知' : '还没有通知'}
+          </Text>
+          <Text style={styles.emptySubtitle}>当任务完成或代理等待确认时，提醒会出现在这里。</Text>
         </View>
       }
       onScrollBeginDrag={closeOpenRow}
@@ -220,9 +227,23 @@ function InboxRow({
           if (event.nativeEvent.actionName === 'markRead') onMarkRead();
         }}
       >
-        <View style={[styles.unreadDot, item.needsInput && styles.unreadDotNeedsInput, item.read && styles.readDot]} />
+        <View
+          style={[
+            styles.leadingAvatar,
+            isPending(item) ? styles.avatarPending : item.resolvedAt ? styles.avatarResolved : !item.read ? styles.avatarUnread : undefined,
+          ]}
+        >
+          {item.resolvedAt ? (
+            <Icon name="check" size={14} color={colors.green} />
+          ) : item.needsInput ? (
+            <Text style={styles.avatarQuestion}>?</Text>
+          ) : (
+            <Icon name="bell" size={14} color={item.read ? colors.muted : colors.blue} />
+          )}
+        </View>
         <View style={styles.itemText}>
           <View style={styles.itemTop}>
+            {!item.read ? <View style={[styles.unreadDot, item.needsInput && styles.unreadDotNeedsInput]} /> : null}
             {item.resolvedAt ? <Text style={styles.handled}>已处理</Text> : item.needsInput ? <Text style={styles.chip}>待回应</Text> : null}
             <Text style={[styles.itemTitle, item.read && styles.itemTitleRead]} numberOfLines={1}>
               {item.title}
@@ -241,8 +262,8 @@ function InboxRow({
           ) : null}
           {item.snoozedUntil && item.snoozedUntil > now ? <Text style={styles.note}>{formatTime(item.snoozedUntil)} 再提醒</Text> : null}
           {item.needsInput ? <View style={styles.rowActions}>
-            <Pressable style={styles.action} hitSlop={{ top: 4, bottom: 4 }} onPress={(event) => { event.stopPropagation(); onResolve(); }} accessibilityRole="button"><Text style={styles.actionText}>{item.resolvedAt ? '重新打开' : '标为已处理'}</Text></Pressable>
-            {!item.resolvedAt ? <Pressable style={styles.action} hitSlop={{ top: 4, bottom: 4 }} onPress={(event) => { event.stopPropagation(); onSnooze(); }} accessibilityRole="button"><Text style={styles.actionText}>15 分钟后提醒</Text></Pressable> : null}
+            <Pressable style={({ pressed }) => [styles.rowActionPill, !item.resolvedAt && styles.rowActionPrimary, pressed && styles.pillPressed]} hitSlop={{ top: 4, bottom: 4 }} onPress={(event) => { event.stopPropagation(); onResolve(); }} accessibilityRole="button"><Text style={[styles.rowActionText, !item.resolvedAt && styles.rowActionTextPrimary]}>{item.resolvedAt ? '重新打开' : '标为已处理'}</Text></Pressable>
+            {!item.resolvedAt ? <Pressable style={({ pressed }) => [styles.rowActionPill, pressed && styles.pillPressed]} hitSlop={{ top: 4, bottom: 4 }} onPress={(event) => { event.stopPropagation(); onSnooze(); }} accessibilityRole="button"><Text style={styles.rowActionText}>15 分钟后提醒</Text></Pressable> : null}
           </View> : null}
         </View>
       </Pressable>
@@ -291,65 +312,123 @@ function formatTime(at: number): string {
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: colors.canvas },
-  content: { paddingBottom: 24 },
-  headerBlock: { gap: 10, marginBottom: 10 },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  title: { color: colors.ink, fontSize: 28, fontWeight: '700' },
+  content: { paddingBottom: 28 },
+  headerBlock: { gap: 12, marginBottom: 14 },
+  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10 },
+  title: { color: colors.ink, fontSize: 30, fontWeight: '700', letterSpacing: -0.5 },
   actions: { flexDirection: 'row', gap: 8 },
-  action: { paddingHorizontal: 12, minHeight: 36, justifyContent: 'center', borderRadius: 8, backgroundColor: colors.surface },
-  actionText: { color: colors.blue, fontSize: 14 },
-  danger: { color: colors.red },
-  filters: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  rowActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginTop: 8 },
-  handled: { color: colors.green, fontSize: 11 },
-  filter: {
-    paddingHorizontal: 12,
-    minHeight: 32,
+  action: {
+    paddingHorizontal: 13,
+    height: 34,
     justifyContent: 'center',
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.divider,
-  },
-  filterActive: { backgroundColor: colors.surfaceRaised, borderColor: colors.border },
-  filterText: { color: colors.muted, fontSize: 13 },
-  filterTextActive: { color: colors.ink, fontWeight: '600' },
-  note: { color: colors.muted, fontSize: 12, lineHeight: 17 },
-  empty: { alignItems: 'center', paddingVertical: 48 },
-  emptyTitle: { color: colors.muted, fontSize: 15 },
-  separator: { height: 10 },
-  // Clips the 删除 panel to the card's corners.
-  rowContainer: { borderRadius: 12 },
-  deleteAction: { width: 88, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.red },
-  deleteText: { color: colors.canvas, fontSize: 15, fontWeight: '700' },
-  item: {
-    flexDirection: 'row',
-    gap: 10,
-    padding: 14,
-    borderRadius: 12,
+    borderRadius: 17,
     backgroundColor: colors.surface,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.divider,
   },
-  itemNeedsInput: { borderLeftWidth: 3, borderLeftColor: colors.yellow, paddingLeft: 12 },
+  actionText: { color: colors.ink, fontSize: 13, fontWeight: '600' },
+  danger: { color: colors.red },
+  filters: { flexDirection: 'row', flexWrap: 'wrap', gap: 7 },
+  rowActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 8 },
+  rowActionPill: {
+    height: 30,
+    paddingHorizontal: 12,
+    borderRadius: 15,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surfaceRaised,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+  },
+  rowActionPrimary: {
+    backgroundColor: colors.ink,
+    borderColor: colors.ink,
+  },
+  rowActionText: { color: colors.inkDim, fontSize: 12.5, fontWeight: '600' },
+  rowActionTextPrimary: { color: colors.canvas, fontWeight: '700' },
+  pillPressed: { opacity: 0.72 },
+  handled: {
+    color: colors.green,
+    fontSize: 10.5,
+    fontWeight: '700',
+    paddingHorizontal: 6,
+    paddingVertical: 1.5,
+    borderRadius: 6,
+    backgroundColor: 'rgba(52, 211, 153, 0.14)',
+    overflow: 'hidden',
+  },
+  filter: {
+    paddingHorizontal: 13,
+    height: 34,
+    justifyContent: 'center',
+    borderRadius: 17,
+    backgroundColor: colors.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+  },
+  filterActive: { backgroundColor: colors.ink, borderColor: colors.ink },
+  filterText: { color: colors.inkDim, fontSize: 13, fontWeight: '500' },
+  filterTextActive: { color: colors.canvas, fontWeight: '700' },
+  note: { color: colors.muted, fontSize: 12.5, lineHeight: 18 },
+  empty: { alignItems: 'center', gap: 8, paddingVertical: 56 },
+  emptyBadge: {
+    width: 52,
+    height: 52,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+    marginBottom: 4,
+  },
+  emptyTitle: { color: colors.inkDim, fontSize: 16, fontWeight: '600' },
+  emptySubtitle: { color: colors.muted, fontSize: 13, textAlign: 'center' },
+  separator: { height: 10 },
+  // Clips the 删除 panel to the card's corners.
+  rowContainer: { borderRadius: 18, overflow: 'hidden' },
+  deleteAction: { width: 84, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.red },
+  deleteText: { color: colors.canvas, fontSize: 14.5, fontWeight: '700' },
+  item: {
+    flexDirection: 'row',
+    gap: 12,
+    padding: 14,
+    borderRadius: 18,
+    backgroundColor: colors.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+  },
+  itemNeedsInput: { borderColor: 'rgba(251, 191, 36, 0.4)' },
   pressed: { backgroundColor: colors.surfaceRaised },
-  unreadDot: { width: 8, height: 8, borderRadius: 4, marginTop: 6, backgroundColor: colors.green },
+  leadingAvatar: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.surfaceRaised,
+  },
+  avatarPending: { backgroundColor: 'rgba(251, 191, 36, 0.18)' },
+  avatarResolved: { backgroundColor: 'rgba(52, 211, 153, 0.14)' },
+  avatarUnread: { backgroundColor: 'rgba(96, 165, 250, 0.15)' },
+  avatarQuestion: { color: colors.yellow, fontSize: 16, fontWeight: '700' },
+  unreadDot: { width: 7, height: 7, borderRadius: 4, backgroundColor: colors.blue },
   unreadDotNeedsInput: { backgroundColor: colors.yellow },
-  readDot: { backgroundColor: 'transparent' },
-  itemText: { flex: 1, gap: 3 },
-  itemTop: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  itemText: { flex: 1, gap: 4, minWidth: 0 },
+  itemTop: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   chip: {
     overflow: 'hidden',
     paddingHorizontal: 6,
-    paddingVertical: 1,
-    borderRadius: 4,
-    backgroundColor: colors.yellow,
-    color: colors.canvas,
-    fontSize: 11,
+    paddingVertical: 1.5,
+    borderRadius: 6,
+    backgroundColor: 'rgba(251, 191, 36, 0.18)',
+    color: colors.yellow,
+    fontSize: 10.5,
     fontWeight: '700',
   },
-  itemTitle: { flex: 1, color: colors.ink, fontSize: 15, fontWeight: '600' },
+  itemTitle: { flex: 1, color: colors.ink, fontSize: 15, fontWeight: '600', letterSpacing: -0.1 },
   itemTitleRead: { color: colors.inkDim, fontWeight: '500' },
-  time: { color: colors.muted, fontSize: 12 },
-  itemSubtitle: { color: colors.blue, fontSize: 12 },
-  itemBody: { color: colors.inkDim, fontSize: 13, lineHeight: 18 },
+  time: { color: colors.muted, fontSize: 11.5 },
+  itemSubtitle: { color: colors.muted, fontSize: 12, fontWeight: '500' },
+  itemBody: { color: colors.inkDim, fontSize: 13.5, lineHeight: 19 },
 });

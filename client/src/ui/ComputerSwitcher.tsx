@@ -106,8 +106,19 @@ export function ComputerSheet({ sheet }: { sheet: ReturnType<typeof useSheet> })
 }
 
 const styles = StyleSheet.create({
-  trigger: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: 7, borderRadius: 6, paddingVertical: 2 },
-  pressed: { opacity: 0.6 },
+  trigger: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 7,
+    height: 28,
+    paddingHorizontal: 11,
+    borderRadius: 14,
+    backgroundColor: colors.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+  },
+  pressed: { opacity: 0.7 },
   dot: { width: 7, height: 7, borderRadius: 4 },
-  text: { flexShrink: 1, color: colors.muted, fontSize: 13 },
+  text: { flexShrink: 1, color: colors.inkDim, fontSize: 12.5, fontWeight: '500' },
 });

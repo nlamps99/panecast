@@ -1,4 +1,3 @@
-import * as Haptics from 'expo-haptics';
 import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
@@ -207,41 +206,47 @@ function send(session: TerminalSession, action: KeyAction): void {
 /** A light tick, like the system keyboard's. None on web. */
 function tapHaptic(): void {
   if (Platform.OS === 'web') return;
-  const done =
-    Platform.OS === 'android'
-      ? Haptics.performAndroidHapticsAsync(Haptics.AndroidHaptics.Keyboard_Tap)
-      : Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-  done.catch(() => {});
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const Haptics = require('expo-haptics') as typeof import('expo-haptics');
+    const done =
+      Platform.OS === 'android'
+        ? Haptics.performAndroidHapticsAsync(Haptics.AndroidHaptics.Keyboard_Tap)
+        : Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    done.catch(() => {});
+  } catch {}
 }
 
 const PROFILE_SLOP = { top: 10, bottom: 8, left: 8, right: 8 };
 
 const styles = StyleSheet.create({
   profile: { flexShrink: 1, marginLeft: 'auto' },
-  profileText: { color: colors.muted, fontSize: 12, paddingVertical: 4 },
-  mainRowWrap: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  profileText: { color: colors.inkDim, fontSize: 12, fontWeight: '500', paddingVertical: 4 },
+  mainRowWrap: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   mainScroll: { flex: 1 },
-  scrollingKeys: { gap: 5, flexGrow: 1 },
-  fixedKey: { flexGrow: 1, flexShrink: 0, flexBasis: 34, minWidth: 34 },
-  fixedWideKey: { flexBasis: 45, minWidth: 45 },
-  bar: { paddingHorizontal: 8, paddingTop: 6, paddingBottom: 4, gap: 5 },
+  scrollingKeys: { gap: 6, flexGrow: 1 },
+  fixedKey: { flexGrow: 1, flexShrink: 0, flexBasis: 36, minWidth: 36 },
+  fixedWideKey: { flexBasis: 48, minWidth: 48 },
+  bar: { paddingHorizontal: 10, paddingTop: 6, paddingBottom: 5, gap: 6 },
   row: { flexDirection: 'row', gap: 5 },
   /** The 11-key rows fit a 375 pt phone with a little less gap. */
   rowDense: { gap: 4 },
   key: {
     flex: 1,
-    height: 34,
+    height: 35,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 6,
+    borderRadius: 9,
     backgroundColor: colors.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
   },
   keyWide: { flex: 1.4 },
-  keyAccent: { backgroundColor: colors.surfaceRaised },
-  keyOn: { backgroundColor: colors.green },
-  keyPressed: { backgroundColor: colors.divider },
-  keyText: { color: colors.ink, fontFamily: fonts.mono, fontSize: 16 },
-  keyTextSmall: { fontSize: 13 },
-  keyTextTiny: { fontSize: 11 },
-  keyTextOn: { color: colors.canvas },
+  keyAccent: { backgroundColor: colors.surfaceRaised, borderColor: colors.border },
+  keyOn: { backgroundColor: colors.ink, borderColor: colors.ink },
+  keyPressed: { backgroundColor: colors.surfaceRaised, opacity: 0.8 },
+  keyText: { color: colors.ink, fontFamily: fonts.mono, fontSize: 15.5, fontWeight: '500' },
+  keyTextSmall: { fontSize: 12.5 },
+  keyTextTiny: { fontSize: 11, fontWeight: '600' },
+  keyTextOn: { color: colors.canvas, fontWeight: '700' },
 });
