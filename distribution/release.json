@@ -2,11 +2,11 @@
   "baseUrl": "https://ningzx.cn/panecast",
   "downloadBase": "https://drink-1304262565.cos.ap-guangzhou.myqcloud.com/panecast",
   "mac": {
-    "date": "2026-12-20",
+    "date": "2026-12-21",
     "notes": [
-      "支持接入独立桌面版 ChatGPT / Codex：电脑打开应用时与手机实时双向同步，退出应用后自动无缝回退到后台引擎继续对话",
-      "桌面会话列表默认仅展示未归档的桌面对话并自动置顶活跃会话，过滤命令行与批处理脚本历史，支持未加载会话直接重命名和归档",
-      "桌面桥接支持异常退出后的过期锁自愈；安装完成后运行 panecast restart 即可生效，保留原有配对和 cmux 连接"
+      "完美适配 cmux DR2 2.0.0 与官方 cmux 2.0 双终端标识：同时识别 Antigravity（agy）与交互式 Codex CLI 在 cmux 2.0 终端中的对话记录与提问选项",
+      "完整权限分享窗口支持访客新建终端时自选智能体（Claude、Codex 或 Antigravity agy），受限分享保持仅开启受限 Claude",
+      "支持通过线程写锁自动关联终端内直接启动的交互式 Codex 会话；升级后运行 panecast restart 即可生效"
     ]
   },
   "android": {
@@ -31,6 +31,18 @@
     "darwin-x64": "efcc2b0db6f94bf53eddb038fe2b370277a042bd29e4f19b8f8e23598795b819"
   },
   "history": [
+    {
+      "platform": "macOS CLI",
+      "version": "0.1.19",
+      "file": "panecast-cli-0.1.19.tgz",
+      "sha256": "cfa893061de37e63558d369c32337da2647320357561f980aeb41f897fc1e620",
+      "date": "2026-12-20",
+      "notes": [
+        "支持接入独立桌面版 ChatGPT / Codex：电脑打开应用时与手机实时双向同步，退出应用后自动无缝回退到后台引擎继续对话",
+        "桌面会话列表默认仅展示未归档的桌面对话并自动置顶活跃会话，过滤命令行与批处理脚本历史，支持未加载会话直接重命名和归档",
+        "桌面桥接支持异常退出后的过期锁自愈；安装完成后运行 panecast restart 即可生效，保留原有配对和 cmux 连接"
+      ]
+    },
     {
       "platform": "macOS CLI",
       "version": "0.1.18",
