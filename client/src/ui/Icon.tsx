@@ -28,6 +28,15 @@ const ICONS = {
   folder: { ios: 'folder', android: 'folder', web: 'folder' },
   copy: { ios: 'doc.on.doc', android: 'content_copy', web: 'content_copy' },
   sync: { ios: 'arrow.triangle.2.circlepath', android: 'sync', web: 'sync' },
+  arrowUp: { ios: 'arrow.up', android: 'arrow_upward', web: 'arrow_upward' },
+  arrowDown: { ios: 'arrow.down', android: 'arrow_downward', web: 'arrow_downward' },
+  stop: { ios: 'stop.fill', android: 'stop', web: 'stop' },
+  tabs: { ios: 'square.on.square', android: 'tab', web: 'tab' },
+  more: { ios: 'ellipsis', android: 'more_horiz', web: 'more_horiz' },
+  sparkles: { ios: 'sparkles', android: 'auto_awesome', web: 'auto_awesome' },
+  keyboard: { ios: 'keyboard', android: 'keyboard', web: 'keyboard' },
+  expandFull: { ios: 'arrow.up.left.and.arrow.down.right', android: 'open_in_full', web: 'open_in_full' },
+  snippets: { ios: 'text.badge.plus', android: 'playlist_add', web: 'playlist_add' },
 } as const satisfies Record<string, SymbolName>;
 
 export type IconName = keyof typeof ICONS;

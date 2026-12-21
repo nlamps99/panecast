@@ -23,6 +23,7 @@ import { usePhoneViewport } from '../session/phoneViewport';
 import { useTerminalKeyFallback, useTerminalRefocus } from '../input/terminalFocus';
 import { setQuickOpen, showNotice } from './quickOpenState';
 import { BatteryBadge } from './BatteryBadge';
+import { GlassSurface } from './GlassSurface';
 import { Icon, type IconName } from './Icon';
 import { InputBar } from './InputBar';
 import { ProjectBrowser } from './ProjectBrowser';
@@ -47,7 +48,6 @@ import { CmuxSurfacePreview, ImageLightboxModal, TerminalImageContext, type Ligh
 import { colors, fonts } from './theme';
 import { useConversationImages } from './useConversationImages';
 import { useKeyboardVisible } from './useKeyboardVisible';
-import { useSelectedInView } from './useSelectedInView';
 import { WorkspaceSidebar } from './WorkspaceSidebar';
 import { hideDesktopWindow, onDesktopCommand, shortcutLabel, useDesktopShell } from './desktopShell';
 import { CloseButton } from './CloseButton';
@@ -79,6 +79,14 @@ import { bannerAction, placeholderLabel, staleScreenNotice, terminalPlaceholder,
  * A phone in landscape keeps only one short title row: the terminal chips
  * move into the "⋯" menu and the input bar drops its shortcut row.
  */
+function selectionHaptic() {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const Haptics = require('expo-haptics') as typeof import('expo-haptics');
+    void Haptics.selectionAsync?.().catch(() => undefined);
+  } catch {}
+}
+
 export function TerminalScreen() {
   const { width, height } = useWindowDimensions();
   const { tabletSidebar } = usePrefs();
@@ -112,6 +120,8 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
   // Phone landscape: about 390 pt of height, so every row of chrome costs terminal lines.
   const landscape = compact && !sidebar && windowWidth > windowHeight && windowHeight < 500;
   const menu = useSheet();
+  const tabsSheet = useSheet();
+  const capsuleSwipe = useRef<{ x: number; y: number; swiped: boolean } | null>(null);
   const terminalView = useRef<TerminalViewHandle>(null);
   // 对话 and 纯净 both show the conversation record (TerminalChatView, TerminalCleanView) and send whole lines.
   const chat = terminalPresentation !== 'terminal';
@@ -165,8 +175,6 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
   }, [files, fileTabs, filesHere]);
   const [terminalActive, setTerminalActive] = useState(false);
   useTerminalPathClicks(desktopShell && terminalActive && Boolean(files) && !shownFile, previewPath);
-  // The phone's tab row keeps the open terminal's tab in view.
-  const chipRow = useSelectedInView(target?.surfaceId);
   const isOpen = status.state === 'open';
   const actions = useMemo(() => new SurfaceActions(machine), [machine]);
   const { running, error: actionError } = useStore(actions);
@@ -298,10 +306,11 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
   // the terminal; the banner would only repeat them.
   const emptyTerminal = !nonTerminal && !chat && state.screen.rows.length === 0 && !state.browse;
   const guest = isGuest(machine);
-  const statusProblem = statusBanner(status, guest);
   // Disconnected with a screen showing: say how old it is, so it is not taken
   // for live output (after a moment, so a brief reconnect does not flash it).
   const offlineSettled = useOfflineFor(status.state === 'open');
+  // Quiet Status Gate on phones: brief 1-2s reconnects stay silent instead of flashing a yellow banner.
+  const statusProblem = compact && !offlineSettled && status.state !== 'auth_failed' ? null : statusBanner(status, guest);
   const stale = machine.mode === 'demo' || nonTerminal ? null : staleScreenNotice({ status, hasScreen: !chat && state.screen.rows.length > 0, screenAt: state.screenAt, settled: offlineSettled });
   const banner = stale?.text ?? statusProblem ?? (emptyTerminal || nonTerminal ? null : state.subscriptionError ?? targetError);
   const fix = stale ? stale.action : banner ? bannerAction({ status, subscription: state.subscription, subscriptionError: state.subscriptionError, targetError }) : null;
@@ -323,13 +332,29 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
   const presentationTabs = (['clean', 'chat', 'terminal'] as const).map(mode => <Pressable key={mode} onPress={() => { setTerminalPresentation(mode); refocusSoon(); }}
     // The segment is 30 pt tall; the slop makes each half a 44 pt target.
     hitSlop={compact ? SEGMENT_SLOP : undefined}
-    style={[compact || desktopShell ? styles.segmentTab : styles.presentationTab, mode === terminalPresentation && styles.presentationSelected]} accessibilityRole="tab" accessibilityState={{ selected: mode === terminalPresentation }}
+    style={[compact || desktopShell ? styles.segmentTab : styles.presentationTab, mode === terminalPresentation && (compact ? styles.compactPresentationSelected : styles.presentationSelected)]} accessibilityRole="tab" accessibilityState={{ selected: mode === terminalPresentation }}
     accessibilityLabel={PRESENTATIONS[mode].label}>
-    <Text style={[styles.presentationText, mode === terminalPresentation && styles.presentationTextSelected]}>{PRESENTATIONS[mode].title}</Text>
+    <Text style={[styles.presentationText, mode === terminalPresentation && (compact ? styles.compactPresentationTextSelected : styles.presentationTextSelected)]}>{PRESENTATIONS[mode].title}</Text>
   </Pressable>);
   const changeFontSize = (delta: number) => setPrefs({ fontSize: clampFontSize(fontSize + delta) });
-  const chipsShown = !keyboardVisible && !landscape && Boolean(target) && siblings.length > 0;
-  // A terminal's tab: in the chip row on phones, in the header row on the desktop.
+  const activeSiblingIndex = surface ? siblings.findIndex((s) => s.id === surface.id) : -1;
+  const closeSurfaceItem = (item: SurfaceInfo) => {
+    if (!target || !isOpen || !workspace || readOnly) return;
+    const busy = running !== null || Boolean(workspaceActionState.pending[target.workspaceId]);
+    if (busy) return;
+    void requestTerminalClose(machine, actions, workspace, item, confirmClose).then(() => {
+      if (!desktop && !sidebar && session.getState().target === null) showWorkspaces();
+    }, (error) => setTargetError(describeError(error)));
+  };
+  const stepSiblingTab = (delta: -1 | 1) => {
+    if (!target || siblings.length < 2 || activeSiblingIndex < 0) return;
+    const nextIndex = activeSiblingIndex + delta;
+    if (nextIndex < 0 || nextIndex >= siblings.length) return;
+    actions.clearError();
+    session.setTarget({ workspaceId: target.workspaceId, surfaceId: siblings[nextIndex].id });
+    selectionHaptic();
+  };
+  // A terminal's tab in the desktop header row.
   const terminalChip = (item: SurfaceInfo) => {
     if (!target) return null;
     const selected = item.id === target.surfaceId && !shownFile;
@@ -337,20 +362,12 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
     const itemMark = tabMarks.terminals.get(terminalKey(target.workspaceId, item.id));
     const closable = canCloseTerminal(workspace, siblings.length);
     const busy = running !== null || Boolean(workspaceActionState.pending[target.workspaceId]);
-    const close = () => {
-      if (!isOpen || !workspace || readOnly || busy) return;
-      void requestTerminalClose(machine, actions, workspace, item, confirmClose).then(() => {
-        // The last terminal took its workspace with it. Without a sidebar there
-        // is nothing left to show here, so return to the list instead of
-        // following some other terminal that cmux has focused.
-        if (!desktop && !sidebar && session.getState().target === null) showWorkspaces();
-      }, error => setTargetError(describeError(error)));
-    };
+    const close = () => closeSurfaceItem(item);
     const menuProps = desktop && workspace ? contextMenuProps((point) => tabMenu.open(point, terminalMenuItems({
       deps: machine, actions, rename: terminalRename, workspace, surface: item, count: siblings.length, connected: isOpen, busy, onError: setTargetError,
     }))) : {};
     return (
-      <View key={item.id} onLayout={chipRow.itemLayout(item.id)} style={[styles.terminalChip, selected && styles.chipSelected, busy && !selected && styles.chipBusy]} {...menuProps}>
+      <View key={item.id} style={[styles.terminalChip, selected && styles.chipSelected, busy && !selected && styles.chipBusy]} {...menuProps}>
       <Pressable
         ref={desktop ? hoverTitle(item.title) : undefined}
         onPress={() => {
@@ -479,9 +496,18 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
     (r) => r.kind !== 'running' && !(r.workspaceId === target?.workspaceId && r.surfaceId === target?.surfaceId),
   ).length;
 
-  // Below the header: the banner, the terminal and the input. The desktop puts the file tree beside them.
+  const activeSurfaceActivity = target && surface ? activity[activityKey({ workspaceId: target.workspaceId, surfaceId: surface.id })] : undefined;
+  const activeKindBadge = surfaceKindBadge(surface);
+  const floatingNotice = compact
+    ? (target && actionError)
+      ?? (target && workspaceActionState.error?.workspaceId === target.workspaceId ? actionErrorText(workspaceActionState.error) : null)
+      ?? banner
+    : null;
+  const isAgentChatMode = chat || cmuxChat;
+
+  // Below the header: the banner (desktop), the terminal/chat stage and the input dock.
   const mainColumn = <>
-      {banner ? <View style={[styles.bannerRow, side]}>
+      {!compact && banner ? <View style={[styles.bannerRow, side]}>
         <Text style={[styles.banner, landscape && styles.landscapeBanner]} numberOfLines={landscape ? 2 : undefined}>{banner}</Text>
         {bannerFix ? <Pressable onPress={() => runPlaceholderAction(bannerFix)} hitSlop={8} style={({ pressed }) => [styles.bannerButton, pressed && styles.pressed]}
           accessibilityRole="button" accessibilityLabel={placeholderLabel(bannerFix)}>
@@ -495,6 +521,24 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
           setPaneSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
         }}
       >
+        {compact && floatingNotice ? (
+          <View style={styles.floatingToastWrap} pointerEvents="box-none">
+            <GlassSurface style={styles.floatingToast} fallbackStyle={styles.floatingToastFallback}>
+              <Text style={styles.floatingToastText} numberOfLines={2}>{floatingNotice}</Text>
+              {banner && bannerFix && floatingNotice === banner ? (
+                <Pressable
+                  onPress={() => runPlaceholderAction(bannerFix)}
+                  hitSlop={8}
+                  style={({ pressed }) => [styles.floatingToastAction, pressed && styles.pressed]}
+                  accessibilityRole="button"
+                  accessibilityLabel={placeholderLabel(bannerFix)}
+                >
+                  <Text style={styles.floatingToastActionText}>{placeholderLabel(bannerFix)}</Text>
+                </Pressable>
+              ) : null}
+            </GlassSurface>
+          </View>
+        ) : null}
         {nonTerminal && surface && target ? (
           <CmuxSurfacePreview
             key={`${machine.computer?.id ?? 'demo'}:${target.workspaceId}:${surface.id}`}
@@ -529,11 +573,13 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
           }}
         />}
       </View>
-      {nonTerminal ? null : <View style={[styles.bottom, side, { paddingBottom: keyboardVisible ? 0 : Math.max(insets.bottom - 10, 0) }]}>
+      {nonTerminal ? null : <View style={[compact && isAgentChatMode ? styles.bottomChat : styles.bottom, side, { paddingBottom: keyboardVisible ? 0 : Math.max(insets.bottom - 10, 0) }]}>
         {readOnly ? <Text style={[styles.readOnly, landscape && styles.landscapeReadOnly]}>这个来源只允许读取</Text> : null}
         {sharedFiles && target ? <SharedFilesBar store={sharedFiles} onShowAll={() => desktopShell ? setPrefs({ desktopFilesPanel: true }) : setFilesOpen(true)} /> : null}
         <InputBar key={`${machine.computer?.id ?? 'demo'}:${target?.workspaceId}:${target?.surfaceId}:${terminalPresentation}:${desktop ? desktopInputMode : inputMode}`} session={session} disabled={!target || readOnly} error={state.input.error} inputRef={inputRef}
-          presentation={chat || cmuxChat ? 'chat' : 'terminal'}
+          presentation={isAgentChatMode ? 'chat' : 'terminal'}
+          nativeChat={cmuxChat}
+          agentLabel={surface?.cmuxChat === 'chief' ? 'Chief' : surface?.title}
           onSubmitLine={chat ? text => conversation.send(text, { cmuxChat }) : cmuxChat ? text => session.submitLine(text, { cmuxChat }) : undefined}
           compactHeight={landscape} />
       </View>}
@@ -541,9 +587,85 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
 
   return (
     // Android too: edge-to-edge (forced from API 35) stops adjustResize from shrinking the window.
-    <KeyboardAvoidingView nativeID="panecast-terminal" style={styles.screen} behavior="padding">
-      {desktopShell ? desktopHeader : <View style={[styles.header, compact && styles.compactHeader, chipsShown && styles.headerWithChips, landscape && styles.landscapeHeader, side, { paddingTop: insets.top }]}>
-        <View style={[styles.titleRow, landscape && styles.landscapeTitleRow]}>
+    <KeyboardAvoidingView nativeID="panecast-terminal" style={[styles.screen, compact && styles.phoneScreen]} behavior="padding">
+      {desktopShell ? desktopHeader : compact ? (
+        <View style={[styles.phoneTopBar, side, { paddingTop: insets.top + 4 }]}>
+          <Pressable
+            onPress={backToWorkspaces}
+            style={({ pressed }) => [styles.circleNavBtn, pressed && styles.pressed]}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel="返回"
+          >
+            <Icon name="back" size={16} color={colors.ink} />
+          </Pressable>
+          <Pressable
+            testID="workspace-tab-capsule"
+            onPress={() => {
+              if (capsuleSwipe.current?.swiped) {
+                capsuleSwipe.current = null;
+                return;
+              }
+              tabsSheet.open();
+            }}
+            onTouchStart={(e) => {
+              const t = e.nativeEvent.touches?.[0];
+              if (t) capsuleSwipe.current = { x: t.pageX, y: t.pageY, swiped: false };
+            }}
+            onTouchEnd={(e) => {
+              const start = capsuleSwipe.current;
+              const t = e.nativeEvent.changedTouches?.[0];
+              if (!start || !t) return;
+              const dx = t.pageX - start.x;
+              const dy = t.pageY - start.y;
+              if (Math.abs(dx) >= 26 && Math.abs(dx) > Math.abs(dy) * 1.3 && siblings.length > 1) {
+                start.swiped = true;
+                stepSiblingTab(dx < 0 ? 1 : -1);
+              }
+            }}
+            style={({ pressed }) => [styles.tabCapsuleFlex, pressed && { opacity: 0.78 }]}
+            accessibilityRole="button"
+            accessibilityLabel="切换工作区标签"
+            accessibilityHint={siblings.length > 1 ? '点按展开全部标签，左右滑动切换相邻标签' : '点按管理标签或新建终端'}
+          >
+            <GlassSurface style={styles.tabCapsule} fallbackStyle={styles.tabCapsuleFallback}>
+              {activeSurfaceActivity?.status === 'running' ? (
+                <TerminalActivityBadge activity={activeSurfaceActivity} color={colors.ink} />
+              ) : (
+                <View style={[styles.dot, { backgroundColor: machine.mode === 'demo' ? colors.yellow : status.state === 'open' ? colors.muted : statusColor(status) }]} />
+              )}
+              {activeKindBadge ? (
+                <Text style={styles.capsuleKindMark} numberOfLines={1}>{activeKindBadge}</Text>
+              ) : null}
+              <Text style={styles.capsuleTitle} numberOfLines={1}>
+                {surface?.title ?? workspace?.title ?? '终端'}
+              </Text>
+              {siblings.length > 1 && activeSiblingIndex >= 0 ? (
+                <Text style={styles.capsuleCount}>{`${activeSiblingIndex + 1}/${siblings.length}`}</Text>
+              ) : null}
+              <Icon name="expand" size={11} color={colors.muted} />
+            </GlassSurface>
+          </Pressable>
+          {!nonTerminal ? (
+            <GlassSurface style={styles.compactSegmentGlass} fallbackStyle={styles.compactSegmentFallback}>
+              <View style={styles.compactSegmentRow} accessibilityRole="tablist">
+                {presentationTabs}
+              </View>
+            </GlassSurface>
+          ) : null}
+          <Pressable
+            onPress={menu.open}
+            style={({ pressed }) => [styles.circleNavBtn, pressed && styles.pressed]}
+            hitSlop={6}
+            accessibilityRole="button"
+            accessibilityLabel="更多：文件、搜索复制、折行、字号"
+          >
+            <Icon name="more" size={16} color={colors.ink} />
+            {otherWaitingAttention > 0 ? <View style={styles.quickAttentionDot} /> : null}
+          </Pressable>
+        </View>
+      ) : <View style={[styles.header, side, { paddingTop: insets.top }]}>
+        <View style={styles.titleRow}>
           <Pressable
             onPress={backToWorkspaces}
             style={({ pressed }) => [styles.back, pressed && styles.pressed]}
@@ -553,13 +675,7 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
           >
             <Icon name="back" size={17} color={colors.ink} />
           </Pressable>
-          {landscape ? <View style={[styles.titleText, styles.subtitleRow]}>
-            <View style={[styles.dot, { backgroundColor: machine.mode === 'demo' ? colors.yellow : statusColor(status) }]} />
-            <Text style={[styles.title, styles.landscapeTitle]} numberOfLines={1}>
-              {workspace?.title ?? '终端'}
-              <Text style={styles.subtitle}>{`  ${status.state === 'open' ? (surface?.title ?? '') : statusLabel(status, guest)}`}</Text>
-            </Text>
-          </View> : <View style={styles.titleText}>
+          <View style={styles.titleText}>
             <Text style={styles.title} numberOfLines={1}>
               {workspace?.title ?? '终端'}
             </Text>
@@ -569,34 +685,17 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
                 {status.state === 'open' ? (surface?.title ?? '') : statusLabel(status, guest)}
               </Text>
             </View>
-          </View>}
-          {compact && !nonTerminal ? <View style={styles.segment} accessibilityRole="tablist">{presentationTabs}</View> : null}
-          {!compact && target ? <Pressable onPress={showFiles} style={styles.back} accessibilityRole="button" accessibilityLabel={shared ? '查看分享目录里的文件' : '查看项目文件与 Git 改动'}><Text style={{ color: colors.blue, fontSize: 13 }}>文件</Text></Pressable> : null}
+          </View>
+          {target ? <Pressable onPress={showFiles} style={styles.back} accessibilityRole="button" accessibilityLabel={shared ? '查看分享目录里的文件' : '查看项目文件与 Git 改动'}><Text style={{ color: colors.blue, fontSize: 13 }}>文件</Text></Pressable> : null}
           {showBattery || machine.mode === 'demo' ? (
-            <View style={[styles.badges, compact && styles.compactBadges]}>
+            <View style={styles.badges}>
               {showBattery ? <BatteryBadge battery={battery} onPress={() => void host.refresh()} /> : null}
               {machine.mode === 'demo' ? <Text style={styles.demoBadge}>演示</Text> : null}
             </View>
           ) : null}
-          {compact ? (
-            <Pressable
-              onPress={() => setQuickOpen(true)}
-              style={({ pressed }) => [styles.back, pressed && styles.pressed]}
-              hitSlop={4}
-              accessibilityRole="button"
-              accessibilityLabel={otherWaitingAttention > 0 ? `快速切换终端与命令面板，${otherWaitingAttention} 个其他终端待处理` : '快速切换终端与命令面板'}
-            >
-              <Icon name="search" size={16} color={otherWaitingAttention > 0 ? colors.yellow : colors.inkDim} />
-              {otherWaitingAttention > 0 ? <View style={styles.quickAttentionDot} /> : null}
-            </Pressable>
-          ) : null}
-          {compact ? <Pressable onPress={menu.open} style={({ pressed }) => [styles.back, pressed && styles.pressed]} hitSlop={4}
-            accessibilityRole="button" accessibilityLabel="更多：文件、搜索复制、折行、字号">
-            <Text style={styles.moreText}>⋯</Text>
-          </Pressable> : null}
         </View>
-        {chipsShown && target ? (
-            <ScrollView horizontal {...chipRow.scrollProps} showsHorizontalScrollIndicator={false} contentContainerStyle={[styles.chips, compact && styles.compactChips]}>
+        {target && siblings.length > 0 ? (
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
               {siblings.map(terminalChip)}
               {newTerminalChip}
             </ScrollView>
@@ -640,13 +739,84 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
       {projectOpen && target ? <ProjectBrowser key={`${machine.computer?.id}:${fallbackSurfaceId ?? target.surfaceId}`} target={{ workspaceId: target.workspaceId, surfaceId: fallbackSurfaceId ?? target.surfaceId }} channel={channel} onClose={() => setProjectOpen(false)} /> : null}
       {tabMenu.element}
       {terminalRename.element}
-      {compact ? <Sheet visible={menu.visible} title="终端" onClose={() => menu.close()} onClosed={menu.onClosed}>
-        <SheetRow icon="search" title="快速切换终端与命令" detail={otherWaitingAttention > 0 ? `${otherWaitingAttention} 个其他终端待处理，跨电脑搜索跳转` : '跨电脑搜索终端、待处理跳转或快捷操作'} onPress={() => menu.close(() => setQuickOpen(true))} />
-        {landscape && target && siblings.length > 1 ? siblings.map((item) => (
-          <SheetRow key={item.id} icon="terminal" title={item.title} divided selected={item.id === target.surfaceId}
-            accessibilityLabel={`切换到终端 ${item.title}`}
-            onPress={() => menu.close(() => { actions.clearError(); session.setTarget({ workspaceId: target.workspaceId, surfaceId: item.id }); })} />
-        )) : null}
+      {compact ? (
+        <Sheet visible={tabsSheet.visible} title={workspace?.title ?? '工作区标签'} onClose={() => tabsSheet.close()} onClosed={tabsSheet.onClosed}>
+          <View style={styles.tabGridWrap}>
+            {target && siblings.map((item) => {
+              const selected = item.id === target.surfaceId;
+              const itemActivity = activity[activityKey({ workspaceId: target.workspaceId, surfaceId: item.id })];
+              const itemMark = tabMarks.terminals.get(terminalKey(target.workspaceId, item.id));
+              const closable = canCloseTerminal(workspace, siblings.length);
+              const busy = running !== null || Boolean(workspaceActionState.pending[target.workspaceId]);
+              const kind = surfaceKindBadge(item) ?? '终端';
+              return (
+                <View key={item.id} style={[styles.tabSwitcherCard, selected && styles.tabSwitcherCardSelected]}>
+                  <Pressable
+                    onPress={() => tabsSheet.close(() => {
+                      actions.clearError();
+                      session.setTarget({ workspaceId: target.workspaceId, surfaceId: item.id });
+                    })}
+                    disabled={busy}
+                    style={({ pressed }) => [styles.tabSwitcherMain, pressed && styles.pressed]}
+                    accessibilityRole="tab"
+                    accessibilityLabel={`切换到标签 ${item.title}`}
+                    accessibilityState={{ selected, disabled: busy }}
+                  >
+                    <TerminalActivityBadge activity={itemActivity} attention={selected ? undefined : itemMark} color={selected ? colors.terminalText : colors.muted} />
+                    <Text style={[styles.tabSwitcherKind, item.cmuxChat && styles.tabSwitcherKindAgent]}>{kind}</Text>
+                    <Text style={[styles.tabSwitcherTitle, selected && styles.tabSwitcherTitleSelected]} numberOfLines={1}>{item.title}</Text>
+                    {selected ? <Icon name="check" size={13} color={colors.terminalText} /> : null}
+                  </Pressable>
+                  {closable ? (
+                    <CloseButton
+                      label={`关闭终端 ${item.title}`}
+                      disabled={busy || !isOpen}
+                      onPress={() => closeSurfaceItem(item)}
+                    />
+                  ) : null}
+                </View>
+              );
+            })}
+            {target && !readOnly ? (
+              <Pressable
+                onPress={() => tabsSheet.close(() => void actions.create(target.workspaceId))}
+                disabled={running !== null}
+                style={({ pressed }) => [styles.tabSwitcherNewBtn, pressed && styles.pressed]}
+                accessibilityRole="button"
+                accessibilityLabel="新建终端"
+              >
+                <Icon name="plus" size={14} color={colors.terminalText} />
+                <Text style={styles.tabSwitcherNewText}>在此工作区新建终端</Text>
+              </Pressable>
+            ) : null}
+          </View>
+          <SheetRow
+            icon="search"
+            title="跨工作区快速跳转"
+            detail={otherWaitingAttention > 0 ? `${otherWaitingAttention} 个其他终端待你处理` : '搜索所有电脑上的终端与对话'}
+            divided
+            onPress={() => tabsSheet.close(() => setQuickOpen(true))}
+          />
+        </Sheet>
+      ) : null}
+      {compact ? <Sheet visible={menu.visible} title={workspace?.title ?? '终端选项'} onClose={() => menu.close()} onClosed={menu.onClosed}>
+        {target && siblings.length > 0 ? (
+          <SheetRow
+            icon="tabs"
+            title={`工作区标签（${siblings.length}）`}
+            detail={surface ? `当前：${surface.title}` : '切换、新建或关闭当前工作区的标签'}
+            onPress={() => menu.close(() => tabsSheet.open())}
+          />
+        ) : null}
+        <SheetRow icon="search" title="快速切换终端与命令" divided detail={otherWaitingAttention > 0 ? `${otherWaitingAttention} 个其他终端待处理，跨电脑搜索跳转` : '跨电脑搜索终端、待处理跳转或快捷操作'} onPress={() => menu.close(() => setQuickOpen(true))} />
+        {showBattery && battery ? (
+          <SheetRow
+            icon="computer"
+            title={`电脑电量 ${Math.round(battery.percent)}%${battery.charging ? ' · 充电中' : ''}`}
+            divided
+            onPress={() => void host.refresh()}
+          />
+        ) : null}
         {target ? <SheetRow title={shared ? '分享目录里的文件' : '项目文件与 Git 改动'} detail={shared ? '只含分享目录，点文件取回到手机' : '终端所在目录，点图片或文本直接预览；结构化 Git Diff'} divided onPress={() => menu.close(showFiles)} /> : null}
         {target && !shared ? <SheetRow title="查看电脑画面（终端图片）" detail="截取当前 cmux 窗口，查看 imgcat / Kitty 内联图片" divided onPress={() => menu.close(() => setLightbox({ kind: 'snapshot', label: surface?.title ?? workspace?.title ?? '电脑画面' }))} /> : null}
         {!chat && !nonTerminal ? <>
@@ -774,10 +944,197 @@ const styles = StyleSheet.create({
   layout: { flex: 1, flexDirection: 'row', backgroundColor: colors.canvas },
   presentation: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 12, paddingVertical: 6, backgroundColor: colors.surfaceSunken },
   presentationTab: { borderRadius: 7, paddingHorizontal: 16, paddingVertical: 7 }, presentationSelected: { backgroundColor: colors.surfaceRaised },
-  presentationText: { color: colors.muted, fontSize: 13 }, presentationTextSelected: { color: colors.green, fontWeight: '600' },
+  compactPresentationSelected: { backgroundColor: 'rgba(255, 255, 255, 0.16)' },
+  presentationText: { color: colors.muted, fontSize: 12.5 }, presentationTextSelected: { color: colors.green, fontWeight: '600' },
+  compactPresentationTextSelected: { color: colors.terminalText, fontWeight: '600' },
   chatHint: { flex: 1, textAlign: 'right', paddingRight: 8, color: colors.muted, fontSize: 11 },
   segment: { flexDirection: 'row', height: 30, padding: 2, borderRadius: 8, backgroundColor: colors.surface },
-  segmentTab: { paddingHorizontal: 10, justifyContent: 'center', borderRadius: 6 },
+  segmentTab: { paddingHorizontal: 9, justifyContent: 'center', borderRadius: 13 },
+  phoneScreen: { backgroundColor: colors.terminal },
+  phoneTopBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingBottom: 6,
+    backgroundColor: colors.terminal,
+  },
+  circleNavBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.07)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.10)',
+  },
+  tabCapsuleFlex: {
+    flex: 1,
+    minWidth: 0,
+  },
+  tabCapsule: {
+    height: 34,
+    borderRadius: 17,
+    paddingHorizontal: 11,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    overflow: 'hidden',
+  },
+  tabCapsuleFallback: {
+    backgroundColor: 'rgba(255, 255, 255, 0.07)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.11)',
+  },
+  capsuleKindMark: {
+    color: colors.inkDim,
+    fontSize: 10,
+    fontWeight: '700',
+    fontFamily: fonts.mono,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+    borderRadius: 5,
+    backgroundColor: 'rgba(255, 255, 255, 0.09)',
+    overflow: 'hidden',
+  },
+  capsuleTitle: {
+    flex: 1,
+    color: colors.terminalText,
+    fontSize: 13.5,
+    fontWeight: '600',
+  },
+  capsuleCount: {
+    color: colors.muted,
+    fontSize: 11,
+    fontFamily: fonts.mono,
+  },
+  compactSegmentGlass: {
+    height: 32,
+    borderRadius: 16,
+    padding: 2,
+    overflow: 'hidden',
+  },
+  compactSegmentFallback: {
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.10)',
+  },
+  compactSegmentRow: {
+    flex: 1,
+    flexDirection: 'row',
+  },
+  floatingToastWrap: {
+    position: 'absolute',
+    top: 6,
+    left: 12,
+    right: 12,
+    zIndex: 10,
+    alignItems: 'center',
+  },
+  floatingToast: {
+    maxWidth: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 18,
+    overflow: 'hidden',
+  },
+  floatingToastFallback: {
+    backgroundColor: 'rgba(30, 32, 44, 0.95)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  floatingToastText: {
+    flexShrink: 1,
+    color: colors.ink,
+    fontSize: 12.5,
+    lineHeight: 17,
+  },
+  floatingToastAction: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 12,
+    backgroundColor: colors.terminalText,
+  },
+  floatingToastActionText: {
+    color: colors.terminal,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  tabGridWrap: {
+    paddingHorizontal: 14,
+    paddingTop: 6,
+    paddingBottom: 10,
+    gap: 8,
+  },
+  tabSwitcherCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 14,
+    paddingRight: 4,
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+  },
+  tabSwitcherCardSelected: {
+    backgroundColor: 'rgba(255, 255, 255, 0.10)',
+    borderColor: 'rgba(255, 255, 255, 0.22)',
+  },
+  tabSwitcherMain: {
+    flex: 1,
+    minHeight: 46,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+  },
+  tabSwitcherKind: {
+    color: colors.muted,
+    fontSize: 10.5,
+    fontWeight: '600',
+    fontFamily: fonts.mono,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 6,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+    overflow: 'hidden',
+  },
+  tabSwitcherKindAgent: {
+    color: colors.terminalText,
+    backgroundColor: 'rgba(255, 255, 255, 0.13)',
+  },
+  tabSwitcherTitle: {
+    flex: 1,
+    color: colors.inkDim,
+    fontSize: 14.5,
+  },
+  tabSwitcherTitleSelected: {
+    color: colors.terminalText,
+    fontWeight: '600',
+  },
+  tabSwitcherNewBtn: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.07)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  tabSwitcherNewText: {
+    color: colors.terminalText,
+    fontSize: 14,
+    fontWeight: '600',
+  },
+  bottomChat: {
+    backgroundColor: colors.terminal,
+  },
   moreText: { color: colors.ink, fontSize: 20, lineHeight: 22, fontWeight: '700' },
   compactHeader: { paddingBottom: 6 },
   // The chip row's bottom padding replaces most of the header's, so the

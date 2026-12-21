@@ -4,9 +4,10 @@ import { Pressable, StyleSheet, Text, View, type TextStyle } from 'react-native'
 import type { AgentToolGroup } from '../session/agentTimeline';
 import { useAppearance } from '../state/appearance';
 import { itemText, type AgentItem } from '../session/sourceStore';
-import { colors, fonts } from './theme';
 import { PATH_TEXT_DATA } from '../input/terminalCopy';
+import { MarkdownLite } from './MarkdownLite';
 import { ConversationImages, useTerminalImages } from './RemoteImage';
+import { colors, fonts } from './theme';
 
 const RUNNING = new Set(['inProgress', 'in_progress', 'running']);
 const FAILED = new Set(['failed', 'error']);
@@ -15,51 +16,161 @@ export const AgentToolsSummary = memo(function AgentToolsSummary({ group, onTogg
   const counts = new Map<string, number>();
   let failed = 0, running = 0;
   for (const item of group.items) {
-    const label = item.type === 'commandExecution' ? '命令' : item.type === 'fileChange' ? '文件修改' : item.type === 'mcpToolCall' ? '外部工具' : '工具';
+    const label = item.type === 'commandExecution' ? '命令' : item.type === 'fileChange' ? '修改' : item.type === 'mcpToolCall' ? '外部工具' : '工具';
     counts.set(label, (counts.get(label) ?? 0) + 1);
     if (FAILED.has(item.status ?? '')) failed++;
     if (RUNNING.has(item.status ?? '')) running++;
   }
-  const title = `工具调用 · ${group.items.length} 项`;
-  const status = [running > 0 ? `${running} 项进行中` : '', failed > 0 ? `${failed} 项失败` : ''].filter(Boolean).join(' · ');
-  return <Pressable
-    testID={`codex-tools-${group.key}`} onPress={onToggle}
-    accessibilityRole="button" accessibilityLabel={`${group.expanded ? '收起' : '展开'}${title}${status ? `，${status}` : ''}`}
-    accessibilityState={{ expanded: group.expanded }}
-    style={({ pressed }) => [styles.tools, pressed && styles.pressed]}
-  >
-    <View style={styles.summaryRow}>
-      <Text style={styles.summaryTitle}>{title}</Text>
-      <Text style={styles.toggle}>{group.expanded ? '收起 ▴' : '展开 ▾'}</Text>
-    </View>
-    <View style={styles.summaryDetails}>
-      <Text style={styles.meta}>{[...counts].map(([label, count]) => `${label} ${count}`).join(' · ')}</Text>
-      {status ? <Text style={[styles.meta, failed > 0 ? styles.failed : styles.running]}>{status}</Text> : null}
-    </View>
-  </Pressable>;
+  const summaryParts = [...counts].map(([label, count]) => `${label} ${count}`).join(' · ');
+  const title = `${group.expanded ? '收起' : '已执行'} ${group.items.length} 步`;
+  const status = failed > 0 ? `${failed} 项失败` : running > 0 ? '执行中' : '';
+  return (
+    <Pressable
+      testID={`codex-tools-${group.key}`}
+      onPress={onToggle}
+      hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+      accessibilityRole="button"
+      accessibilityLabel={`${group.expanded ? '收起' : '展开'}工具调用 · ${group.items.length} 项${status ? `，${status}` : ''}`}
+      accessibilityState={{ expanded: group.expanded }}
+      style={({ pressed }) => [styles.toolPill, group.expanded && styles.toolPillExpanded, pressed && styles.pressed]}
+    >
+      <View style={[styles.toolDot, failed > 0 ? styles.dotFailed : running > 0 ? styles.dotRunning : styles.dotDone]} />
+      <Text style={styles.toolChevron}>{group.expanded ? '▾' : '▸'}</Text>
+      <Text style={styles.toolPillTitle} numberOfLines={1}>
+        {title}
+        {summaryParts ? <Text style={styles.toolPillMeta}>{` · ${summaryParts}`}</Text> : null}
+      </Text>
+      {status ? <Text style={[styles.toolStatus, failed > 0 ? styles.failed : styles.running]}>{status}</Text> : null}
+    </Pressable>
+  );
 });
 
-export const AgentMessage = memo(function AgentMessage({ item, agentLabel = 'Codex', bubble = false }: { item: AgentItem; agentLabel?: string; bubble?: boolean }) {
+export const AgentMessage = memo(function AgentMessage({
+  item,
+  agentLabel = 'Codex',
+  bubble: _bubble = false,
+}: {
+  item: AgentItem;
+  agentLabel?: string;
+  bubble?: boolean;
+}) {
   const [expanded, setExpanded] = useState(false);
   const { chatScale } = useAppearance();
   const imageCtx = useTerminalImages();
   const content = itemText(item);
   const hasImages = Boolean(item.images?.length);
   if (!content && !hasImages) return null;
-  const code = ['commandExecution', 'fileChange', 'toolExecution'].includes(item.type);
-  const limit = code ? 1200 : 4000;
-  const label = item.type === 'userMessage' ? '你' : item.type === 'agentMessage' ? agentLabel : item.type === 'fileChange' ? '文件修改' : item.type === 'commandExecution' ? '命令' : item.type === 'toolExecution' ? item.tool || '工具' : item.type === 'mcpToolCall' ? '外部工具' : '计划';
+
+  const isUser = item.type === 'userMessage';
+  const isTool = ['commandExecution', 'fileChange', 'toolExecution', 'mcpToolCall'].includes(item.type);
+  const isFailed = FAILED.has(item.status ?? '');
+  const isRunning = RUNNING.has(item.status ?? '');
   const hidePlaceholderText = Boolean(imageCtx && hasImages && content.trim() === '[图片]');
-  return <View style={[styles.message, item.type === 'userMessage' && styles.userMessage, bubble && styles.bubble, bubble && item.type === 'userMessage' && styles.userBubble]}>
-    <View style={styles.summaryRow}>
-      <Text style={styles.meta}>{label}</Text>
-      {FAILED.has(item.status ?? '') ? <Text style={[styles.meta, styles.failed]}>失败</Text> : RUNNING.has(item.status ?? '') ? <Text style={[styles.meta, styles.running]}>进行中</Text> : null}
+
+  if (isUser) {
+    const limit = 4000;
+    return (
+      <View style={styles.userRow}>
+        <View style={styles.userBubble}>
+          {!hidePlaceholderText && content ? (
+            <Text
+              testID={`codex-item-${item.id}`}
+              selectable
+              style={[styles.userText, scaled(chatScale, false)]}
+              {...PATH_TEXT_DATA}
+            >
+              {expanded ? content : content.slice(0, limit)}
+            </Text>
+          ) : null}
+          <View testID={hidePlaceholderText ? `codex-item-${item.id}` : undefined}>
+            <ConversationImages text={content} images={item.images} />
+          </View>
+          {content.length > limit ? (
+            <Pressable onPress={() => setExpanded(!expanded)} style={styles.inlineToggle} accessibilityRole="button" accessibilityState={{ expanded }}>
+              <Text style={styles.toggle}>{expanded ? '收起' : '展开全文'}</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+    );
+  }
+
+  if (isTool) {
+    const limit = 900;
+    const kindLabel = item.type === 'fileChange'
+      ? '修改'
+      : item.type === 'commandExecution'
+      ? '终端'
+      : item.type === 'mcpToolCall'
+      ? 'MCP'
+      : item.tool || '工具';
+    const headline = (item.command || content.split('\n')[0] || kindLabel).trim();
+    const rest = item.command && content && content.trim() !== item.command.trim() ? content.trim() : (!item.command && content.includes('\n') ? content : '');
+    return (
+      <View style={styles.toolItemRow}>
+        <View style={styles.toolCard}>
+          <View style={styles.toolHeaderRow}>
+            <Text style={styles.toolKindBadge}>{kindLabel}</Text>
+            <Text
+              testID={!rest ? `codex-item-${item.id}` : undefined}
+              selectable
+              numberOfLines={expanded ? undefined : 2}
+              style={[styles.toolCommandText, scaled(chatScale, true)]}
+              {...PATH_TEXT_DATA}
+            >
+              {headline}
+            </Text>
+            {isFailed ? <Text style={[styles.toolStatus, styles.failed]}>失败</Text> : isRunning ? <Text style={[styles.toolStatus, styles.running]}>进行中</Text> : null}
+          </View>
+          {!hidePlaceholderText && rest ? (
+            <Text
+              testID={`codex-item-${item.id}`}
+              selectable
+              style={[styles.toolOutputText, scaled(chatScale, true)]}
+              {...PATH_TEXT_DATA}
+            >
+              {expanded ? rest : rest.slice(0, limit)}
+            </Text>
+          ) : null}
+          <View testID={hidePlaceholderText ? `codex-item-${item.id}` : undefined}>
+            <ConversationImages text={content} images={item.images} />
+          </View>
+          {rest.length > limit ? (
+            <Pressable onPress={() => setExpanded(!expanded)} style={styles.inlineToggle} accessibilityRole="button" accessibilityState={{ expanded }}>
+              <Text style={styles.toggle}>{expanded ? '收起输出' : '展开全部输出'}</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+    );
+  }
+
+  // Agent prose / plan: clean borderless editorial layout with full Markdown typography.
+  const limit = 4800;
+  const shown = expanded ? content : content.slice(0, limit);
+  const showHeader = item.type === 'plan' || isFailed || isRunning;
+  return (
+    <View style={styles.agentBlock}>
+      {showHeader ? (
+        <View style={styles.agentMetaRow}>
+          <Text style={styles.meta}>{item.type === 'plan' ? `${agentLabel} · 计划` : agentLabel}</Text>
+          {isFailed ? <Text style={[styles.meta, styles.failed]}>失败</Text> : isRunning ? <Text style={[styles.meta, styles.running]}>进行中</Text> : null}
+        </View>
+      ) : null}
+      {!hidePlaceholderText && shown ? (
+        <MarkdownLite testID={`codex-item-${item.id}`} text={shown} variant="prose" scale={chatScale} />
+      ) : null}
+      <View testID={hidePlaceholderText ? `codex-item-${item.id}` : undefined}>
+        <ConversationImages text={content} images={item.images} />
+      </View>
+      {content.length > limit ? (
+        <Pressable onPress={() => setExpanded(!expanded)} style={styles.contentToggle} accessibilityRole="button" accessibilityState={{ expanded }}>
+          <Text style={styles.toggle}>{expanded ? '收起内容' : '展开全文'}</Text>
+        </Pressable>
+      ) : null}
+      {item.truncated ? <Text style={styles.meta}>内容过长，已保留片段；完整记录可在电脑查看。</Text> : null}
     </View>
-    {!hidePlaceholderText && content ? <Text testID={`codex-item-${item.id}`} selectable style={[styles.messageText, code && styles.code, scaled(chatScale, code)]} {...PATH_TEXT_DATA}>{expanded ? content : content.slice(0, limit)}</Text> : null}
-    <View testID={hidePlaceholderText ? `codex-item-${item.id}` : undefined}><ConversationImages text={content} images={item.images} /></View>
-    {content.length > limit ? <Pressable onPress={() => setExpanded(!expanded)} style={styles.contentToggle} accessibilityRole="button" accessibilityState={{ expanded }}><Text style={styles.toggle}>{expanded ? '收起内容' : '展开内容'}</Text></Pressable> : null}
-    {item.truncated ? <Text style={styles.meta}>内容过长，已保留片段；完整记录可在电脑查看。</Text> : null}
-  </View>;
+  );
 });
 
 /** 对话文字大小 (appearance settings): the message text, scaled from its normal size. */
@@ -69,7 +180,7 @@ function scaled(scale: number, code: boolean): TextStyle | null {
   const key = `${scale}:${code}`;
   let style = scaledStyles.get(key);
   if (!style) {
-    const [size, line] = code ? [12, 19] : [14, 22];
+    const [size, line] = code ? [12, 18] : [15, 22];
     style = { fontSize: Math.round(size * scale), lineHeight: Math.round(line * scale) };
     scaledStyles.set(key, style);
   }
@@ -77,16 +188,133 @@ function scaled(scale: number, code: boolean): TextStyle | null {
 }
 
 const styles = StyleSheet.create({
-  tools: { paddingVertical: 12, paddingHorizontal: 14, borderRadius: 12, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border, gap: 6 },
-  pressed: { opacity: 0.7 },
-  summaryRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
-  summaryTitle: { flex: 1, color: colors.inkDim, fontSize: 13, fontWeight: '500' },
-  summaryDetails: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 8 },
-  meta: { color: colors.inkDim, fontSize: 12, lineHeight: 18 },
-  toggle: { color: colors.green, fontSize: 12 },
-  failed: { color: colors.red }, running: { color: colors.yellow },
-  message: { padding: 12, backgroundColor: colors.surface, borderRadius: 12, gap: 8 }, userMessage: { backgroundColor: colors.surfaceRaised },
-  bubble: { alignSelf: 'flex-start', maxWidth: '94%' }, userBubble: { alignSelf: 'flex-end', borderTopRightRadius: 4, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
-  messageText: { color: colors.ink, fontSize: 14, lineHeight: 22 }, code: { color: colors.ink, fontFamily: fonts.mono, fontSize: 12, lineHeight: 19 },
-  contentToggle: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 8, backgroundColor: colors.surfaceRaised },
+  pressed: { opacity: 0.72 },
+  userRow: {
+    alignItems: 'flex-end',
+    paddingVertical: 2,
+  },
+  userBubble: {
+    maxWidth: '84%',
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 20,
+    borderBottomRightRadius: 6,
+    backgroundColor: 'rgba(255, 255, 255, 0.09)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.11)',
+    gap: 6,
+  },
+  userText: {
+    color: colors.terminalText,
+    fontSize: 15,
+    lineHeight: 22,
+  },
+  agentBlock: {
+    paddingVertical: 4,
+    paddingHorizontal: 2,
+    gap: 6,
+  },
+  agentMetaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  toolPill: {
+    alignSelf: 'flex-start',
+    maxWidth: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 6,
+    paddingHorizontal: 11,
+    borderRadius: 16,
+    backgroundColor: 'rgba(255, 255, 255, 0.04)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+  },
+  toolPillExpanded: {
+    backgroundColor: 'rgba(255, 255, 255, 0.07)',
+  },
+  toolDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+  },
+  dotDone: { backgroundColor: colors.muted },
+  dotRunning: { backgroundColor: colors.yellow },
+  dotFailed: { backgroundColor: colors.red },
+  toolChevron: {
+    color: colors.muted,
+    fontSize: 11,
+  },
+  toolPillTitle: {
+    flexShrink: 1,
+    color: colors.inkDim,
+    fontSize: 12.5,
+    fontWeight: '500',
+  },
+  toolPillMeta: {
+    color: colors.muted,
+    fontWeight: '400',
+  },
+  toolStatus: {
+    fontSize: 11.5,
+    fontWeight: '600',
+  },
+  toolItemRow: {
+    paddingLeft: 10,
+    borderLeftWidth: 1.5,
+    borderLeftColor: colors.divider,
+    marginLeft: 6,
+  },
+  toolCard: {
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    backgroundColor: colors.surfaceSunken,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+    gap: 6,
+  },
+  toolHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 7,
+  },
+  toolKindBadge: {
+    color: colors.muted,
+    fontFamily: fonts.mono,
+    fontSize: 10.5,
+    fontWeight: '600',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 5,
+    backgroundColor: 'rgba(255, 255, 255, 0.05)',
+    overflow: 'hidden',
+  },
+  toolCommandText: {
+    flex: 1,
+    color: colors.ink,
+    fontFamily: fonts.mono,
+    fontSize: 12,
+    lineHeight: 18,
+  },
+  toolOutputText: {
+    color: colors.inkDim,
+    fontFamily: fonts.mono,
+    fontSize: 11.5,
+    lineHeight: 17,
+  },
+  meta: { color: colors.muted, fontSize: 12, lineHeight: 18 },
+  toggle: { color: colors.inkDim, fontSize: 12, fontWeight: '500' },
+  failed: { color: colors.red },
+  running: { color: colors.yellow },
+  inlineToggle: { alignSelf: 'flex-start', paddingVertical: 4 },
+  contentToggle: {
+    alignSelf: 'flex-start',
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+  },
 });

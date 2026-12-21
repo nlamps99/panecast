@@ -6,6 +6,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { SourceStore, type AgentRequest, type SourceInfo } from '../../session/sourceStore';
 import { agentTimeline, type AgentTimelineRow } from '../../session/agentTimeline';
 import { AgentMessage, AgentToolsSummary } from '../../ui/AgentConversationItem';
+import { GlassSurface } from '../../ui/GlassSurface';
+import { Icon } from '../../ui/Icon';
 import { ImageLightboxModal, TerminalImageContext, type LightboxTarget, type TerminalImageContextValue } from '../../ui/RemoteImage';
 import { fileName } from '../../session/filePreview';
 import { useConnectionStatus, useMachine, useStore } from '../../state/hooks';
@@ -174,24 +176,37 @@ function Conversation({ source, store, connected }: { source: SourceInfo; store:
   return (
     <TerminalImageContext.Provider value={imageContext}>
     <View style={styles.conversation}>
-      <Text style={styles.cardTitle}>{state.thread?.name}</Text>
-      <Text style={styles.meta} numberOfLines={2}>{state.thread?.cwd}</Text>
-      {state.fromCache ? <Text style={styles.meta}>{state.loading && connected ? '已显示本机历史，正在更新最新消息…' : '当前显示本机历史'}</Text> : null}
-      <View style={styles.row}>
-        <Button label="刷新会话" onPress={() => void store.readThread()} disabled={!connected} />
-        {source.capabilities.control ? <Button label="重命名" disabled={!canManage} onPress={() => setRenameOpen(true)} /> : null}
-        {source.capabilities.control ? <Button label="归档" disabled={!canManage} onPress={() => setArchiveOpen(true)} /> : null}
-        {active && source.capabilities.control ? <Button label="停止" disabled={!canControl} onPress={() => void store.action('agent.interrupt', { turn_id: active })} /> : null}
+      <View style={styles.threadHeader}>
+        <View style={styles.threadMetaCol}>
+          <Text style={styles.cardTitle} numberOfLines={1}>{state.thread?.name}</Text>
+          <Text style={styles.meta} numberOfLines={1}>{state.thread?.cwd}</Text>
+        </View>
+        <View style={styles.threadActions}>
+          <Pressable onPress={() => void store.readThread()} disabled={!connected} style={[styles.smallPill, !connected && styles.dim]} accessibilityRole="button" accessibilityLabel="刷新会话">
+            <Icon name="sync" size={13} color={colors.inkDim} />
+          </Pressable>
+          {source.capabilities.control ? (
+            <Pressable disabled={!canManage} onPress={() => setRenameOpen(true)} style={[styles.smallPill, !canManage && styles.dim]} accessibilityRole="button" accessibilityLabel="重命名">
+              <Text style={styles.smallPillText}>重命名</Text>
+            </Pressable>
+          ) : null}
+          {source.capabilities.control ? (
+            <Pressable disabled={!canManage} onPress={() => setArchiveOpen(true)} style={[styles.smallPill, !canManage && styles.dim]} accessibilityRole="button" accessibilityLabel="归档">
+              <Text style={styles.smallPillText}>归档</Text>
+            </Pressable>
+          ) : null}
+        </View>
       </View>
+      {state.fromCache ? <Text style={styles.meta}>{state.loading && connected ? '已显示本机历史，正在更新最新消息…' : '当前显示本机历史'}</Text> : null}
       <FlatList
         ref={listRef}
-        testID="codex-messages" style={{ flex: 1 }} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled"
-        data={rows} keyExtractor={(row) => row.key} initialNumToRender={8} maxToRenderPerBatch={8} windowSize={5}
+        testID="codex-messages" style={{ flex: 1 }} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" keyboardDismissMode="on-drag"
+        data={rows} keyExtractor={(row) => row.key} initialNumToRender={10} maxToRenderPerBatch={10} windowSize={7}
         inverted maintainVisibleContentPosition={{ minIndexForVisible: 0, autoscrollToTopThreshold: 60 }}
         onContentSizeChange={() => { if (followInput.current) listRef.current?.scrollToOffset({ offset: 0, animated: false }); }}
         onEndReached={() => { if (!state.historyError) void store.loadOlder(); }} onEndReachedThreshold={1.5}
         ListFooterComponent={<View style={styles.historyBoundary}>
-          {state.historyLoading ? <ActivityIndicator color={colors.green} /> : null}
+          {state.historyLoading ? <ActivityIndicator color={colors.inkDim} /> : null}
           {state.historyError ? <><Text style={styles.error}>{state.historyError}</Text><Button label="重试读取历史" disabled={!connected || state.historyLoading} onPress={() => void store.loadOlder()} /></>
             : state.historyCursor ? <Text style={styles.meta}>{connected ? '继续上滑，自动读取更早消息' : '连接后可继续读取更早消息'}</Text>
               : state.turns.length ? <Text style={styles.meta}>已到会话开头</Text> : null}
@@ -201,23 +216,21 @@ function Conversation({ source, store, connected }: { source: SourceInfo; store:
           if (next.has(row.key)) next.delete(row.key); else next.add(row.key);
           return next;
         })} /> : <View style={{ gap: 6 }}>
-          {row.turnId === active && liveControl ? <Text style={styles.meta}>正在执行…</Text> : null}
+          {row.turnId === active && liveControl ? <Text style={styles.meta}>Codex 正在思考…</Text> : null}
           {row.omitted > 0 ? <Text style={styles.meta}>还有 {row.omitted} 条较早的工具记录未加载，完整记录可在电脑查看。</Text> : null}
           {row.error ? <Text style={styles.error}>{row.error}</Text> : null}
         </View>}
         ListHeaderComponent={<View style={{ gap: 12 }}>
-          {state.submissions.map((submission) => <View key={submission.id} style={[styles.message, styles.userMessage]}>
-            <Text style={styles.meta}>你{submission.mode === 'steer' ? ' · 追加指令' : ''}</Text>
-            <Text selectable style={styles.messageText}>{submission.text.slice(0, 4000)}</Text>
-            <Text style={styles.meta}>{submission.status === 'sending' ? '正在发送…' : submission.status === 'unknown' ? '发送未确认，请先刷新会话检查' : 'Codex 已接收，等待写入对话'}</Text>
+          {state.submissions.map((submission) => <View key={submission.id} style={{ gap: 4 }}>
+            <AgentMessage item={{ id: submission.id, type: 'userMessage', content: [{ type: 'text', text: submission.text.slice(0, 4000) }] }} />
+            <Text style={[styles.meta, { alignSelf: 'flex-end', marginRight: 6 }]}>
+              {submission.status === 'sending' ? '正在发送…' : submission.status === 'unknown' ? '发送未确认，请先刷新会话检查' : submission.mode === 'steer' ? '追加指令已接收' : '已送达 Codex'}
+            </Text>
           </View>)}
-          {state.requests.map((request) => <RequestCard key={request.id} request={request} store={store} enabled={canControl} />)}
         </View>}
         ListEmptyComponent={!state.loading ? <Text style={styles.help}>开始发送消息，与 Codex 一起处理这个项目。</Text> : undefined}
       />
-      {state.submissions.length ? <Text style={styles.delivery} accessibilityLiveRegion="polite">{state.submissions.at(-1)?.status === 'accepted'
-        ? state.submissions.at(-1)?.mode === 'steer' ? '已送达 Codex；追加内容会在当前步骤结束后处理' : '已送达 Codex，正在等待回复'
-        : state.submissions.at(-1)?.status === 'unknown' ? '发送结果未确认，草稿已保留，请先刷新检查' : '正在发送到 Codex…'}</Text> : null}
+      {state.requests.map((request) => <RequestCard key={request.id} request={request} store={store} enabled={canControl} />)}
       {!liveControl && source.capabilities.control ? <View style={styles.resume}>
         <Text style={styles.help}>{occupiedElsewhere
           ? '这条对话仍由原 Codex 终端或服务打开，即使任务已完成也可能被占用。可以去原终端操作；关闭原会话后可重试，也可以从历史新建一条对话。'
@@ -231,19 +244,56 @@ function Conversation({ source, store, connected }: { source: SourceInfo; store:
           <Button label="从历史新建" disabled={!connected || !state.threadVerified || state.busy || state.loading} onPress={() => void store.action('agent.fork')} />
         </View>
       </View> : !source.capabilities.control ? <Text style={styles.help}>当前来源只读。请切换到已授权操作的 Codex 桌面来源来继续或新建对话。</Text> : null}
-      {source.capabilities.control && !occupiedElsewhere ? <View style={styles.composer}>
-        <TextInput ref={inputRef} multiline defaultValue="" onChangeText={(value) => { draftRef.current = value; setDraft(value); }} placeholder={active ? '追加指令…' : '给 Codex 发消息…'} placeholderTextColor={colors.muted} style={styles.input} accessibilityLabel="Codex 消息" />
-        <Button label={state.busy ? '发送中…' : active ? '追加' : '发送'} disabled={!canManage || !draft.trim()} onPress={() => {
-          const sent = draft;
-          followInput.current = true;
-          if (followTimer.current) clearTimeout(followTimer.current);
-          void store.action(active ? 'agent.steer' : 'agent.send', { text: sent, ...(active ? { turn_id: active } : {}) }).then((ok) => {
-            if (ok && draftRef.current === sent) { inputRef.current?.clear(); draftRef.current = ''; setDraft(''); }
-            if (ok) listRef.current?.scrollToOffset({ offset: 0, animated: true });
-            followTimer.current = setTimeout(() => { followInput.current = false; }, 300);
-          });
-        }} />
-      </View> : null}
+      {source.capabilities.control && !occupiedElsewhere ? (
+        <GlassSurface style={styles.composerCapsule} fallbackStyle={styles.composerFallback}>
+          <TextInput
+            ref={inputRef}
+            multiline
+            defaultValue=""
+            onChangeText={(value) => { draftRef.current = value; setDraft(value); }}
+            placeholder={active ? '追加指令给 Codex…' : '给 Codex 发消息…'}
+            placeholderTextColor={colors.muted}
+            style={styles.capsuleInput}
+            accessibilityLabel="Codex 消息"
+          />
+          {active && !draft.trim() ? (
+            <Pressable
+              disabled={!canControl}
+              onPress={() => void store.action('agent.interrupt', { turn_id: active })}
+              style={[styles.circleAction, styles.stopCircle, !canControl && styles.dim]}
+              accessibilityRole="button"
+              accessibilityLabel="停止"
+              hitSlop={8}
+            >
+              <Icon name="stop" size={12} color={colors.terminalText} />
+            </Pressable>
+          ) : (
+            <Pressable
+              disabled={!canManage || !draft.trim()}
+              onPress={() => {
+                const sent = draft;
+                followInput.current = true;
+                if (followTimer.current) clearTimeout(followTimer.current);
+                void store.action(active ? 'agent.steer' : 'agent.send', { text: sent, ...(active ? { turn_id: active } : {}) }).then((ok) => {
+                  if (ok && draftRef.current === sent) { inputRef.current?.clear(); draftRef.current = ''; setDraft(''); }
+                  if (ok) listRef.current?.scrollToOffset({ offset: 0, animated: true });
+                  followTimer.current = setTimeout(() => { followInput.current = false; }, 300);
+                });
+              }}
+              style={[styles.circleAction, canManage && draft.trim() ? styles.sendCircleReady : styles.sendCircleIdle]}
+              accessibilityRole="button"
+              accessibilityLabel={active ? '追加' : '发送'}
+              hitSlop={8}
+            >
+              {state.busy ? (
+                <ActivityIndicator size="small" color={colors.terminal} />
+              ) : (
+                <Icon name="arrowUp" size={15} color={canManage && draft.trim() ? colors.terminal : colors.muted} />
+              )}
+            </Pressable>
+          )}
+        </GlassSurface>
+      ) : null}
       {renameOpen ? <NameDialog visible title="重命名会话" initialValue={state.thread?.name} confirmLabel="保存" onCancel={() => setRenameOpen(false)} onSubmit={(name) => { setRenameOpen(false); void store.action('agent.rename', { name }); }} /> : null}
       <DialogModal visible={archiveOpen} placement="bottom" onDismiss={() => setArchiveOpen(false)}>
         <View style={styles.card}><Text style={styles.cardTitle}>归档这个会话？</Text><Text style={styles.help}>归档后可以在电脑上的 Codex 历史中找回。</Text><View style={styles.row}><Button label="取消" onPress={() => setArchiveOpen(false)} /><Button label="归档" disabled={!canManage} onPress={() => { setArchiveOpen(false); void store.action('agent.archive'); }} /></View></View>
@@ -318,11 +368,25 @@ const styles = StyleSheet.create({
   card: { backgroundColor: colors.surface, borderRadius: 14, padding: 16, gap: 10 }, cardTitle: { color: colors.ink, fontSize: 16, fontWeight: '600' },
   meta: { color: colors.inkDim, fontSize: 12 }, help: { color: colors.inkDim, fontSize: 13, lineHeight: 21, paddingVertical: 6 },
   error: { color: colors.red, fontSize: 13, lineHeight: 20 }, warning: { color: colors.yellow, fontSize: 13 },
-  button: { borderRadius: 8, backgroundColor: colors.surfaceRaised, paddingVertical: 10, paddingHorizontal: 12, alignSelf: 'flex-start', maxWidth: '100%' }, buttonText: { color: colors.green, fontSize: 13 },
-  conversation: { flex: 1, gap: 8 }, message: { padding: 12, backgroundColor: colors.surface, borderRadius: 12, gap: 8 }, userMessage: { backgroundColor: colors.surfaceRaised },
-  messageText: { color: colors.ink, fontSize: 14, lineHeight: 22 }, code: { color: colors.ink, fontFamily: fonts.mono, fontSize: 12, lineHeight: 19 },
-  composer: { flexDirection: 'row', gap: 8, alignItems: 'flex-end', paddingVertical: 8 }, input: { flex: 1, minHeight: 44, maxHeight: 140, color: colors.ink, backgroundColor: colors.surface, borderRadius: 10, padding: 12, fontSize: 14 },
-  resume: { gap: 6, paddingBottom: 12 }, project: { padding: 10, gap: 5, borderRadius: 10, marginBottom: 6 }, projectSelected: { backgroundColor: colors.surfaceRaised, borderWidth: 1, borderColor: colors.green },
+  button: { borderRadius: 16, backgroundColor: colors.surfaceRaised, paddingVertical: 8, paddingHorizontal: 14, alignSelf: 'flex-start', maxWidth: '100%' }, buttonText: { color: colors.ink, fontSize: 13, fontWeight: '500' },
+  conversation: { flex: 1, gap: 8, paddingBottom: 6 },
+  threadHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 10, paddingVertical: 2 },
+  threadMetaCol: { flex: 1, minWidth: 0, gap: 2 },
+  threadActions: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  smallPill: { height: 30, paddingHorizontal: 10, borderRadius: 15, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.divider, alignItems: 'center', justifyContent: 'center' },
+  smallPillText: { color: colors.inkDim, fontSize: 12, fontWeight: '500' },
+  dim: { opacity: 0.4 },
+  message: { padding: 12, backgroundColor: colors.surface, borderRadius: 12, gap: 8 }, userMessage: { backgroundColor: colors.surfaceRaised },
+  messageText: { color: colors.ink, fontSize: 14.5, lineHeight: 22 }, code: { color: colors.ink, fontFamily: fonts.mono, fontSize: 12, lineHeight: 19 },
+  input: { flex: 1, minHeight: 42, maxHeight: 140, color: colors.ink, backgroundColor: colors.surface, borderRadius: 12, padding: 12, fontSize: 14.5 },
+  composerCapsule: { flexDirection: 'row', alignItems: 'flex-end', gap: 8, borderRadius: 24, paddingLeft: 14, paddingRight: 6, paddingVertical: 6, overflow: 'hidden', marginBottom: 4 },
+  composerFallback: { backgroundColor: 'rgba(30, 32, 44, 0.94)', borderWidth: StyleSheet.hairlineWidth, borderColor: 'rgba(255, 255, 255, 0.13)' },
+  capsuleInput: { flex: 1, minHeight: 32, maxHeight: 120, color: colors.terminalText, fontSize: 15.5, paddingTop: 6, paddingBottom: 6 },
+  circleAction: { width: 32, height: 32, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  sendCircleReady: { backgroundColor: colors.terminalText },
+  sendCircleIdle: { backgroundColor: 'rgba(255, 255, 255, 0.08)' },
+  stopCircle: { backgroundColor: 'rgba(255, 255, 255, 0.14)' },
+  resume: { gap: 6, paddingBottom: 10 }, project: { padding: 10, gap: 5, borderRadius: 10, marginBottom: 6 }, projectSelected: { backgroundColor: colors.surfaceRaised, borderWidth: 1, borderColor: colors.inkDim },
   delivery: { color: colors.inkDim, fontSize: 12, lineHeight: 18, paddingTop: 6 },
   historyBoundary: { alignItems: 'center', gap: 8, paddingVertical: 12 },
 });

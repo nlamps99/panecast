@@ -39,12 +39,14 @@ import { InputLibrarySheet } from './InputLibrarySheet';
 import { useSheet } from './Sheet';
 import { activeTheme, colors, fonts } from './theme';
 import { ExpandedComposer } from './ExpandedComposer';
+import { GlassSurface } from './GlassSurface';
+import { Icon } from './Icon';
 
 const INPUT_FONT_SIZE = 15;
 /** One line of GeistMono at 15 pt plus the native view's 8 pt top and bottom inset. */
 const INPUT_MIN_HEIGHT = 36;
-const INPUT_MAX_LINES = 4;
-const INPUT_LINE_HEIGHT = Math.round(INPUT_FONT_SIZE * 1.3);
+const INPUT_MAX_LINES = 5;
+const INPUT_LINE_HEIGHT = Math.round(INPUT_FONT_SIZE * 1.35);
 const INPUT_MAX_HEIGHT = INPUT_LINE_HEIGHT * INPUT_MAX_LINES + 16;
 
 /** The image attachment in progress, or why the last one failed. */
@@ -57,6 +59,14 @@ const DELIVERED_NOTE_MS = 1500;
 /** The small links in the shortcut row keep their look but take a 44 pt touch. */
 const LINK_SLOP = { top: 5, bottom: 5, left: 8, right: 8 };
 
+function lightHaptic() {
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const Haptics = require('expo-haptics') as typeof import('expo-haptics');
+    void Haptics.impactAsync?.(Haptics.ImpactFeedbackStyle.Light).catch(() => undefined);
+  } catch {}
+}
+
 /** SF Symbol on iOS, Material Symbol on Android and the web. */
 const ATTACH_ICON = { ios: 'paperclip', android: 'attach_file', web: 'attach_file' } as const;
 
@@ -67,6 +77,10 @@ type Props = {
   error: string | null;
   inputRef: React.RefObject<TerminalInputHandle | null>;
   presentation?: 'terminal' | 'chat';
+  /** Native cmux 2.0 Chief/Agent tab (no raw PTY key row needed). */
+  nativeChat?: boolean;
+  /** Short name of the active agent/tab for the resting capsule placeholder. */
+  agentLabel?: string;
   onSubmitLine?: (text: string) => Promise<SendReceipt>;
   /** A short screen (a phone on its side): leave out the shortcut row so the terminal keeps its rows. */
   compactHeight?: boolean;
@@ -93,7 +107,7 @@ type Props = {
  * empty command line too. Focus comes back to the input after a send, a
  * reconnect, a mode switch or a closed sheet.
  */
-export function InputBar({ session, disabled, error, inputRef, presentation = 'terminal', onSubmitLine, compactHeight = false }: Props) {
+export function InputBar({ session, disabled, error, inputRef, presentation = 'terminal', nativeChat = false, agentLabel, onSubmitLine, compactHeight = false }: Props) {
   const { inputMode, desktopInputMode } = usePrefs();
   const desktop = desktopBridge() !== null;
   const chat = presentation === 'chat';
@@ -223,6 +237,7 @@ export function InputBar({ session, disabled, error, inputRef, presentation = 't
     // Chat bubbles carry their own receipts.
     if (!chat) showNote('正在发送…');
     let receipt: SendReceipt | undefined;
+    if (!desktop && chat) lightHaptic();
     try {
       receipt = await (onSubmitLine ? onSubmitLine(line) : session.submitLine(line));
       if (receipt.status === 'sent') {
@@ -466,6 +481,35 @@ export function InputBar({ session, disabled, error, inputRef, presentation = 't
     );
   };
 
+  /** Unified `+` menu in phone Agent mode: attachments, snippets, full-screen editor, and optional PTY keys. */
+  const openChatPlusMenu = () => {
+    if (attaching.current) return;
+    if (Platform.OS === 'ios' && typeof ActionSheetIOS?.showActionSheetWithOptions === 'function') {
+      const items: { label: string; run: () => void }[] = [
+        { label: '从相册选择图片', run: () => void attachFrom('library') },
+        { label: '拍照发送', run: () => void attachFrom('camera') },
+        { label: '选择文件', run: () => void attachDocuments() },
+        { label: '常用输入 · 最近输入', run: () => sheet.open() },
+        { label: '全屏展开编辑', run: () => void openExpanded().catch(() => setHint('暂时无法展开，请重试')) },
+      ];
+      if (!nativeChat) {
+        items.push({ label: keysOpen ? '收起终端快捷键栏' : '显示终端快捷键栏', run: () => setKeysOpen((v) => !v) });
+      }
+      ActionSheetIOS.showActionSheetWithOptions(
+        {
+          options: [...items.map((i) => i.label), '取消'],
+          cancelButtonIndex: items.length,
+          userInterfaceStyle: activeTheme.dark ? 'dark' : 'light',
+        },
+        (index) => {
+          if (index >= 0 && index < items.length) items[index].run();
+        },
+      );
+      return;
+    }
+    chooseAttachment();
+  };
+
   // A hint about the current edit comes first, then the attachment, then the last send failure.
   let message: string | null = hint;
   let messageStyle: TextStyle = styles.messageHint;
@@ -487,6 +531,193 @@ export function InputBar({ session, disabled, error, inputRef, presentation = 't
   const maxHeight = mode === 'line' ? INPUT_MAX_HEIGHT : INPUT_MIN_HEIGHT;
   // Typing waits behind a send the computer has not answered for a while; say so instead of going quiet.
   const shownNote = note ?? (inputStatus.busy ? '发送中…' : null);
+  const mobileChat = !desktop && chat;
+  const chatCollapsed = mobileChat && !keyboardVisible && !hasText && !keysOpen;
+
+  if (mobileChat) {
+    const canSendChat = !disabled && ready && !sending && !attachBusy && hasText;
+    const chatPlaceholder = !connected
+      ? '离线 · 可以先写草稿…'
+      : agentLabel
+      ? `给 ${agentLabel} 发消息…`
+      : '发消息…';
+    const floatingStatus = message ?? shownNote;
+    return (
+      <View style={styles.chatDockWrap}>
+        {floatingStatus ? (
+          <View style={styles.chatToastWrap} pointerEvents="none">
+            <View style={styles.chatToastPill}>
+              <Text
+                style={[
+                  styles.chatToastText,
+                  message && (attach.kind === 'error' || Boolean(error)) ? styles.messageError : null,
+                ]}
+                numberOfLines={2}
+                accessibilityLiveRegion="polite"
+              >
+                {floatingStatus}
+              </Text>
+            </View>
+          </View>
+        ) : null}
+        {!nativeChat && keysOpen ? (
+          <View style={styles.chatKeysTray}>
+            <KeyBar session={session} disabled={disabled || !connected || sending} />
+            {profileEditor.editor}
+          </View>
+        ) : null}
+        <GlassSurface
+          testID="agent-chat-composer"
+          style={[styles.chatCapsule, chatCollapsed ? styles.chatCapsuleCollapsed : styles.chatCapsuleExpanded]}
+          fallbackStyle={styles.chatCapsuleFallback}
+        >
+          <View style={styles.chatFieldRow}>
+            {chatCollapsed ? (
+              <Pressable
+                onPress={openChatPlusMenu}
+                disabled={disabled || attachBusy || sending || !ready}
+                style={({ pressed }) => [styles.chatCircleBtn, styles.chatPlusCircle, disabled && styles.attachDisabled, pressed && styles.sendPressed]}
+                accessibilityRole="button"
+                accessibilityLabel="添加附件或快捷操作"
+                hitSlop={6}
+              >
+                {attachBusy ? (
+                  <ActivityIndicator size="small" color={colors.ink} />
+                ) : (
+                  <Icon name="plus" size={16} color={colors.inkDim} />
+                )}
+              </Pressable>
+            ) : null}
+            <View style={styles.chatInputFlex}>
+              <TerminalInputView
+                key="chat-line"
+                ref={inputRef}
+                mode="line"
+                submitOnEnter={false}
+                editable={!disabled && ready}
+                placeholder={chatPlaceholder}
+                placeholderColor={colors.muted}
+                textColor={colors.terminalText}
+                caretColor={colors.terminalText}
+                fontSize={15.5}
+                style={{ height: chatCollapsed ? INPUT_MIN_HEIGHT : Math.min(maxHeight, Math.max(INPUT_MIN_HEIGHT, inputHeight)) }}
+                onContentSizeChange={setInputHeight}
+                onChangeState={(state) => {
+                  if (!mounted.current) return;
+                  if (attach.kind === 'error' && state.text !== draft.current.text) clearAttachError();
+                  draft.current = state;
+                  if (!restoring.current && !state.composing) library.setDraft(savedKey, state.text);
+                  const nextHasText = state.text.trim().length > 0 || state.text.length > 0;
+                  if (nextHasText !== hasText) setHasText(nextHasText);
+                  if (hint && !state.composing) setHint(null);
+                  if (pendingClear.current && !state.composing) void settleSent(pendingClear.current, state);
+                }}
+                onSubmit={(text) => void submit(text)}
+                onCommitText={sendCommitted}
+                onKeyAction={sendKeyAction}
+              />
+            </View>
+            {chatCollapsed ? (
+              <Pressable
+                onPress={() => void inputRef.current?.focus()}
+                disabled={disabled || !ready}
+                style={({ pressed }) => [styles.chatCircleBtn, styles.chatSendIdle, pressed && styles.sendPressed]}
+                accessibilityRole="button"
+                accessibilityLabel="展开输入框"
+                hitSlop={6}
+              >
+                <Icon name="arrowUp" size={15} color={colors.muted} />
+              </Pressable>
+            ) : null}
+          </View>
+          {!chatCollapsed ? (
+            <View style={styles.chatControlsRow}>
+              <View style={styles.chatControlsLeft}>
+                <Pressable
+                  onPress={openChatPlusMenu}
+                  disabled={disabled || attachBusy || sending || !ready}
+                  style={({ pressed }) => [styles.chatCircleBtn, styles.chatPlusCircle, disabled && styles.attachDisabled, pressed && styles.sendPressed]}
+                  accessibilityRole="button"
+                  accessibilityLabel="发送图片或文件到电脑"
+                  hitSlop={6}
+                >
+                  {attachBusy ? (
+                    <ActivityIndicator size="small" color={colors.ink} />
+                  ) : (
+                    <Icon name="plus" size={16} color={colors.ink} />
+                  )}
+                </Pressable>
+                <Pressable
+                  onPress={sheet.open}
+                  disabled={!ready}
+                  style={({ pressed }) => [styles.chatToolChip, pressed && styles.sendPressed]}
+                  hitSlop={4}
+                  accessibilityRole="button"
+                  accessibilityLabel="常用输入 · 最近输入"
+                >
+                  <Text style={styles.chatToolChipText}>常用</Text>
+                </Pressable>
+                <Pressable
+                  onPress={() => void openExpanded().catch(() => setHint('暂时无法展开，请重试'))}
+                  disabled={!ready || sending || disabled || attachBusy}
+                  style={({ pressed }) => [styles.chatToolChip, pressed && styles.sendPressed]}
+                  hitSlop={4}
+                  accessibilityRole="button"
+                  accessibilityLabel="全屏编辑长文本"
+                >
+                  <Text style={styles.chatToolChipText}>展开 ↗</Text>
+                </Pressable>
+                {!nativeChat ? (
+                  <Pressable
+                    onPress={() => setKeysOpen((v) => !v)}
+                    style={({ pressed }) => [styles.chatToolChip, keysOpen && styles.chatToolChipActive, pressed && styles.sendPressed]}
+                    hitSlop={4}
+                    accessibilityRole="button"
+                    accessibilityState={{ expanded: keysOpen }}
+                    accessibilityLabel="终端按键"
+                  >
+                    <Icon name="keyboard" size={13} color={keysOpen ? colors.terminalText : colors.muted} />
+                  </Pressable>
+                ) : null}
+              </View>
+              <Pressable
+                onPress={() => void submitCurrent().catch(() => setHint('暂时无法发送，草稿已保留'))}
+                disabled={!canSendChat}
+                style={({ pressed }) => [
+                  styles.chatCircleBtn,
+                  canSendChat ? styles.chatSendReady : styles.chatSendIdle,
+                  pressed && canSendChat && styles.sendPressed,
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="发送消息到当前终端"
+                hitSlop={8}
+              >
+                {sending ? (
+                  <ActivityIndicator size="small" color={colors.terminal} />
+                ) : (
+                  <Icon name="arrowUp" size={16} color={canSendChat ? colors.terminal : colors.muted} />
+                )}
+              </Pressable>
+            </View>
+          ) : null}
+        </GlassSurface>
+        <InputLibrarySheet visible={sheet.visible} onClose={() => sheet.close(refocus)} onClosed={sheet.onClosed}
+          library={library} workspaceId={target?.workspaceId ?? ''} draft={libraryState.drafts[savedKey] ?? ''} channel={channel}
+          onInsert={(text) => sheet.close(() => {
+            if (!mounted.current) return;
+            void inputRef.current?.insertText(text);
+            void inputRef.current?.focus();
+          })} />
+        {expanded ? <ExpandedComposer initialText={expanded.text} title="编辑消息" connected={connected} inputRef={expandedInput}
+          uploading={attachBusy} attachmentMessage={message}
+          onChange={(state) => {
+            if (!mounted.current) return;
+            draft.current = state;
+            if (!state.composing) library.setDraft(savedKey, state.text);
+          }} onSave={saveExpanded} onSend={submit} /> : null}
+      </View>
+    );
+  }
 
   return (
     <View>
@@ -672,24 +903,24 @@ const styles = StyleSheet.create({
   segmentTextActive: { color: colors.green, fontWeight: '600' },
   inputBox: {
     flex: 1,
-    paddingHorizontal: 10,
-    borderRadius: 8,
+    paddingHorizontal: 12,
+    borderRadius: 16,
     backgroundColor: colors.surfaceSunken,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.divider,
   },
   send: {
     height: 36,
-    paddingHorizontal: 12,
-    borderRadius: 8,
+    paddingHorizontal: 13,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: colors.green,
+    backgroundColor: colors.terminalText,
   },
   attach: {
     width: 36,
     height: 36,
-    borderRadius: 8,
+    borderRadius: 18,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: colors.surface,
@@ -697,8 +928,114 @@ const styles = StyleSheet.create({
   attachDisabled: { opacity: 0.5 },
   sendEmpty: { backgroundColor: colors.surface },
   sendPressed: { opacity: 0.7 },
-  sendText: { color: colors.canvas, fontSize: 14, fontWeight: '600' },
+  sendText: { color: colors.terminal, fontSize: 13.5, fontWeight: '600' },
   sendTextEmpty: { color: colors.muted },
-  sendEnter: { backgroundColor: colors.surfaceRaised, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.green },
-  sendTextEnter: { color: colors.green },
+  sendEnter: { backgroundColor: colors.surfaceRaised, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
+  sendTextEnter: { color: colors.ink },
+  chatDockWrap: {
+    paddingHorizontal: 10,
+    paddingTop: 4,
+    paddingBottom: 6,
+  },
+  chatToastWrap: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    bottom: '100%',
+    marginBottom: 6,
+    alignItems: 'center',
+  },
+  chatToastPill: {
+    paddingHorizontal: 13,
+    paddingVertical: 6,
+    borderRadius: 14,
+    backgroundColor: colors.surfaceRaised,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  chatToastText: {
+    color: colors.inkDim,
+    fontSize: 12,
+    textAlign: 'center',
+  },
+  chatKeysTray: {
+    marginBottom: 6,
+    borderRadius: 14,
+    overflow: 'hidden',
+    backgroundColor: colors.surfaceSunken,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+  },
+  chatCapsule: {
+    borderRadius: 24,
+    overflow: 'hidden',
+  },
+  chatCapsuleCollapsed: {
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+  },
+  chatCapsuleExpanded: {
+    paddingHorizontal: 10,
+    paddingTop: 6,
+    paddingBottom: 8,
+    gap: 4,
+  },
+  chatCapsuleFallback: {
+    backgroundColor: 'rgba(30, 32, 44, 0.94)',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.13)',
+  },
+  chatFieldRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  chatInputFlex: {
+    flex: 1,
+    minWidth: 0,
+    paddingHorizontal: 4,
+  },
+  chatControlsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  chatControlsLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  chatCircleBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chatPlusCircle: {
+    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+  },
+  chatSendReady: {
+    backgroundColor: colors.terminalText,
+  },
+  chatSendIdle: {
+    backgroundColor: 'rgba(255, 255, 255, 0.07)',
+  },
+  chatToolChip: {
+    height: 28,
+    paddingHorizontal: 10,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.06)',
+  },
+  chatToolChipActive: {
+    backgroundColor: 'rgba(255, 255, 255, 0.16)',
+  },
+  chatToolChipText: {
+    color: colors.inkDim,
+    fontSize: 12,
+    fontWeight: '500',
+  },
 });

@@ -21,6 +21,7 @@ import { colors, fonts } from '../../ui/theme';
 import { WindowChips } from '../../ui/WindowChips';
 import { WorkspaceMenu, type WorkspaceMenuStage } from '../../ui/WorkspaceMenu';
 import { activityKey, compareActivity, type ActivityState, type TerminalActivity } from '../../session/terminalActivity';
+import { attentionEntries } from '../../session/attention';
 import { TerminalActivityBadge, useTerminalActivity } from '../../ui/TerminalActivityBadge';
 import { CloseButton } from '../../ui/CloseButton';
 import { confirmClose } from '../../platform/confirm';
@@ -71,7 +72,7 @@ export default function WorkspacesScreen() {
   const actions = workspaceActionsFor(machine);
   const { creating, pending, error: actionError } = useStore(actions);
   const { target } = useStore(machine.session);
-  const { unreadByWorkspace, pendingByWorkspace } = useStore(machine.inbox);
+  const { items: inboxItems, unreadByWorkspace, pendingByWorkspace } = useStore(machine.inbox);
   const [query, setQuery] = useState('');
   // Only a pull shows the spinner; refreshes on focus and on cmux events stay quiet.
   const [pulling, setPulling] = useState(false);
@@ -112,6 +113,32 @@ export default function WorkspacesScreen() {
   const waitingAttentionCount =
     Object.values(pendingByWorkspace ?? {}).reduce((sum, n) => sum + n, 0) +
     Object.values(unreadByWorkspace ?? {}).reduce((sum, n) => sum + n, 0);
+
+  // Chief shortcut (cmux 2.0) and Needs-You quick cards at the top of the home list.
+  const chiefSurface = (() => {
+    for (const w of workspaces) {
+      const found = (surfaces[w.id] ?? []).find((s) => s.cmuxChat === 'chief');
+      if (found) return { workspaceId: w.id, workspaceTitle: w.title, surface: found };
+    }
+    return null;
+  })();
+  const knownTerminals = workspaces.flatMap((w) =>
+    (surfaces[w.id] ?? []).map((s) => ({
+      workspaceId: w.id,
+      surfaceId: s.id,
+      title: s.title,
+      workspaceTitle: w.title,
+      windowId: selectedWindowId,
+    })),
+  );
+  const needsYou = attentionEntries({
+    computerId: machine.computer?.id ?? null,
+    items: inboxItems ?? [],
+    activity,
+    terminals: knownTerminals,
+  })
+    .filter((entry) => (entry.kind === 'question' || entry.kind === 'result') && entry.surfaceId !== null)
+    .slice(0, 4);
 
   // An error goes on its workspace's card; one for a workspace not shown (or for 新建) goes up top.
   const errorOnCard = actionError?.workspaceId && shown.some((w) => w.id === actionError.workspaceId) ? actionError.workspaceId : null;
@@ -187,6 +214,47 @@ export default function WorkspacesScreen() {
           <Pressable onPress={() => appStore.wake()} style={({ pressed }) => [styles.retry, pressed && styles.pressed]} accessibilityRole="button" accessibilityLabel="立即重新连接">
             <Text style={styles.retryText}>重试</Text>
           </Pressable>
+        </View>
+      ) : null}
+      {chiefSurface || needsYou.length > 0 ? (
+        <View style={styles.quickDock}>
+          {chiefSurface ? (
+            <Pressable
+              disabled={status.state !== 'open'}
+              onPress={() => openSurface(machine, chiefSurface.workspaceId, chiefSurface.surface.id)}
+              style={({ pressed }) => [styles.chiefCard, pressed && styles.pressed, status.state !== 'open' && styles.dimmed]}
+              accessibilityRole="button"
+              accessibilityLabel={`打开 ${chiefSurface.surface.title}`}
+            >
+              <View style={styles.chiefBadge}>
+                <Icon name="sparkles" size={14} color={colors.terminalText} />
+              </View>
+              <View style={styles.chiefTextCol}>
+                <Text style={styles.chiefTitle} numberOfLines={1}>{chiefSurface.surface.title || 'Chief 总管'}</Text>
+                <Text style={styles.chiefSubtitle} numberOfLines={1}>直达总管对话 · 派发任务或查看子代理进度</Text>
+              </View>
+              <Icon name="forward" size={15} color={colors.muted} />
+            </Pressable>
+          ) : null}
+          {needsYou.length > 0 ? (
+            <View style={styles.needsYouList}>
+              {needsYou.map((entry) => (
+                <Pressable
+                  key={entry.key}
+                  disabled={status.state !== 'open'}
+                  onPress={() => { if (entry.surfaceId) openSurface(machine, entry.workspaceId, entry.surfaceId); }}
+                  style={({ pressed }) => [styles.needsYouChip, pressed && styles.pressed]}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${entry.kind === 'question' ? '待确认' : '已完成'}：${entry.title}`}
+                >
+                  <View style={[styles.needsYouDot, { backgroundColor: entry.kind === 'question' ? colors.yellow : colors.green }]} />
+                  <Text style={styles.needsYouKind}>{entry.kind === 'question' ? '待确认' : '刚完成'}</Text>
+                  <Text style={styles.needsYouTitle} numberOfLines={1}>{entry.title}</Text>
+                  <Text style={styles.needsYouMeta} numberOfLines={1}>{entry.workspaceTitle}</Text>
+                </Pressable>
+              ))}
+            </View>
+          ) : null}
         </View>
       ) : null}
       {recent.length > 0 ? <View style={styles.recentBlock}>
@@ -649,7 +717,56 @@ const styles = StyleSheet.create({
   surfaceMarkCurrent: { color: colors.green },
   surfaceTitle: { flex: 1, color: colors.inkDim, fontSize: 14 },
   surfaceTitleCurrent: { color: colors.ink },
-  surfaceKindBadge: { color: colors.magenta, fontSize: 10, fontWeight: '700', fontFamily: fonts.mono },
+  surfaceKindBadge: {
+    color: colors.inkDim,
+    fontSize: 10,
+    fontWeight: '700',
+    fontFamily: fonts.mono,
+    paddingHorizontal: 6,
+    paddingVertical: 1,
+    borderRadius: 5,
+    backgroundColor: 'rgba(255, 255, 255, 0.07)',
+    overflow: 'hidden',
+  },
+  quickDock: { gap: 8 },
+  chiefCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderRadius: 16,
+    backgroundColor: colors.surfaceRaised,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: 'rgba(255, 255, 255, 0.14)',
+  },
+  chiefBadge: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(255, 255, 255, 0.10)',
+  },
+  chiefTextCol: { flex: 1, minWidth: 0, gap: 2 },
+  chiefTitle: { color: colors.terminalText, fontSize: 15, fontWeight: '600' },
+  chiefSubtitle: { color: colors.muted, fontSize: 12 },
+  needsYouList: { gap: 6 },
+  needsYouChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: 13,
+    backgroundColor: colors.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.divider,
+  },
+  needsYouDot: { width: 7, height: 7, borderRadius: 4 },
+  needsYouKind: { color: colors.terminalText, fontSize: 11.5, fontWeight: '600' },
+  needsYouTitle: { flex: 1, color: colors.ink, fontSize: 13.5, fontWeight: '500' },
+  needsYouMeta: { color: colors.muted, fontSize: 11.5, maxWidth: 110 },
   surfaceBadge: { color: colors.muted, fontSize: 11 },
   empty: { alignItems: 'center', gap: 6, paddingVertical: 40 },
   emptyTitle: { color: colors.inkDim, fontSize: 15 },

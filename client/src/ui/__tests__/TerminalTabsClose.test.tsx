@@ -11,8 +11,8 @@ let mockMachine: { channel: RpcChannel; session: TerminalSession; workspaces: Wo
 jest.mock('react-native', () => {
   const React = jest.requireActual('react') as typeof import('react');
   const View = ({ children }: { children?: ReactNode }) => React.createElement('div', null, children);
-  const Pressable = ({ children, onPress, disabled, accessibilityLabel }: { children?: ReactNode; onPress?: (event: unknown) => void; disabled?: boolean; accessibilityLabel?: string }) =>
-    React.createElement('button', { onClick: () => onPress?.({ stopPropagation() {} }), disabled, 'aria-label': accessibilityLabel }, typeof children === 'function' ? null : children);
+  const Pressable = ({ children, onPress, onTouchStart, onTouchEnd, disabled, accessibilityLabel }: { children?: ReactNode; onPress?: (event: unknown) => void; onTouchStart?: (event: unknown) => void; onTouchEnd?: (event: unknown) => void; disabled?: boolean; accessibilityLabel?: string }) =>
+    React.createElement('button', { onClick: () => onPress?.({ stopPropagation() {} }), onTouchStart, onTouchEnd, disabled, 'aria-label': accessibilityLabel }, typeof children === 'function' ? null : children);
   return { View, ScrollView: View, Text: View, KeyboardAvoidingView: View, ActivityIndicator: () => null, Pressable, Switch: () => null,
     Platform: { OS: 'ios' }, Alert: { alert: (...args: unknown[]) => mockAlert(...(args as [string, string, AlertButton[]])) },
     useWindowDimensions: () => ({ width: 390, height: 844 }), StyleSheet: { create: (value: unknown) => value, hairlineWidth: 1 } };
@@ -68,6 +68,7 @@ jest.mock('../BatteryBadge', () => ({ BatteryBadge: () => null }));
 jest.mock('../WorkspaceSidebar', () => ({ WorkspaceSidebar: () => null }));
 jest.mock('../useKeyboardVisible', () => ({ useKeyboardVisible: () => false }));
 jest.mock('../Icon', () => ({ Icon: () => '×' }));
+jest.mock('expo-haptics', () => ({ selectionAsync: async () => undefined }));
 
 let dom: { window: Window & typeof globalThis };
 let container: HTMLDivElement;
@@ -112,8 +113,11 @@ async function answer(text: string) {
   await act(async () => buttons.find(b => b.text === text)!.onPress!());
 }
 
-it('shows a close button on each terminal tab on the phone and closes after confirmation', async () => {
+it('opens the tab switcher from the single-row capsule and closes a terminal after confirmation', async () => {
   await mount();
+  // Single-row header: tabs live inside the tab switcher sheet opened from the center capsule.
+  expect(button('关闭终端 terminal 0')).toBeNull();
+  await act(async () => button('切换工作区标签')!.click());
   await act(async () => button('关闭终端 terminal 0')!.click());
   expect(mockAlert).toHaveBeenCalledWith('关闭终端？', expect.stringContaining('terminal 0'), expect.any(Array), expect.anything());
   await answer('关闭');
@@ -124,6 +128,7 @@ it('shows a close button on each terminal tab on the phone and closes after conf
 
 it('keeps everything when the confirmation is cancelled', async () => {
   await mount();
+  await act(async () => button('切换工作区标签')!.click());
   await act(async () => button('关闭终端 terminal 1')!.click());
   await answer('取消');
   expect(calls.some(call => call.method === 'surface.close' || call.method === 'workspace.close')).toBe(false);
@@ -132,6 +137,7 @@ it('keeps everything when the confirmation is cancelled', async () => {
 
 it('closes the workspace with its last terminal and returns to the list', async () => {
   await mount(1);
+  await act(async () => button('切换工作区标签')!.click());
   await act(async () => button('关闭终端 terminal 0')!.click());
   expect(mockAlert).toHaveBeenCalledWith('关闭最后一个终端？', expect.stringContaining('同时关闭这个工作区'), expect.any(Array), expect.anything());
   await answer('关闭');
@@ -143,13 +149,15 @@ it('closes the workspace with its last terminal and returns to the list', async 
 
 it('offers no close button for a read-only source', async () => {
   await mount(2, true);
+  await act(async () => button('切换工作区标签')!.click());
   expect(button('关闭终端 terminal 0')).toBeNull();
 });
 
-it('keeps the phone header to the title row and the terminal tabs', async () => {
+it('keeps the phone header to a single capsule row and preserves all modes and tools', async () => {
   await mount();
-  // The chat/terminal switch sits in the title row; files and display options are in the menu.
+  expect(button('切换工作区标签')).not.toBeNull();
   expect(button('对话模式')).not.toBeNull();
+  expect(button('纯净模式：只显示对话文字，工具调用折叠')).not.toBeNull();
   expect(button('终端模式')).not.toBeNull();
   expect(button('查看项目文件与 Git 改动')).toBeNull();
   expect(container.textContent).not.toContain('直接发送到当前终端');
