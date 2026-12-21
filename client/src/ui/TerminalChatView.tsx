@@ -8,6 +8,7 @@ import { terminalDecision, terminalPrompt } from '../session/terminalPrompt';
 import { useStore } from '../state/hooks';
 import { plainTerminalRows } from '../terminal/textTools';
 import { AgentMessage, AgentToolsSummary } from './AgentConversationItem';
+import { Icon } from './Icon';
 import { GlassSurface } from './GlassSurface';
 import { TerminalActivityBadge } from './TerminalActivityBadge';
 import { TerminalDecisionCard } from './TerminalDecisionCard';
@@ -26,6 +27,10 @@ export function TerminalChatView({
   onShowTerminal,
   readOnly = false,
   active = true,
+  desktop = false,
+  nativeChat,
+  chatTitle,
+  workspaceTitle,
 }: {
   store: TerminalConversationStore;
   session: TerminalSession;
@@ -33,6 +38,10 @@ export function TerminalChatView({
   onShowTerminal(): void;
   readOnly?: boolean;
   active?: boolean;
+  desktop?: boolean;
+  nativeChat?: 'chief' | 'agent';
+  chatTitle?: string;
+  workspaceTitle?: string;
 }) {
   const state = useStore(store);
   const terminal = useStore(session);
@@ -45,7 +54,10 @@ export function TerminalChatView({
   const away = position.identity === identity && position.away;
   const rows = useMemo(() => agentTimeline([{ id: identity, status: 'completed', items: state.items }], expanded).reverse(), [state.items, identity, expanded]);
   // A cached screen can show a question that was answered meanwhile.
-  const live = state.available && !terminal.fromCache;
+  // Chief and Agent tabs are conversation records. Their mirrored text can
+  // contain prompts or command examples that aren't interactive shell UI.
+  const live = !nativeChat && state.available && !terminal.fromCache;
+  const title = nativeChat === 'chief' ? 'Chief' : chatTitle || state.name || 'Agent';
   const prompt = live ? terminalPrompt(plainTerminalRows(terminal.screen.rows)) : null;
   const decision = live ? terminalDecision(plainTerminalRows(terminal.screen.rows)) : null;
   const lastSubmission = state.submissions.at(-1)?.id;
@@ -53,6 +65,17 @@ export function TerminalChatView({
 
   return (
     <View style={styles.container} testID="terminal-chat">
+      {desktop && nativeChat ? (
+        <View style={styles.chatHeader}>
+          <View style={styles.avatar}><Icon name={nativeChat === 'chief' ? 'sparkles' : 'person'} size={17} color={colors.green} /></View>
+          <View style={styles.identity}>
+            <Text numberOfLines={1} style={styles.chatTitle}>{title}</Text>
+            <Text numberOfLines={1} style={styles.chatContext}>{[workspaceTitle, nativeChat === 'agent' && title !== 'Agent' ? 'Agent' : null].filter(Boolean).join(' · ')}</Text>
+          </View>
+          <View style={[styles.statusDot, connected && state.available && styles.online]} />
+          <Text style={styles.chatContext}>{!connected ? '离线' : state.error ? '读取失败' : state.active ? '运行中' : state.available ? '已连接' : state.loading ? '读取中' : '等待连接'}</Text>
+        </View>
+      ) : null}
       {state.error ? (
         <View style={styles.noticePill}>
           <Text style={styles.error} numberOfLines={2}>{state.error}</Text>
@@ -67,7 +90,7 @@ export function TerminalChatView({
           ref={list}
           testID="terminal-chat-messages"
           style={styles.list}
-          contentContainerStyle={styles.content}
+          contentContainerStyle={[styles.content, desktop && styles.desktopContent]}
           data={rows}
           keyExtractor={(row) => row.key}
           inverted
@@ -117,7 +140,14 @@ export function TerminalChatView({
                   ) : null}
                 </View>
               ))}
-              {state.available === false && !state.blocked ? (
+              {nativeChat && state.available === false && !state.blocked ? (
+                <View style={styles.noticePill}>
+                  <Text style={styles.meta}>暂时读不到对话，请确认电脑网关已更新。</Text>
+                  <Pressable onPress={() => void store.refresh()} accessibilityRole="button" hitSlop={LINK_SLOP}>
+                    <Text style={styles.retryLink}>重新读取</Text>
+                  </Pressable>
+                </View>
+              ) : state.available === false && !state.blocked ? (
                 <View style={styles.output} onLayout={(event) => setOutputWidth(event.nativeEvent.layout.width - OUTPUT_PADDING * 2)}>
                   <View style={styles.outputHeader}>
                     <Text style={styles.meta}>当前终端实时输出</Text>
@@ -133,7 +163,7 @@ export function TerminalChatView({
               {state.active && connected && !decision && !prompt ? (
                 <View style={styles.workingPill}>
                   <TerminalActivityBadge activity={{ status: 'running', at: 0 }} />
-                  <Text style={styles.workingText}>{state.name || 'Agent'} 正在思考…</Text>
+                  <Text style={styles.workingText}>{nativeChat ? title : state.name || 'Agent'} 正在思考…</Text>
                 </View>
               ) : null}
             </View>
@@ -149,7 +179,7 @@ export function TerminalChatView({
                   </Pressable>
                 </>
               ) : null}
-              {state.available === false && !state.error ? null : state.items.length && !state.cursor && !state.loadingOlder ? (
+              {state.available === false && !state.error ? null : !desktop && state.items.length && !state.cursor && !state.loadingOlder ? (
                 <Text style={styles.boundaryMark}>已到对话开头</Text>
               ) : null}
               {state.fromCache && !connected ? <Text style={styles.boundaryMark}>离线缓存</Text> : null}
@@ -158,8 +188,8 @@ export function TerminalChatView({
           ListEmptyComponent={
             state.available === true && !state.loading ? (
               <View style={styles.emptyWrap}>
-                <Text style={styles.emptyTitle}>{state.name || 'Agent'} 已就绪</Text>
-                <Text style={styles.empty}>在下方胶囊输入消息，开始或继续任务。</Text>
+                <Text style={styles.emptyTitle}>{nativeChat ? title : state.name || 'Agent'} 已就绪</Text>
+                <Text style={styles.empty}>在下方输入消息，开始或继续任务。</Text>
               </View>
             ) : undefined
           }
@@ -206,6 +236,14 @@ const styles = StyleSheet.create({
   container: { flex: 1, backgroundColor: colors.terminal },
   stage: { flex: 1 },
   list: { flex: 1 },
+  desktopContent: { width: '100%', maxWidth: 856, alignSelf: 'center', flexGrow: 1, justifyContent: 'flex-end', paddingHorizontal: 24, paddingBottom: 14, paddingTop: 10, gap: 17 },
+  chatHeader: { flexDirection: 'row', alignItems: 'center', width: '100%', maxWidth: 856, alignSelf: 'center', paddingHorizontal: 24, paddingVertical: 15, gap: 10 },
+  avatar: { height: 36, width: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 13, backgroundColor: colors.surfaceRaised },
+  identity: { flex: 1, minWidth: 0, gap: 2 },
+  chatTitle: { fontSize: 16, fontWeight: '600', color: colors.terminalText },
+  chatContext: { fontSize: 12, color: colors.muted },
+  statusDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: colors.muted, marginRight: -4 },
+  online: { backgroundColor: colors.green },
   content: { paddingHorizontal: 16, paddingTop: 8, paddingBottom: 18, gap: 14 },
   latest: { gap: 12 },
   meta: { color: colors.muted, fontSize: 12, lineHeight: 18 },

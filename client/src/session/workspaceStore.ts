@@ -276,7 +276,16 @@ export class WorkspaceStore {
       void this.discoverWindows();
     } catch (error) {
       if (generation !== this.generation) return;
-      this.update({ loading: false, loaded: true, error: describeError(error) });
+      // A working window.list must stay usable even when one source times out.
+      // Never put the previous window's terminals under a different selection.
+      const cached = selectedWindowId ? this.snapshots.get(selectedWindowId) : undefined;
+      this.update({
+        windows, selectedWindowId, loading: false, loaded: true, error: describeError(error),
+        ...(selectedWindowId !== requested
+          ? { workspaces: cached?.workspaces ?? [], surfaces: cached?.surfaces ?? {}, unreadSurfaces: {} }
+          : {}),
+      });
+      this.scheduleRetry(Boolean(selectedWindowId));
     }
   }
 

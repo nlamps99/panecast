@@ -5,8 +5,9 @@
 安装包不附带 Chromium 或 Node.js。Mac 安装包面向 macOS 13+ 的 Apple Silicon 电脑；0.2.5 起提供
 Windows 10 / 11 x64 安装程序。目标电脑继续运行已有 relay / hub。
 
-Mac 桌面版 0.2.39 支持 cmux 2.0.0。请在运行 cmux 的 Mac 上将 Panecast 网关升级到
-0.1.15 或更高版本，执行 `panecast restart`，再从侧栏选择对应的 cmux 窗口。
+Mac 桌面版 0.2.40 采用与 iOS 一致的对话输入框。为读取 Chief 和它创建的 Agent 的对话，
+请在运行 cmux 的 Mac 上将 Panecast 网关升级到 0.1.17 或更高版本，执行 `panecast restart`，
+再在侧栏对应的电脑下选择 cmux 窗口。点击「刷新」可重新读取所有电脑的窗口和工作区。
 工作区分组可以折叠，⌘⌥↑ / ⌘⌥↓ 会跳过收起的分组。Chief 和 Agent 标签默认打开对话，
 按 Enter 发送整条消息，Shift+Enter 换行。切到终端视图后仍按整条发送。
 普通终端保留原有的输入方式，旧版 cmux 仍可连接。

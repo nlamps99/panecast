@@ -265,6 +265,35 @@ describe('WorkspaceStore windows', () => {
     expect(titles(store)).toEqual(['Gamma']);
   });
 
+  it('keeps classic cmux selectable when the saved window times out on reconnect', async () => {
+    const channel = new CmuxChannel();
+    const store = new WorkspaceStore(channel, 'win-b');
+    channel.failNext.set('workspace.list', new RpcCallError('timeout', 'timed out'));
+    await store.refresh();
+    expect(store.getState().windows.map(w => w.id)).toEqual(['win-a', 'win-b']);
+    expect(store.getState().error).toBeTruthy();
+    await store.selectWindow('win-a');
+    expect(titles(store)).toEqual(['Alpha', 'Beta']);
+    expect(store.getState().error).toBeNull();
+    store.dispose();
+  });
+
+  it('does not show terminals from a closed window under a failed replacement', async () => {
+    const channel = new CmuxChannel();
+    const store = new WorkspaceStore(channel);
+    await store.refresh();
+    channel.windows = channel.windows.filter(w => w.id !== 'win-b');
+    channel.windows[0].key = true;
+    const original = channel.call.bind(channel);
+    channel.call = async (method, params) => {
+      if (method === 'workspace.list') throw new RpcCallError('timeout', 'timed out');
+      return original(method, params);
+    };
+    await store.refresh();
+    expect(store.getState()).toMatchObject({ selectedWindowId: 'win-a', workspaces: [], surfaces: {} });
+    store.dispose();
+  });
+
   it('keeps the windows it knows when one window.list fails', async () => {
     const channel = new CmuxChannel();
     const store = new WorkspaceStore(channel);

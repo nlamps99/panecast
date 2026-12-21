@@ -51,6 +51,27 @@ try {
   await page.waitForFunction(() => [...document.querySelectorAll('[data-testid="computer-section-laptop"]')].some((e) => e.getAttribute('aria-label').includes('1 个运行中')), null, { timeout: 30_000 });
   await page.screenshot({ path: `${artifact}both.png` });
 
+  // Each computer can change its own cmux window without opening a terminal or reconnecting.
+  const windows = (label) => page.getByRole('button', { name: new RegExp('^' + label + '，') });
+  for (const label of ['cmux', 'cmux RC', 'cmux NIGHTLY']) {
+    assert.equal(await windows(label).count(), 2);
+    for (const chip of await windows(label).all()) {
+      const rect = await chip.boundingBox();
+      assert.ok(rect && rect.x >= 0 && rect.x + rect.width <= 276, label + ' fits in the sidebar');
+    }
+  }
+  await windows('cmux NIGHTLY').last().click();
+  await page.getByText('笔记本 nightly', { exact: true }).waitFor();
+  await windows('cmux RC').first().click();
+  await page.getByText('工作室 rc', { exact: true }).waitFor();
+  await page.getByRole('button', { name: '刷新窗口和工作区' }).click();
+  await windows('cmux').last().click();
+  await windows('cmux').first().click();
+  await page.getByRole('button', { name: '终端 studio-2', exact: true }).waitFor();
+  await page.getByRole('button', { name: '终端 laptop-2，笔记本', exact: true }).waitFor();
+  assert.deepEqual(await sockets(), ['laptop', 'studio']);
+  assert.equal(await closed(), 0);
+
   // A terminal of the other computer: one click, over the connection it already had.
   await page.getByRole('button', { name: '终端 laptop-2，笔记本', exact: true }).click();
   await page.getByText('这是 laptop-2').waitFor({ timeout: 30_000 });

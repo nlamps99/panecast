@@ -534,7 +534,7 @@ export function InputBar({ session, disabled, error, inputRef, presentation = 't
   const mobileChat = !desktop && chat;
   const chatCollapsed = mobileChat && !keyboardVisible && !hasText && !keysOpen;
 
-  if (mobileChat) {
+  if (chat) {
     const canSendChat = !disabled && ready && !sending && !attachBusy && hasText;
     const chatPlaceholder = !connected
       ? '离线 · 可以先写草稿…'
@@ -543,7 +543,7 @@ export function InputBar({ session, disabled, error, inputRef, presentation = 't
       : '发消息…';
     const floatingStatus = message ?? shownNote;
     return (
-      <View style={styles.chatDockWrap}>
+      <View style={[styles.chatDockWrap, desktop && styles.desktopDock]}>
         {floatingStatus ? (
           <View style={styles.chatToastWrap} pointerEvents="none">
             <View style={styles.chatToastPill}>
@@ -569,7 +569,7 @@ export function InputBar({ session, disabled, error, inputRef, presentation = 't
         <GlassSurface
           testID="agent-chat-composer"
           style={[styles.chatCapsule, chatCollapsed ? styles.chatCapsuleCollapsed : styles.chatCapsuleExpanded]}
-          fallbackStyle={styles.chatCapsuleFallback}
+          fallbackStyle={desktop ? styles.desktopCapsule : styles.chatCapsuleFallback}
         >
           <View style={styles.chatFieldRow}>
             {chatCollapsed ? (
@@ -593,13 +593,14 @@ export function InputBar({ session, disabled, error, inputRef, presentation = 't
                 key="chat-line"
                 ref={inputRef}
                 mode="line"
-                submitOnEnter={false}
+                submitOnEnter={desktop}
                 editable={!disabled && ready}
                 placeholder={chatPlaceholder}
                 placeholderColor={colors.muted}
                 textColor={colors.terminalText}
                 caretColor={colors.terminalText}
-                fontSize={15.5}
+                fontSize={desktop ? 15 : 15.5}
+                fontFamily={desktop ? '-apple-system, BlinkMacSystemFont, system-ui, sans-serif' : undefined}
                 style={{ height: chatCollapsed ? INPUT_MIN_HEIGHT : Math.min(maxHeight, Math.max(INPUT_MIN_HEIGHT, inputHeight)) }}
                 onContentSizeChange={setInputHeight}
                 onChangeState={(state) => {
@@ -634,11 +635,11 @@ export function InputBar({ session, disabled, error, inputRef, presentation = 't
             <View style={styles.chatControlsRow}>
               <View style={styles.chatControlsLeft}>
                 <Pressable
-                  onPress={openChatPlusMenu}
+                  onPress={desktop ? chooseAttachment : openChatPlusMenu}
                   disabled={disabled || attachBusy || sending || !ready}
                   style={({ pressed }) => [styles.chatCircleBtn, styles.chatPlusCircle, disabled && styles.attachDisabled, pressed && styles.sendPressed]}
                   accessibilityRole="button"
-                  accessibilityLabel="发送图片或文件到电脑"
+                  accessibilityLabel={desktop ? '上传文件或图片到电脑' : '发送图片或文件到电脑'}
                   hitSlop={6}
                 >
                   {attachBusy ? (
@@ -667,7 +668,7 @@ export function InputBar({ session, disabled, error, inputRef, presentation = 't
                 >
                   <Text style={styles.chatToolChipText}>展开 ↗</Text>
                 </Pressable>
-                {!nativeChat ? (
+                {!desktop && !nativeChat ? (
                   <Pressable
                     onPress={() => setKeysOpen((v) => !v)}
                     style={({ pressed }) => [styles.chatToolChip, keysOpen && styles.chatToolChipActive, pressed && styles.sendPressed]}
@@ -680,12 +681,13 @@ export function InputBar({ session, disabled, error, inputRef, presentation = 't
                   </Pressable>
                 ) : null}
               </View>
+              {desktop ? <Text numberOfLines={1} style={styles.desktopHint}>Enter 发送 · Shift + Enter 换行</Text> : null}
               <Pressable
-                onPress={() => void submitCurrent().catch(() => setHint('暂时无法发送，草稿已保留'))}
+                onPress={() => void submitCurrent().catch(() => setHint('暂时无法发送，草稿已保留')).finally(refocus)}
                 disabled={!canSendChat}
                 style={({ pressed }) => [
                   styles.chatCircleBtn,
-                  canSendChat ? styles.chatSendReady : styles.chatSendIdle,
+                  canSendChat ? (desktop ? styles.desktopSend : styles.chatSendReady) : styles.chatSendIdle,
                   pressed && canSendChat && styles.sendPressed,
                 ]}
                 accessibilityRole="button"
@@ -936,6 +938,10 @@ const styles = StyleSheet.create({
   sendTextEmpty: { color: colors.muted },
   sendEnter: { backgroundColor: colors.surfaceRaised, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
   sendTextEnter: { color: colors.ink },
+  desktopDock: { width: '100%', maxWidth: 856, alignSelf: 'center', paddingHorizontal: 20, paddingTop: 8, paddingBottom: 16 },
+  desktopCapsule: { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 20, paddingTop: 14, paddingHorizontal: 14, paddingBottom: 10 },
+  desktopSend: { backgroundColor: colors.green },
+  desktopHint: { color: colors.muted, fontSize: 11.5, flexShrink: 1, textAlign: 'right', marginLeft: 'auto', marginRight: 6 },
   chatDockWrap: {
     paddingHorizontal: 10,
     paddingTop: 4,

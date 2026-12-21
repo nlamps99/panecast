@@ -396,7 +396,7 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
         accessibilityHint={closable ? '长按可以关闭这个终端' : undefined}
       >
         <TerminalActivityBadge activity={itemActivity} attention={selected ? undefined : itemMark} color={selected ? colors.green : colors.muted} />
-        {surfaceKindBadge(item) ? <Text style={[styles.fileTabKind, { color: colors.magenta }]} numberOfLines={1}>{surfaceKindBadge(item)}</Text> : null}
+        {surfaceKindBadge(item) && item.title !== surfaceKindBadge(item) ? <Text style={[styles.fileTabKind, { color: colors.magenta }]} numberOfLines={1}>{surfaceKindBadge(item)}</Text> : null}
         <Text style={[styles.chipText, selected && styles.chipTextSelected]} numberOfLines={1}>
           {item.title}
         </Text>
@@ -597,7 +597,7 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
             onOpenLightbox={setLightbox}
           />
         ) : clean ? <TerminalCleanView store={conversation} session={session} connected={isOpen} readOnly={readOnly} active={terminalActive} onShowTerminal={() => setTerminalPresentation('terminal')} />
-        : chat ? <TerminalChatView store={conversation} session={session} connected={isOpen} readOnly={readOnly} active={terminalActive} onShowTerminal={() => setTerminalPresentation('terminal')} /> : <TerminalView
+        : chat ? <TerminalChatView desktop={desktop} nativeChat={surface?.cmuxChat} chatTitle={surface?.title} workspaceTitle={workspace?.title} store={conversation} session={session} connected={isOpen} readOnly={readOnly} active={terminalActive} onShowTerminal={() => setTerminalPresentation('terminal')} /> : <TerminalView
           ref={terminalView}
           compact={compact}
           toolsInHeader={desktopShell}
@@ -618,7 +618,7 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
           }}
         />}
       </View>
-      {nonTerminal ? null : <View style={[compact && isAgentChatMode ? styles.bottomChat : styles.bottom, side, { paddingBottom: keyboardVisible ? 0 : Math.max(insets.bottom - 10, 0) }]}>
+      {nonTerminal ? null : <View style={[isAgentChatMode ? (desktop ? styles.desktopChatDock : styles.bottomChat) : styles.bottom, side, { paddingBottom: keyboardVisible ? 0 : Math.max(insets.bottom - 10, 0) }]}>
         {readOnly ? <Text style={[styles.readOnly, landscape && styles.landscapeReadOnly]}>这个来源只允许读取</Text> : null}
         {sharedFiles && target ? <SharedFilesBar store={sharedFiles} onShowAll={() => desktopShell ? setPrefs({ desktopFilesPanel: true }) : setFilesOpen(true)} /> : null}
         <InputBar key={`${machine.computer?.id ?? 'demo'}:${target?.workspaceId}:${target?.surfaceId}:${terminalPresentation}:${desktop ? desktopInputMode : inputMode}`} session={session} disabled={!target || readOnly} error={state.input.error} inputRef={inputRef}
@@ -1209,7 +1209,7 @@ const styles = StyleSheet.create({
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 6, paddingTop: 4 },
   // Desktop window: one 40 pt row above the terminal.
   desktopHeader: { paddingBottom: 0 },
-  desktopRow: { height: 40, flexDirection: 'row', alignItems: 'center', gap: 8, paddingRight: 8 },
+  desktopRow: { height: 47, flexDirection: 'row', alignItems: 'center', gap: 8, paddingRight: 8 },
   desktopTabs: { flex: 1, minWidth: 0 },
   desktopTabsContent: { alignItems: 'center', gap: 6, paddingHorizontal: 10 },
   desktopEmpty: { color: colors.muted, fontSize: 13 },
@@ -1237,8 +1237,8 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   chips: { gap: 6, paddingHorizontal: 12, paddingTop: 8, paddingBottom: 6 },
-  terminalChip: { maxWidth: 230, height: 30, flexDirection: 'row', alignItems: 'center', borderRadius: 8, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.divider },
-  terminalChipLabel: { flexShrink: 1, height: 28, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12 },
+  terminalChip: { maxWidth: 230, height: 32, flexDirection: 'row', alignItems: 'center', borderRadius: 8, backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.divider },
+  terminalChipLabel: { flexShrink: 1, height: 30, flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12 },
   chip: {
     maxWidth: 200,
     height: 30,
@@ -1274,9 +1274,10 @@ const styles = StyleSheet.create({
   desktopBody: { flex: 1, flexDirection: 'row' },
   fill: { flex: 1 },
   tabDivider: { width: StyleSheet.hairlineWidth, height: 18, marginHorizontal: 4, backgroundColor: colors.divider, alignSelf: 'center' },
-  fileTabKind: { fontSize: 8, fontWeight: '700', fontFamily: fonts.mono, marginRight: 4 },
+  fileTabKind: { fontSize: 10, fontWeight: '700', fontFamily: fonts.mono, marginRight: 4 },
   previewTab: { fontStyle: 'italic' },
   desktopMain: { flex: 1, minWidth: 0 },
+  desktopChatDock: { backgroundColor: colors.terminal },
   bottom: {
     backgroundColor: colors.surfaceSunken,
     borderTopWidth: StyleSheet.hairlineWidth,

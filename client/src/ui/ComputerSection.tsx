@@ -14,6 +14,7 @@ import { setPrefs, usePrefs } from '../state/prefs';
 import { useSessionMemory } from '../state/sessionMemory';
 import { contextMenuProps, hoverTitle, useContextMenu } from './ContextMenu';
 import { workspaceMenuItems } from './desktopMenus';
+import { WindowChips } from './WindowChips';
 import { NameDialog } from './NameDialog';
 import { sidebarWorkspaces } from './sidebarModel';
 import { statusColor } from './status';
@@ -101,6 +102,9 @@ export function OtherComputerSection({ computer, watch, query, onError }: { comp
     <ComputerHeading computer={computer} color={statusColor(status)} note={note} folded={folded} current={false} onToggle={toggle} />
     {actionState.error ? <Text style={styles.error}>{actionErrorText(actionState.error)}</Text> : null}
     {folded ? null : <View style={styles.list}>
+      <WindowChips wrap windows={listing.windows} selectedId={listing.selectedWindowId} activity={activity}
+        onSelect={(windowId) => void watch.workspaces?.selectWindow(windowId)} />
+      {listing.error ? <Text style={styles.error}>{listing.error}</Text> : null}
       {shown.map((workspace) => <View key={workspace.id} style={styles.group}>
         <View style={styles.row} {...(deps ? contextMenuProps((point) => menu.open(point, workspaceMenuItems({
           deps, workspace, connected: status.state === 'open', busy: Boolean(actionState.pending[workspace.id]), onError, computerId: computer.id,

@@ -106,12 +106,27 @@ export function WorkspaceSidebar() {
     if (created && first) openSurface(machine, created.id, first.id);
   };
 
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshWindows = async () => {
+    setRefreshing(true);
+    try {
+      await Promise.all([machine.workspaces.refresh(), ...watches.map((watch) => watch.workspaces?.refresh())]);
+    } finally {
+      setRefreshing(false);
+    }
+  };
   const newLabel = `新建工作区（${shortcutLabel('N')}）`;
   return <View style={styles.sidebar}>
     <View style={styles.controls}>
     <View style={styles.header}>
       <View style={styles.titleRow}>
         <Text style={[styles.title, desktop && styles.desktopTitle]}>工作区</Text>
+        {desktop ? <Pressable ref={hoverTitle('刷新所有电脑的窗口和工作区')} disabled={refreshing}
+          accessibilityRole="button" accessibilityLabel="刷新窗口和工作区" accessibilityState={{ busy: refreshing }}
+          onPress={() => void refreshWindows()}
+          style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [styles.refresh, (hovered || pressed) && styles.hovered]}>
+          {refreshing ? <ActivityIndicator size="small" color={colors.green} /> : <Text style={styles.refreshText}>刷新</Text>}
+        </Pressable> : null}
         {desktop ? <Pressable ref={hoverTitle(newLabel)} onPress={openCreate} disabled={!canCreate} accessibilityRole="button" accessibilityLabel="新建工作区"
           accessibilityState={{ disabled: !canCreate, busy: workspaceActionState.creating }}
           style={({ pressed, hovered }: { pressed: boolean; hovered?: boolean }) => [styles.add, (hovered || pressed) && canCreate && styles.hovered, !canCreate && !workspaceActionState.creating && styles.dimmed]}>
@@ -121,7 +136,7 @@ export function WorkspaceSidebar() {
       <ComputerBar />
       <ConnectionNotice />
     </View>
-    <WindowChips windows={windows} selectedId={selectedWindowId} activity={activity} onSelect={(windowId) => void machine.workspaces.selectWindow(windowId)} />
+    {!desktop ? <WindowChips windows={windows} selectedId={selectedWindowId} activity={activity} onSelect={(windowId) => void machine.workspaces.selectWindow(windowId)} /> : null}
     <TextInput style={styles.search} placeholder="筛选工作区或终端" placeholderTextColor={colors.muted} defaultValue={query} onChangeText={setSidebarQuery} autoCorrect={false} autoCapitalize="none" accessibilityLabel="筛选侧栏工作区" />
     {error ? <Text style={styles.error}>{error}</Text> : null}
     {closeError || terminalActionState.error || workspaceActionState.error ? <Text style={styles.error}>{closeError ?? terminalActionState.error ?? (workspaceActionState.error ? actionErrorText(workspaceActionState.error) : '')}</Text> : null}
@@ -132,6 +147,8 @@ export function WorkspaceSidebar() {
         : <View key={computer?.id ?? 'current'} style={styles.computer}>
       {computer ? <ComputerHeading computer={computer} color={statusColor(status)} folded={currentFolded} current onToggle={toggleCurrent}
         note={workspaces.length ? `${workspaces.length} 个工作区` : undefined} /> : null}
+      {desktop && (!computer || !currentFolded) ? <WindowChips wrap windows={windows} selectedId={selectedWindowId} activity={activity}
+        onSelect={(windowId) => void machine.workspaces.selectWindow(windowId)} /> : null}
       {computer && currentFolded ? null : sections.map((section) => (
         <View key={section.key} style={styles.sectionBlock}>
           {section.kind === 'group' ? (
@@ -181,7 +198,7 @@ export function WorkspaceSidebar() {
                 accessibilityRole="button" accessibilityLabel={surface.title} accessibilityState={{ selected }}
                 accessibilityValue={attentionText(mark, surfaceActivity?.status === 'running') ? { text: attentionText(mark, surfaceActivity?.status === 'running') } : undefined}>
                 <TerminalActivityBadge activity={surfaceActivity} attention={mark} />
-                {surfaceKindBadge(surface) ? <Text style={{ color: colors.magenta, fontSize: 10, fontWeight: '700' }}>{surfaceKindBadge(surface)}</Text> : null}
+                {surfaceKindBadge(surface) && surface.title !== surfaceKindBadge(surface) ? <Text style={{ color: colors.magenta, fontSize: 10, fontWeight: '700' }}>{surfaceKindBadge(surface)}</Text> : null}
                 <Text numberOfLines={2} style={styles.surfaceText}>{surface.title}</Text>
               </Pressable>
               <CloseButton label={`关闭终端 ${surface.title}`} disabled={!connected || !canCloseTerminal(workspace, list.length) || busy(workspace.id)}
@@ -232,7 +249,9 @@ const styles = StyleSheet.create({
   header: { gap: 8 },
   titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   title: { color: colors.ink, fontSize: 22, fontWeight: '700', letterSpacing: -0.3 },
-  desktopTitle: { fontSize: 15.5 },
+  desktopTitle: { fontSize: 15.5, flex: 1 },
+  refresh: { width: 44, height: 30, marginRight: 4, alignItems: 'center', justifyContent: 'center', borderRadius: 8 },
+  refreshText: { fontSize: 12, color: colors.inkDim, fontWeight: '600' },
   add: { width: 30, height: 30, borderRadius: 15, alignItems: 'center', justifyContent: 'center', backgroundColor: colors.surface },
   hovered: { backgroundColor: colors.surfaceRaised },
   dimmed: { opacity: 0.4 },
