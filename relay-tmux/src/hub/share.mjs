@@ -283,6 +283,26 @@ export async function shareTerminalCommand(config, share, sessionId) {
 export const SHARE_EXTRA_AGENTS = { codex: 'Codex', agy: 'Antigravity（agy）' };
 const MODEL_NAME = /^[\w.:/-]{1,80}$/;
 
+/** The agents a guest may pick for a new terminal: Claude always, Codex and agy in a full-access share. */
+export const guestTerminalAgents = (share) => share.full === true ? ['claude', 'codex', 'agy'] : ['claude'];
+
+/**
+ * The command and terminal record for one more terminal of a share. `agent`
+ * is claude (the share's own Claude, with its own session), codex or agy;
+ * `model` is the Codex or agy model, as `agy models` lists it.
+ */
+export async function shareAgentTerminal(config, share, { agent = 'claude', model = null } = {}) {
+  if (agent !== 'claude' && !SHARE_EXTRA_AGENTS[agent]) throw new Error('--agent 需要 claude、codex 或 agy');
+  if (agent !== 'claude' && share.full !== true) throw new Error('Codex 和 agy 没有分享用的沙箱，只能加到完整权限分享（create --full）里');
+  if (model !== null && (agent === 'claude' || !MODEL_NAME.test(model))) throw new Error(agent === 'claude' ? 'Claude 终端跟分享的第一个窗口用同样的设置，不能单独指定模型' : '模型名称无效');
+  if (agent === 'claude') {
+    const sessionId = randomUUID();
+    return { command: await shareTerminalCommand(config, share, sessionId), record: { session_id: sessionId } };
+  }
+  const command = `/bin/zsh -lc ${quote(agentCommand(agent, { binary: await agentBinary(agent), directory: share.directory, model }))}`;
+  return { command, record: { agent, ...(model ? { model } : {}) } };
+}
+
 /**
  * Opens one more terminal in the share's workspace and lists it with the
  * share, as a guest's new terminal is, so guests see and use it too. `agent`
@@ -290,12 +310,7 @@ const MODEL_NAME = /^[\w.:/-]{1,80}$/;
  * `model` is the Codex or agy model, as `agy models` lists it.
  */
 export async function addShareTerminal(config, store, share, { agent = 'claude', model = null } = {}) {
-  if (agent !== 'claude' && !SHARE_EXTRA_AGENTS[agent]) throw new Error('--agent 需要 claude、codex 或 agy');
-  if (agent !== 'claude' && share.full !== true) throw new Error('Codex 和 agy 没有分享用的沙箱，只能加到完整权限分享（create --full）里');
-  if (model !== null && (agent === 'claude' || !MODEL_NAME.test(model))) throw new Error(agent === 'claude' ? 'Claude 终端跟分享的第一个窗口用同样的设置，不能单独指定模型' : '模型名称无效');
-  const sessionId = agent === 'claude' ? randomUUID() : null;
-  const command = agent === 'claude' ? await shareTerminalCommand(config, share, sessionId)
-    : `/bin/zsh -lc ${quote(agentCommand(agent, { binary: await agentBinary(agent), directory: share.directory, model }))}`;
+  const { command, record } = await shareAgentTerminal(config, share, { agent, model });
   const registry = new SourceRegistry(config.sources ?? []);
   const session = new HubSession(registry, config, () => {}, () => {}, () => {});
   try {
@@ -314,7 +329,7 @@ export async function addShareTerminal(config, store, share, { agent = 'claude',
     try {
       await store.update(share.id, (entry) => {
         if (entry.workspace_id !== share.workspace_id) throw new Error('the share moved to another workspace');
-        entry.terminals = [...shareTerminals(entry), { surface_id: surfaceId, ...(sessionId ? { session_id: sessionId } : { agent }), ...(model ? { model } : {}), created_at: new Date().toISOString() }];
+        entry.terminals = [...shareTerminals(entry), { surface_id: surfaceId, ...record, created_at: new Date().toISOString() }];
       });
     } catch {
       // A terminal the share does not list would be the owner's: close it rather than leave it.

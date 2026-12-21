@@ -13,6 +13,7 @@ import { TerminalConversationReader, localConversationSource, recentFolders } fr
 import { shareConversationBinding } from './share-binding.mjs';
 import { AntigravityProcesses } from './antigravity.mjs';
 import { ClaudeProcesses } from './claude-processes.mjs';
+import { CodexProcesses } from './codex-processes.mjs';
 
 const READS = new Set(['window.list', 'workspace.list', 'surface.list', 'surface.subscribe', 'surface.unsubscribe', 'surface.history', 'surface.read_text', 'surface.snapshot', 'terminal.replay', 'terminal.conversation', 'project.list', 'project.read', 'project.diff', 'relay.diagnostics', 'host.battery']);
 const WRITES = new Set(['workspace.create', 'workspace.rename', 'workspace.close', 'workspace.select', 'surface.create', 'surface.close', 'surface.focus', 'surface.send_key', 'surface.send_text', 'surface.input', 'terminal.scroll', 'terminal.paste', 'terminal.viewport', 'surface.action', 'notification.create']);
@@ -305,9 +306,11 @@ export class HubSession extends RelaySession {
       }
       // A shared window's Claude was started with a known session id instead of cmux's binding.
       if (!['codex', 'claude', 'antigravity'].includes(binding?.kind)) {
-        // An Antigravity CLI cmux did not bind is found from its own process.
+        // An Antigravity or unwrapped Codex CLI cmux did not bind is found from its own process.
         source.antigravityProcesses ??= new AntigravityProcesses();
+        source.codexProcesses ??= new CodexProcesses();
         binding = await shareConversationBinding(this.config, id, params.workspace_id, params.surface_id)
+          ?? await source.codexProcesses.binding(params.workspace_id, params.surface_id)
           ?? await source.antigravityProcesses.binding(params.workspace_id, params.surface_id) ?? binding;
       }
       try {
@@ -429,7 +432,11 @@ export class HubSession extends RelaySession {
       source.claudeProcesses ??= new ClaudeProcesses({ claudeHome: source.config.claude_home });
       let binding = await source.claudeProcesses.binding(surfaceId).catch(() => null);
       if (!binding) binding = (await this.resumeBinding(source, id, workspaceId, surfaceId).catch(() => null))?.resume_binding;
-      if (!['codex', 'claude'].includes(binding?.kind)) binding = await shareConversationBinding(this.config, id, workspaceId, surfaceId).catch(() => null) ?? binding;
+      if (!['codex', 'claude'].includes(binding?.kind)) {
+        source.codexProcesses ??= new CodexProcesses();
+        binding = await shareConversationBinding(this.config, id, workspaceId, surfaceId).catch(() => null)
+          ?? await source.codexProcesses.binding(workspaceId, surfaceId).catch(() => null) ?? binding;
+      }
       if (!['codex', 'claude'].includes(binding?.kind) || typeof binding.checkpoint_id !== 'string') return [];
       const file = await source.conversationReader.find(binding.kind, binding.checkpoint_id);
       return file ? await recentFolders(file) : [];

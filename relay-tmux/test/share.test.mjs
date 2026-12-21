@@ -132,7 +132,7 @@ test('a guest sees one source, one workspace and one terminal', async (t) => {
   assert.deepEqual(sources.sources.map((s) => [s.id, s.name, s.status, s.capabilities.create]), [['cmux', '论文', 'online', false]]);
   assert.equal(JSON.stringify(sources).includes('upstream-secret'), false);
   const info = await relay.call('g', 'relay.info');
-  assert.deepEqual(info.share, { id: 's1', name: '论文', ...own, max_terminals: 5, files: { list: true, tree: true, read: true, links: true, upload: true, ...(process.platform === 'darwin' ? { sync: true } : {}) } });
+  assert.deepEqual(info.share, { id: 's1', name: '论文', ...own, max_terminals: 5, terminal_agents: ['claude'], files: { list: true, tree: true, read: true, links: true, upload: true, ...(process.platform === 'darwin' ? { sync: true } : {}) } });
   const { windows } = await relay.call('g', 'window.list');
   assert.equal(windows.length, 1);
   const listing = await relay.call('g', 'workspace.list', { window_id: windows[0].id });
@@ -797,6 +797,58 @@ test('the owner adds an agy or Codex terminal to a full-access share, and its gu
   await assert.rejects(addShareTerminal(config, store, share, { agent: 'agy', model: "x' ; rm -rf ~" }), /模型名称无效/);
   await assert.rejects(addShareTerminal(config, store, share, { agent: 'gpt' }), /--agent/);
   assert.equal(upstream.calls.filter((c) => c.method === 'surface.create').length, 1);
+});
+
+test('a guest of a full-access share picks Claude, Codex or agy for a new terminal', async (t) => {
+  const prevAgy = process.env.PANECAST_AGY_BIN;
+  const prevCodex = process.env.PANECAST_CODEX_BIN;
+  process.env.PANECAST_AGY_BIN = '/opt/test/agy';
+  process.env.PANECAST_CODEX_BIN = '/opt/test/codex';
+  t.after(() => {
+    if (prevAgy === undefined) delete process.env.PANECAST_AGY_BIN; else process.env.PANECAST_AGY_BIN = prevAgy;
+    if (prevCodex === undefined) delete process.env.PANECAST_CODEX_BIN; else process.env.PANECAST_CODEX_BIN = prevCodex;
+  });
+  const { relay, upstream, store } = await withTerminals(t, { ...SHARE, full: true, prompt_hook: false });
+  assert.deepEqual((await relay.call('g', 'relay.info')).share.terminal_agents, ['claude', 'codex', 'agy']);
+
+  const createdCodex = await relay.call('g', 'surface.create', { workspace_id: own.workspace_id, type: 'terminal', agent: 'codex' });
+  assert.deepEqual(createdCodex, { workspace_id: own.workspace_id, surface_id: scoped('cmux', '%100'), type: 'terminal' });
+  const codexCmd = upstream.calls.filter((c) => c.method === 'surface.create')[0].params.initial_command;
+  for (const part of ["/bin/zsh -lc 'exec ", '/opt/test/codex', '--dangerously-bypass-approvals-and-sandbox', 'check_for_update_on_startup=false']) {
+    assert.ok(codexCmd.includes(part), `${part} in ${codexCmd}`);
+  }
+
+  const createdAgy = await relay.call('g', 'surface.create', { workspace_id: own.workspace_id, type: 'terminal', agent: 'agy' });
+  assert.deepEqual(createdAgy, { workspace_id: own.workspace_id, surface_id: scoped('cmux', '%101'), type: 'terminal' });
+  const agyCmd = upstream.calls.filter((c) => c.method === 'surface.create')[1].params.initial_command;
+  for (const part of ["/bin/zsh -lc 'exec ", '/opt/test/agy', '--dangerously-skip-permissions', '"trustedWorkspaces":["/tmp/paper"]']) {
+    assert.ok(agyCmd.includes(part), `${part} in ${agyCmd}`);
+  }
+
+  await relay.call('g', 'surface.create', { workspace_id: own.workspace_id });
+  assert.ok(upstream.calls.filter((c) => c.method === 'surface.create')[2].params.initial_command.includes('/opt/test/claude'));
+
+  const [share] = await store.read();
+  assert.deepEqual(
+    share.terminals.map((terminal) => [terminal.surface_id, terminal.agent ?? 'claude', 'session_id' in terminal]),
+    [['%1', 'claude', true], ['%100', 'codex', false], ['%101', 'agy', false], ['%102', 'claude', true]],
+  );
+
+  for (const agent of ['gpt', '', 7]) {
+    await assert.rejects(relay.call('g', 'surface.create', { workspace_id: own.workspace_id, agent }), { code: 'invalid_params' });
+  }
+  assert.equal(upstream.calls.filter((c) => c.method === 'surface.create').length, 3);
+});
+
+test('a guest of a confined share can only open Claude terminals', async (t) => {
+  const { relay, upstream } = await withTerminals(t);
+  assert.deepEqual((await relay.call('g', 'relay.info')).share.terminal_agents, ['claude']);
+  for (const agent of ['codex', 'agy']) {
+    await assert.rejects(relay.call('g', 'surface.create', { workspace_id: own.workspace_id, agent }), { code: 'share_agent_unavailable' });
+  }
+  assert.equal(upstream.calls.filter((c) => c.method === 'surface.create').length, 0);
+  await relay.call('g', 'surface.create', { workspace_id: own.workspace_id, agent: 'claude' });
+  assert.ok(upstream.calls.find((c) => c.method === 'surface.create').params.initial_command.includes('--restricted'));
 });
 
 /** The size reports and clears the gateway sent cmux for a terminal (not the questions about sizes). */

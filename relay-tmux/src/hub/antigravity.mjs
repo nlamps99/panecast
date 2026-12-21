@@ -25,7 +25,9 @@ export class AntigravityProcesses {
     if (!['darwin', 'linux'].includes(process.platform) || !surfaceId) return null;
     for (const pid of await this.candidates()) {
       const found = await this.inspect(pid);
-      if (!found || !same(found.surfaceId, surfaceId) || (found.workspaceId && workspaceId && !same(found.workspaceId, workspaceId))) continue;
+      if (!found || !found.surfaceIds.some((candidate) => same(candidate, surfaceId))) continue;
+      if (workspaceId && found.workspaceIds.length && !found.workspaceIds.some((candidate) => same(candidate, workspaceId))
+        && found.workspaceIds.some((candidate) => sameKind(candidate, workspaceId))) continue;
       const conversationId = found.conversationId ?? (found.conversationId = await this.presence(pid));
       if (conversationId) {
         return { kind: 'antigravity', checkpoint_id: conversationId.toLowerCase(), execution_location: 'local' };
@@ -56,11 +58,11 @@ export class AntigravityProcesses {
       const variables = full.startsWith(prefix) ? full.slice(prefix.length) : '';
       const field = (name) => new RegExp(`(?:^|\\s)${name}=([^\\s]*)`).exec(variables)?.[1];
       const argument = /(?:^|\s)--conversation(?:=|\s+)([0-9a-f-]{36})(?:\s|$)/i.exec(prefix)?.[1];
-      const surfaceId = field('CMUX_TUI_TERMINAL_ID') ?? field('CMUX_SURFACE_ID') ?? field('TMUX_PANE') ?? null;
-      const workspaceId = field('CMUX_TUI_WORKSPACE_ID') ?? field('CMUX_WORKSPACE_ID') ?? null;
+      const surfaceIds = [field('CMUX_TUI_TERMINAL_ID'), field('CMUX_SURFACE_ID'), field('TMUX_PANE')].filter(Boolean);
+      const workspaceIds = [field('CMUX_TUI_WORKSPACE_ID'), field('CMUX_WORKSPACE_ID')].filter(Boolean);
       value = {
-        surfaceId,
-        workspaceId,
+        surfaceIds,
+        workspaceIds,
         conversationId: UUID.test(argument ?? '') ? argument : undefined,
       };
     } catch { /* The process may have exited. */ }
@@ -83,3 +85,4 @@ export class AntigravityProcesses {
 }
 
 const same = (a, b) => typeof a === 'string' && typeof b === 'string' && a.toLowerCase() === b.toLowerCase();
+const sameKind = (a, b) => Boolean(a && b && a.startsWith('ws_') === b.startsWith('ws_'));

@@ -92,9 +92,11 @@ test('an agy process names its terminal and conversation by argument or presence
   assert.deepEqual(await byArgument.binding(workspace.toLowerCase(), surface.toLowerCase()), { kind: 'antigravity', checkpoint_id: id, execution_location: 'local' });
   assert.equal(await byArgument.binding(workspace, 'A1B2C3D4-0000-4000-8000-0000000000ff'), null);
   const byLock = new AntigravityProcesses(fakeRun({
-    303: { comm: 'agy', command: 'agy', env, files: ['/Users/x/.gemini/antigravity-cli/conversations/x.db', `/Users/x/.gemini/antigravity-cli/presence/${id}.lock`] },
+    303: { comm: 'agy', command: 'agy', env: `${env} CMUX_TUI_WORKSPACE_ID=ws_12345678 CMUX_TUI_TERMINAL_ID=term_abcdef01`, files: ['/Users/x/.gemini/antigravity-cli/conversations/x.db', `/Users/x/.gemini/antigravity-cli/presence/${id}.lock`] },
   }));
   assert.equal((await byLock.binding(workspace, surface))?.checkpoint_id, id);
+  assert.equal((await byLock.binding('ws_12345678', 'term_abcdef01'))?.checkpoint_id, id);
+  assert.equal(await byLock.binding('ws_99999999', surface), null);
   const none = new AntigravityProcesses(fakeRun({ 404: { comm: 'node', command: 'node server.js', env } }));
   assert.equal(await none.binding(workspace, surface), null);
 });

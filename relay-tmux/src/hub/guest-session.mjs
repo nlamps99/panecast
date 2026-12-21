@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { realpath } from 'node:fs/promises';
 import { RpcError } from '../tmux.mjs';
@@ -7,7 +6,7 @@ import * as relayServer from '../server.mjs';
 import { UPLOAD_CHUNK_BYTES } from '../upload.mjs';
 import { HubSession } from './session.mjs';
 import { scoped, scopeResult } from './ids.mjs';
-import { SHARE_MAX_TERMINALS, sharesDirectory, shareTerminalCommand, shareTerminals } from './share.mjs';
+import { guestTerminalAgents, SHARE_MAX_TERMINALS, shareAgentTerminal, sharesDirectory, shareTerminals } from './share.mjs';
 import { listShareDirectory, listShareFiles, MAX_UPLOAD_BYTES, mimeFor, readShareFile, saveUpload, saveUploadChunk } from './share-files.mjs';
 import { TASK_AGENTS } from './share-tasks.mjs';
 import { SyncFolder, guestSyncWorker, syncDirectories, syncDispatch, syncInfo } from './folder-sync.mjs';
@@ -223,19 +222,25 @@ export class GuestSession extends HubSession {
     return shareTerminals(share).filter((terminal) => open.has(terminal.surface_id));
   }
 
-  /** A new terminal in the shared workspace, running the same Claude as the first one with its own session. */
+  /**
+   * A new terminal in the shared workspace. By default it runs the same Claude
+   * as the first one with its own session; `agent: 'codex'` or `'agy'` asks for
+   * Codex CLI or Antigravity CLI, which only a full-access share allows.
+   */
   addTerminal(p, own) {
     if (p.workspace_id !== own.workspace_id || (p.type !== undefined && p.type !== 'terminal')) throw forbidden();
+    const agent = p.agent ?? 'claude';
+    if (typeof agent !== 'string' || !['claude', 'codex', 'agy'].includes(agent)) throw new RpcError('invalid_params', 'agent 只能是 claude、codex 或 agy');
     return oneAtATime(this.shareId, async () => {
       // Read again: another guest may have changed the terminals meanwhile.
       const share = await this.current();
       if (this.target(share).workspace_id !== own.workspace_id) throw forbidden();
       if (share.terminals_locked === true) throw new RpcError('share_terminals_locked', '分享者关闭了新建终端，请使用现有的终端');
+      if (!guestTerminalAgents(share).includes(agent)) throw new RpcError('share_agent_unavailable', 'Codex 和 agy 没有分享用的沙箱，只有完整权限的分享才能新建');
       const live = await this.liveTerminals(share);
       if (live.length >= SHARE_MAX_TERMINALS) throw new RpcError('share_terminal_limit', `分享窗口最多 ${SHARE_MAX_TERMINALS} 个终端，请先关掉不用的`);
-      const sessionId = randomUUID();
-      let command;
-      try { command = await shareTerminalCommand(this.config, share, sessionId); }
+      let command, record;
+      try { ({ command, record } = await shareAgentTerminal(this.config, share, { agent })); }
       catch (error) { throw new RpcError('share_terminal_failed', error.message); }
       const client = this.client(share.source_id);
       // Never focus: that would switch what the owner sees in cmux.
@@ -248,7 +253,7 @@ export class GuestSession extends HubSession {
           // Terminals closed in cmux meanwhile leave the record too.
           const open = new Set(live.map((terminal) => terminal.surface_id));
           entry.terminals = [...shareTerminals(entry).filter((terminal) => open.has(terminal.surface_id)),
-            { surface_id: surfaceId, session_id: sessionId, created_at: new Date().toISOString() }];
+            { surface_id: surfaceId, ...record, created_at: new Date().toISOString() }];
         });
       } catch {
         // A terminal the share does not list would be the owner's: close it rather than leave it.
@@ -307,7 +312,7 @@ export class GuestSession extends HubSession {
     const own = this.target(share);
     if (method === 'relay.info') {
       const info = { backend: 'hub', protocol_version: 1, sources: [this.info(share)], share: { id: share.id, name: share.name, workspace_id: own.workspace_id, surface_id: own.surface_id,
-        max_terminals: SHARE_MAX_TERMINALS, ...(share.terminals_locked === true ? { terminals_locked: true } : {}), files: { list: true, tree: true, read: true, links: Boolean(this.fileLinks), upload: true, ...(process.platform === 'darwin' ? { sync: true } : {}) }, ...(share.full === true ? { full: true } : {}), ...(share.network === 'open' ? { network: 'open' } : {}),
+        max_terminals: SHARE_MAX_TERMINALS, terminal_agents: guestTerminalAgents(share), ...(share.terminals_locked === true ? { terminals_locked: true } : {}), files: { list: true, tree: true, read: true, links: Boolean(this.fileLinks), upload: true, ...(process.platform === 'darwin' ? { sync: true } : {}) }, ...(share.full === true ? { full: true } : {}), ...(share.network === 'open' ? { network: 'open' } : {}),
         ...(share.tasks === true && this.tasks ? { tasks: true, task_agents: TASK_AGENTS } : {}) } };
       if (p.source_id !== undefined || p.workspace_id !== undefined || p.surface_id !== undefined) {
         this.check(p, own);
