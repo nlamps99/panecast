@@ -347,37 +347,38 @@
     }
   ],
   "desktop": {
-    "version": "0.2.39",
+    "version": "0.2.40",
     "platform": "macOS",
     "architecture": "arm64",
     "framework": "Tauri 2",
-    "file": "panecast-desktop-0.2.39-mac-arm64.dmg",
-    "size": 4898633,
-    "sha256": "5004f2944ffeaebc9ba354147a8fe4ea9651e2661d620e288c683b6f1cd04690",
+    "file": "panecast-desktop-0.2.40-mac-arm64.dmg",
+    "size": 4906143,
+    "sha256": "005ea5f1128e2b121b7319f1e322dd6a97f977c30e2c30f40d361350eeeb3919",
     "archive": {
-      "file": "panecast-desktop-0.2.39-mac-arm64.zip",
-      "size": 4621205,
-      "sha256": "b505f4b90a790ab7d7b026ff722604320b9b0306cadef2e129f47fd6dc4c6a2c"
+      "file": "panecast-desktop-0.2.40-mac-arm64.zip",
+      "size": 4631138,
+      "sha256": "0181c373f7e8d1f348463e203b9c2b48d8148529f8a3cb9856d1b6f419947958"
     },
     "installer": {
-      "file": "install-desktop-0.2.39-mac-arm64.sh",
+      "file": "install-desktop-0.2.40-mac-arm64.sh",
       "size": 5632,
-      "sha256": "8c7106ea787401288c35ace9f8e5bb249a3d91c4b21c3d5bf7e5fdbcc6ce65ce"
+      "sha256": "caa82ba3856888a02860cc3a5a1d08d475cc08194d41ce6528a2bda7ed383244"
     },
     "update": {
-      "file": "panecast-desktop-0.2.39-mac-arm64.app.tar.gz",
-      "size": 4615830,
-      "sha256": "45bd0e28c1161964b650210e4f79385aabf743f9fea4a854577bce9d556ea869",
-      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaXBkTnBZNVRxQ2VxT0NiZUlxamgza3A5aXMrYW5YRGIrdFNjVHJieEQralQ4NlBoc2xzVHBreVIrVC91V3VGeDFoSHVSRFFtRklLR2psOUFLRXNUM3dGTE9ERjNSRXdNPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NzY4NjY5CWZpbGU6cGFuZWNhc3QtZGVza3RvcC0wLjIuMzktbWFjLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjIuMzkKaTRYbWlEYnRkUU9NeVRhU3pPdHVFT2NqWTEyRHF4OEltVTBxNitHb21qWC9HbXBHV3d0MjE2UFQ5ODhFV0laZlRGV21YVXhUWE5qdDlqNXFlTnAvQ3c9PQo="
+      "file": "panecast-desktop-0.2.40-mac-arm64.app.tar.gz",
+      "size": 4626356,
+      "sha256": "c7ed87bfff35f90fc5292e527009c1677517d6855277c25f3bb67907256a3fc7",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTaXBkTnBZNVRxQ1JIZ2ROVVpkTlZhZHA3c1pPTFFHZzNPdFRkdUxJMHJhVXF6Tmx6TFpjb3dlRkNxcWlKWjlzV2h6STlKVWRFVzA0d3l5MW5YU01NR1Z2b0FhSitYTUFnPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3ODQ4MjY5CWZpbGU6cGFuZWNhc3QtZGVza3RvcC0wLjIuNDAtbWFjLWFybTY0LmFwcC50YXIuZ3oJdmVyc2lvbjowLjIuNDAKVXpBUzZWR2R3WXl4eU9MYlBhWWg0UmV0VmRScjJZbEsreDBkSmJ3eWs4ZWtJQzRWMnlrTTYrekFpcDFkZFV3Tmd3dkFkcjl5TXVHQk1FdDhHS003QVE9PQo="
     },
     "minimumMacOS": "13.0",
-    "date": "2026-12-20",
     "notarized": false,
-    "sourceCommit": "11545c814a4321df05c743bf7bd46ed423306e16",
+    "sourceCommit": "371e3e4eb67ca9c27c283773bc8d48e70d80db46",
+    "date": "2026-12-21",
     "notes": [
-      "支持 cmux 2.0.0。请将运行 cmux 的 Mac 上的 Panecast 网关更新至 0.1.15，运行 panecast restart 后选择对应窗口",
-      "Chief 和 Agent 标签默认打开对话。按 Enter 整条发送，Shift+Enter 换行，切到终端视图也不会逐字发送",
-      "侧栏可折叠工作区分组，切换工作区的快捷键会跳过已收起的分组。可以打开 cmux 的本地文件预览标签"
+      "优化 cmux 2.0 的 Chief 和 Agent 对话。可以查看会话状态、上翻历史、展开工具步骤，按 Enter 发送整条消息，Shift+Enter 换行",
+      "沿用 iOS 的对话输入框和消息排版，宽屏下消息与代码块居中显示，窄窗口也能看到完整的输入和发送按钮",
+      "侧栏按电脑列出全部 cmux 窗口，可独立切换或刷新。某个窗口读取超时时仍能打开其他窗口",
+      "请将运行 cmux 的 Mac 上的 Panecast 网关升级到 0.1.17 或更高版本，执行 panecast restart 后再查看对话"
     ]
   },
   "windows": {
