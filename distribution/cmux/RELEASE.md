@@ -129,3 +129,23 @@ Mac 都需要 r7。#35720 中的空白标签、输入丢失、假断开等其他
 Release 编译验证与正式构建通过；本机运行打包后的 r7，v2 会话、设备目录与另一台 r6 Mac 的入站连接正常。发布前确认
 cmux 页面文件与线上（含 Windows 区块）一致、包内无 Windows 文件；发布后 appcast、release.json、安装器与页面一致，
 COS 上 dmg、zip、源码完整下载 SHA 一致，`windows.json` 与下载中心首页未改动。两台 Mac 之间的实际鼠标与滚动效果待用户验收。
+
+## 2.0.0-r1（2026-12-21）
+
+升级至上游 **cmux 2.0.0** 原生架构（`CmuxNext`，上游基线提交 `2e047c0d4dadee6596b5e2ea27b4fce985d8f8da` + `chief-dev`
+修复），自建源码仓库 `nlamps99/cmux-dr2` 分支 `dr2-selfhost` 提交 `c481507adbd6c7731b065e5c95593d76efd69e85`，构建号
+`117.1`（旧版 `0.65.2` 构建号 `113.7` 可通过同一 Sparkle 源平滑升级）。核心改动：
+
+- **统一账号体系（与 Panecast 同号同密）**：保留 `https://cmux.drinklake.com` 自建 Stack Auth 配置与
+  `usernameDomain: users.drinklake.com`（`<username>` 自动映射为 `<username>@users.drinklake.com`），无团队时直连 Stack Auth
+  自动创建个人团队，并使用独立凭据存储（`<bundleID>.auth.<projectID>`）；禁用官方 Cloud VM、DeviceHub 与 Sentry 遥测。
+- **Panecast 手机访问菜单**：在 2.0 侧栏左下角头像菜单集成「Panecast 手机访问」，支持检测网关与 launchd 状态、一键安装 /
+  配置 / 升级 / 启动、扫码配对、重启与查看日志；Panecast 网关自动识别 `cmux DR2` 2.0（`cmux-tui` v2 协议，含终端与 Agent
+  交互式提问渲染）。
+- **自有 Sparkle 更新驱动**：适配 2.0 `CmuxNextUpdater`（`SUAllowsAutomaticUpdates = false`，由侧栏更新卡片驱动），更新源保持
+  `https://ningzx.cn/panecast/cmux/appcast.xml` 与原有 DR2 Ed25519 公钥，并关闭 `files.cmux.com` 官方公告/推送/强退侧车请求。
+- **源码仓库与上游同步脚本**：维护私有仓库 `nlamps99/cmux-dr2`（`upstream-base` tag `v2.0.0-upstream-base`），内置
+  `selfhost/sync-upstream.sh` 支持后续一键三方合并上游 cmux 2.0 更新。
+
+验证：`check-package-dependency-lists.py` 静态依赖检查通过；`CmuxAuthRuntime` 22 组 178 项认证单元测试通过；2.0.0 Release
+构建、thin/strip、inside-out ad-hoc 签名（`codesign --verify --deep --strict`）、Sparkle EdDSA 签名校验、DMG 只读挂载与隔离目录安装器测试通过。

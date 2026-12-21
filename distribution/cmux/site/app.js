@@ -12,7 +12,9 @@ fetch('./release.json', { cache: 'no-store' }).then(response => {
   link('archive', release.archive.file, files);
   link('source', release.source.file, files);
   link('checksum', `${release.dmg.file}.sha256`);
-  byId('upstream').href = `https://github.com/manaflow-ai/cmux/releases/tag/v${release.upstreamVersion}`;
+  byId('upstream').href = release.upstreamCommit
+    ? `https://github.com/manaflow-ai/cmux/commit/${release.upstreamCommit}`
+    : `https://github.com/manaflow-ai/cmux/releases/tag/v${release.upstreamVersion}`;
 }).catch(() => {
   byId('version').textContent = '版本信息暂时不可用';
   byId('load-error').textContent = '未能读取发布记录，请刷新页面后再下载。';

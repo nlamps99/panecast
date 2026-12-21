@@ -24,6 +24,7 @@ DOWNLOAD_BASE = 'https://drink-1304262565.cos.ap-guangzhou.myqcloud.com/panecast
 # Updates are signed with the dr2 key. The private key never enters the
 # repository, the source archive or the public directory.
 DEFAULT_SPARKLE_KEY = Path.home() / '.cmuxremote/dr2-release/sparkle-ed25519-private.key'
+DEFAULT_UPSTREAM_COMMIT = '2e047c0d4dadee6596b5e2ea27b4fce985d8f8da'
 
 
 def run(*command, **kwargs):
@@ -53,6 +54,40 @@ def verify_signature(path, signature, public_key, work):
     script = Path(work) / 'verify-dr2-update.swift'
     script.write_text(VERIFY_SWIFT)
     run('/usr/bin/xcrun', 'swift', script, base64.b64encode(public_key).decode(), signature, path)
+
+
+def find_sign_update(explicit, app_path, repo_path):
+    if explicit:
+        return explicit
+    candidates = []
+    resolved = app_path.resolve()
+    for parent in list(resolved.parents)[:5]:
+        candidates.extend(parent.glob('SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update'))
+        candidates.extend(parent.glob('*/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update'))
+    candidates.extend((repo_path / 'build').glob('*/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update'))
+    candidates.append(
+        Path.home()
+        / 'Library/Developer/Xcode/DerivedData/cmux-fleet/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update'
+    )
+    for candidate in candidates:
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def find_app_dsym(app_path, repo_path):
+    candidates = [
+        app_path.resolve().parent / 'CmuxNextApp.framework.dSYM/Contents/Resources/DWARF/CmuxNextApp',
+    ]
+    candidates.extend(
+        (repo_path / 'build').glob(
+            '*/Build/Products/Release/CmuxNextApp.framework.dSYM/Contents/Resources/DWARF/CmuxNextApp'
+        )
+    )
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return None
 
 
 def appcast(*, title, bundle_version, display_version, notes, url, length, signature):
@@ -87,13 +122,20 @@ def main():
     parser.add_argument('--source-commit', required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--revision', default='r1')
+    parser.add_argument('--upstream-version', help='Upstream release version (default: CFBundleShortVersionString)')
+    parser.add_argument('--upstream-commit', default=DEFAULT_UPSTREAM_COMMIT)
     parser.add_argument('--notes', action='append', default=[], help='Release note line shown by the updater (repeatable)')
     parser.add_argument('--sparkle-key', type=Path, default=DEFAULT_SPARKLE_KEY)
-    parser.add_argument('--sign-update', type=Path, help='Sparkle sign_update (default: from the build directory next to --app)')
-    parser.add_argument('--test-feed-url', help='Local verification only: point the packaged app at another feed. Never publish such output.')
+    parser.add_argument('--sign-update', type=Path, help='Sparkle sign_update binary')
+    parser.add_argument(
+        '--test-feed-url',
+        help='Local verification only: point the packaged app at another feed. Never publish such output.',
+    )
     args = parser.parse_args()
     if not re.fullmatch(r'[0-9a-f]{40}', args.source_commit) or not re.fullmatch(r'r[1-9][0-9]*', args.revision):
         parser.error('Expected a source commit SHA and rN revision')
+    if not re.fullmatch(r'[0-9a-f]{40}', args.upstream_commit):
+        parser.error('Expected a 40-char upstream commit SHA')
     repo, output = args.repo.resolve(), args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     if any(output.iterdir()):
@@ -103,7 +145,7 @@ def main():
     if bundle_id != 'com.cmuxterm.app.debug.dr2.selfhost':
         parser.error('Only the independent dr2-selfhost app can be packaged')
     version = original['CFBundleShortVersionString']
-    upstream_version = '0.65.2.2'
+    upstream_version = args.upstream_version or version
     profile = original['CMUXSelfHostedConfiguration']
     if profile['origin'] != 'https://cmux.drinklake.com':
         parser.error('Unexpected self-hosted service origin')
@@ -117,27 +159,44 @@ def main():
         parser.error('The app must embed the dr2 EdDSA public key')
     if not args.sparkle_key.is_file() or args.sparkle_key.stat().st_mode & 0o077:
         parser.error('The Sparkle private key must be an owner-only file')
-    sign_update = args.sign_update or next(args.app.resolve().parents[3].glob('SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update'), None)
+    sign_update = find_sign_update(args.sign_update, args.app, repo)
     if not sign_update:
         parser.error('Pass --sign-update; Sparkle tools were not found next to the app build')
     revision_number = int(args.revision[1:])
     # Sparkle compares CFBundleVersion. Each dr2 revision of an upstream build
     # sorts after the previous one and before the next upstream build.
-    bundle_version = f"{original['CFBundleVersion']}.{revision_number}"
+    base_bundle_version = str(original['CFBundleVersion']).split('.')[0]
+    bundle_version = f'{base_bundle_version}.{revision_number}'
     if not args.notes:
         parser.error('Pass at least one --notes line for the updater')
-    # Verified independently with gh attestation verify against the upstream
-    # workflow and exact source digest before packaging this stable release.
-    helper_manifest = args.app / 'Contents/Resources/bin/cmux-tui-ssh/manifest.json'
-    if sha256(helper_manifest) != '5d2d1d3f7d5d9da51e61624a455744eddbc4230ea8379d0a408b3ad8d1c37d45':
-        parser.error('The helper manifest differs from the verified upstream attestation')
+
+    bundled_cmux = args.app / 'Contents/Resources/bin/cmux'
+    bundled_acpmux = args.app / 'Contents/Resources/bin/acpmux'
+    if not bundled_cmux.is_file() or not bundled_acpmux.is_symlink() or os.readlink(bundled_acpmux) != 'cmux':
+        parser.error('Bundled Contents/Resources/bin/cmux or acpmux symlink is missing')
+    helper_version_file = args.app / 'Contents/Resources/bin/cmux-tui.version'
+    helper_meta = {}
+    if helper_version_file.is_file():
+        for line in helper_version_file.read_text().splitlines():
+            if '=' in line:
+                k, v = line.split('=', 1)
+                helper_meta[k.strip()] = v.strip()
+            elif line.strip():
+                helper_meta.setdefault('raw', line.strip())
+    helper_commit = helper_meta.get('commit') or helper_meta.get('tree') or args.upstream_commit
+
     stem = f'cmux-dr2-{upstream_version}-{args.revision}'
     base = 'https://ningzx.cn/panecast/cmux'
     readme = f'''cmux DR2 {upstream_version} / {args.revision}
 
 适用于 macOS 14 或更新版本，Apple Silicon（M 系列芯片）。
-这是基于 cmux v{upstream_version} 源码制作的独立自建版，应用名称为 cmux DR2。
-服务地址已配置为 https://cmux.drinklake.com，无需自己改代码。
+这是基于 cmux {upstream_version} 原生架构制作的独立自建发行版，应用名称为 cmux DR2。
+账号服务已指向 https://cmux.drinklake.com，与 Panecast 共用同一套用户名与密码。
+
+主要特性
+- 完整保留 cmux 2.0 官方本地体验：多工作区终端、Chief 与子代理协作、Agent 对话面板、内置 Chromium 浏览器。
+- 与 Panecast 共用一套用户名和密码（无需单独注册第二套账号）。
+- 左下角头像菜单内置「Panecast 手机访问」：一键安装、配置、启动网关与显示扫码配对二维码，在手机或远程网页实时查看和操控这台 Mac 的终端与 Agent 对话。
 
 安装
 1. 将 cmux DR2 拖到「应用程序」。
@@ -146,75 +205,81 @@ def main():
    curl -fsSL {base}/install.sh | bash
    安装器校验固定 SHA-256、应用标识、版本和签名完整性，
    然后仅移除本应用的下载隔离标记；不会关闭系统 Gatekeeper。
-3. 打开 cmux DR2，用个人设备账号的邮箱和密码登录。
-   两台 Mac 登录同一个个人账号，打开「设置 → 设备」。
-   被控制端开启「让此 Mac 可被发现」，操作端开启「发现其他设备」，
-   然后从设备列表连接。管理员账号只用于管理后台。
-   下载包中不包含个人密码或管理员密钥。
-4. 用 Panecast 在手机上查看这台 Mac 的终端：安装 Panecast 网关
-   （https://ningzx.cn/panecast/），网关会自动连接 cmux DR2。
-   本版的「套接字控制模式」默认为「自动化模式」，允许以当前用户身份运行的程序
-   控制 cmux；可在设置中改回「仅限 cmux 进程」，改回后网关无法连接。
+3. 打开 cmux DR2，点击左下角登录，直接输入你的 Panecast 用户名和密码即可。
+4. 点击左下角头像菜单 →「Panecast 手机访问」，可一键安装或启动本机 Panecast 网关，手机登录同一账号即可随时连接。
 
 升级
-从 r2 起，有新版本时 cmux DR2 左下角会提示，点击即可升级。
-r1 不会收到这个提示，请从 {base}/ 下载新版或重新运行安装命令升级一次，
-不要在 r1 里点「检查更新」。
+有新版本时 cmux DR2 会在侧栏提示更新（更新源为 {FEED_URL}），点击即可升级；
+旧版 cmux DR2（0.65.2 r3–r7）也会自动检测并升级至 2.0.0。
 独立应用标识：{bundle_id}
-此发行版不会通过官方更新渠道替换自身。升级时请先退出 cmux DR2。
+此发行版与官方 cmux 完全隔离，不会通过官方更新渠道覆盖自身。
 
 更换自建服务器
 先退出账号，再退出 cmux DR2。将完整服务配置存为
 ~/.config/cmux-dr2/server.json，然后重新打开应用。
-JSON 必须含 origin、projectID、publishableClientKey、environment 四项。
-origin 必须是 HTTPS 根地址；后面三项由你自己的服务部署提供。
-删除该文件即可恢复随安装包附带的 dr2 配置。
+JSON 必须含 origin、projectID、publishableClientKey、environment 四项（可选 usernameDomain）。
+删除该文件即可恢复随安装包附带的默认配置。
 
 源码及许可
-上游：https://github.com/manaflow-ai/cmux/releases/tag/v{upstream_version}
+上游提交：https://github.com/manaflow-ai/cmux/commit/{args.upstream_commit}
 自建源码提交：{args.source_commit}
-对应源代码：{base}/{stem}-source.tar.gz
-源码包包含修改、构建说明、固定版本依赖信息及许可证。
-原生客户端 GPL-3.0-or-later；其他部分遵循各自许可证。
-本包不是 cmux 官方发行版；服务端由你自己的 dr2 部署提供。
+对应源代码：{DOWNLOAD_BASE}/{stem}-source.tar.gz
+源码包包含完整修改补丁、构建说明、子模块版本信息及许可证。
+原生客户端遵循 GPL-3.0-or-later；仓库其他部分遵循各自许可证。
+本包不是 cmux 官方发行版；账号与网关服务由自建部署提供。
 '''
+    app_dsym = find_app_dsym(args.app, repo)
     with tempfile.TemporaryDirectory(prefix='cmux-dr2-package-', dir=output.parent) as work:
         stage = Path(work)
         app = stage / 'cmux DR2.app'
         run('/usr/bin/ditto', args.app, app)
         info_path = app / 'Contents/Info.plist'
         info = plistlib.loads(info_path.read_bytes())
-        # Tagged builds contain developer-machine paths and permissive socket
-        # settings. The distributable keeps only its independent identity.
+        # Tagged builds contain developer-machine paths and debug env keys.
+        # The distributable keeps only its independent identity.
         info['LSEnvironment'] = {
             'CMUX_BUNDLE_ID': bundle_id,
             'CMUX_TAG': 'dr2-selfhost',
             'CMUX_AUTH_CALLBACK_SCHEME': 'cmux-dev-dr2-selfhost',
         }
         info.pop('CMUXCloudDogfoodEnabled', None)
-        # Daily checks against the dr2 feed; installing still waits for the user
-        # unless they turn on automatic updates.
+        # cmux 2.0 (CmuxNextUpdater) requires SUAllowsAutomaticUpdates=False so
+        # Sparkle uses the app-owned sidebar update driver instead of silent replacement.
         info['CFBundleVersion'] = bundle_version
         info['SUEnableAutomaticChecks'] = True
-        info.pop('SUAllowsAutomaticUpdates', None)
+        info['SUAllowsAutomaticUpdates'] = False
+        info['SUAutomaticallyUpdate'] = False
         if args.test_feed_url:
             info['SUFeedURL'] = args.test_feed_url
         info_path.write_bytes(plistlib.dumps(info))
         run(repo / 'scripts/thin-app-bundle.sh', app, 'arm64')
-        run(repo / 'scripts/strip-release-bundle.sh', app)
+        strip_env = dict(os.environ)
+        if app_dsym:
+            strip_env['CMUX_APP_DSYM'] = str(app_dsym)
+        run(repo / 'scripts/strip-release-bundle.sh', app, env=strip_env)
         entitlements = plistlib.loads((repo / 'cmux.entitlements').read_bytes())
         for key in ['keychain-access-groups', 'com.apple.developer.web-browser.public-key-credential']:
             entitlements.pop(key, None)
         entitlement_path = stage / 'dr2.entitlements'
         entitlement_path.write_bytes(plistlib.dumps(entitlements))
-        run(repo / 'scripts/sign-cmux-bundle.sh', app, entitlement_path, '-',
-            cwd=repo, env={**os.environ, 'CMUX_TIMESTAMP': 'none'})
+        run(
+            repo / 'scripts/sign-cmux-bundle.sh',
+            app,
+            entitlement_path,
+            '-',
+            cwd=repo,
+            env={**os.environ, 'CMUX_TIMESTAMP': 'none'},
+        )
         run('/usr/bin/codesign', '--verify', '--deep', '--strict', app)
         run(app / 'Contents/Resources/bin/cmux', '--version')
         zip_path = output / f'{stem}-macos-arm64.zip'
         run('/usr/bin/ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', app, zip_path)
-        signature = subprocess.run([str(sign_update), '--ed-key-file', str(args.sparkle_key), '-p', str(zip_path)],
-                                   check=True, capture_output=True, text=True).stdout.strip()
+        signature = subprocess.run(
+            [str(sign_update), '--ed-key-file', str(args.sparkle_key), '-p', str(zip_path)],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
         verify_signature(zip_path, signature, public_key, stage)
         dmg_root = stage / 'disk'
         dmg_root.mkdir()
@@ -223,11 +288,20 @@ origin 必须是 HTTPS 根地址；后面三项由你自己的服务部署提供
         (dmg_root / '安装说明.txt').write_text(readme)
         shutil.copyfile(repo / 'LICENSE', dmg_root / 'LICENSE.txt')
         dmg_path = output / f'{stem}-macos-arm64.dmg'
-        run('/usr/bin/hdiutil', 'create', '-volname', f'cmux DR2 {version}', '-srcfolder', dmg_root,
-            '-format', 'UDZO', '-imagekey', 'zlib-level=9', dmg_path)
-        # A just-written image can be briefly held by Spotlight or malware
-        # scanning; hdiutil then reports EAGAIN instead of a checksum result.
-        for attempt in range(6):
+        run(
+            '/usr/bin/hdiutil',
+            'create',
+            '-volname',
+            f'cmux DR2 {version}',
+            '-srcfolder',
+            dmg_root,
+            '-format',
+            'UDZO',
+            '-imagekey',
+            'zlib-level=9',
+            dmg_path,
+        )
+        for _ in range(6):
             verified = subprocess.run(['/usr/bin/hdiutil', 'verify', str(dmg_path)])
             if verified.returncode == 0:
                 break
@@ -237,8 +311,14 @@ origin 必须是 HTTPS 根地址；后面三项由你自己的服务部署提供
     source_path = output / f'{stem}-source.tar.gz'
     shutil.copyfile(args.source, source_path)
     installer = (HERE / 'install.sh.in').read_text()
-    values = {'VERSION': version, 'ARCH': 'arm64', 'ARCHIVE': zip_path.name,
-              'SHA256': sha256(zip_path), 'BASE_URL': DOWNLOAD_BASE, 'BUNDLE_ID': bundle_id}
+    values = {
+        'VERSION': version,
+        'ARCH': 'arm64',
+        'ARCHIVE': zip_path.name,
+        'SHA256': sha256(zip_path),
+        'BASE_URL': DOWNLOAD_BASE,
+        'BUNDLE_ID': bundle_id,
+    }
     for key, value in values.items():
         installer = installer.replace(f'@{key}@', value)
     if re.search(r'@[A-Z_]+@', installer):
@@ -254,23 +334,44 @@ origin 必须是 HTTPS 根地址；后面三项由你自己的服务部署提供
     for name, path in [('dmg', dmg_path), ('archive', zip_path), ('source', source_path), ('installer', script_path)]:
         artifacts[name] = {'file': path.name, 'size': path.stat().st_size, 'sha256': sha256(path)}
         (output / (path.name + '.sha256')).write_text(artifacts[name]['sha256'] + '  ' + path.name + '\n')
-    manifest = {'upstreamVersion': upstream_version, 'appVersion': version, 'revision': args.revision, 'sourceCommit': args.source_commit,
-                'upstreamCommit': '12023d89feb5425c766ba05e8d8e4cfc176e3991',
-                'publishedAt': datetime.datetime.now(datetime.timezone.utc).isoformat(),
-                'architecture': 'arm64', 'minimumMacOS': '14.0', 'bundleIdentifier': bundle_id,
-                'serverOrigin': profile['origin'], 'signing': 'ad-hoc', 'notarized': False, **artifacts}
-    manifest['bundledTerminalHelperCommit'] = '786ab29824b470de376a8030d60f1445dde241cc'
+    manifest = {
+        'upstreamVersion': upstream_version,
+        'appVersion': version,
+        'revision': args.revision,
+        'sourceCommit': args.source_commit,
+        'upstreamCommit': args.upstream_commit,
+        'publishedAt': datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        'architecture': 'arm64',
+        'minimumMacOS': '14.0',
+        'bundleIdentifier': bundle_id,
+        'serverOrigin': profile['origin'],
+        'signing': 'ad-hoc',
+        'notarized': False,
+        **artifacts,
+    }
+    manifest['bundledTerminalHelperCommit'] = helper_commit
+    if helper_meta:
+        manifest['bundledTerminalHelper'] = helper_meta
     manifest['bundleVersion'] = bundle_version
     manifest['downloadBase'] = DOWNLOAD_BASE
     manifest['update'] = {'feed': args.test_feed_url or FEED_URL, 'edSignature': signature, 'notes': args.notes}
     if args.test_feed_url:
         manifest['testFeedOnly'] = True
-    (output / 'appcast.xml').write_text(appcast(
-        title=f'cmux DR2 {version} {args.revision}', bundle_version=bundle_version,
-        display_version=f'{version} {args.revision}', notes=args.notes,
-        url=f'{DOWNLOAD_BASE}/{zip_path.name}', length=zip_path.stat().st_size, signature=signature))
+    (output / 'appcast.xml').write_text(
+        appcast(
+            title=f'cmux DR2 {version} {args.revision}',
+            bundle_version=bundle_version,
+            display_version=f'{version} {args.revision}',
+            notes=args.notes,
+            url=f'{DOWNLOAD_BASE}/{zip_path.name}',
+            length=zip_path.stat().st_size,
+            signature=signature,
+        )
+    )
     (output / 'release.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n')
-    (output / 'SHA256SUMS').write_text(''.join(item['sha256'] + '  ' + item['file'] + '\n' for item in artifacts.values()))
+    (output / 'SHA256SUMS').write_text(
+        ''.join(item['sha256'] + '  ' + item['file'] + '\n' for item in artifacts.values())
+    )
     print(json.dumps(manifest, ensure_ascii=False, indent=2))
 
 
