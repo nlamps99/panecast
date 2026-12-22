@@ -149,3 +149,16 @@ COS 上 dmg、zip、源码完整下载 SHA 一致，`windows.json` 与下载中�
 
 验证：`check-package-dependency-lists.py` 静态依赖检查通过；`CmuxAuthRuntime` 22 组 178 项认证单元测试通过；2.0.0 Release
 构建、thin/strip、inside-out ad-hoc 签名（`codesign --verify --deep --strict`）、Sparkle EdDSA 签名校验、DMG 只读挂载与隔离目录安装器测试通过。
+
+## 2.0.0-r2（2026-12-22）
+
+源码提交 `817d528a640c022849881ddf1a8352d87d8be381`，构建号 `117.2`。修复与增强：
+
+- **修复左下角头像菜单 `Sign In` 置灰问题**：将账号登录可用性 `CloudService.authUnavailableReason` 与官方 Cloud VM 可用性
+  `CloudService.unavailableReason` 解耦（`CloudHandlers.bindAccount` 改读 `authUnavailableReason`），恢复侧栏菜单、命令面板及
+  引导页 `palette.auth.signIn` 直接可点击弹出自建用户名密码登录面板。
+- **隐藏官方 Cloud 虚拟机菜单项并直连 `Connect Phone`**：自建版将 `palette.openCloudPane` 标记为不可用，使左下角头像菜单自动隐藏
+  无效的官方 `Cloud` 菜单项；同时将 `palette.mobileConnect`（Connect Phone）在自建版下直连至 `PanecastGatewayMenuBuilder.connectPhone`
+  （已安装则弹出扫码配对二维码，未安装则一键安装并登录）。
+- **增强网关安装路径检测**：`PanecastGatewayStatus.findInstallation` 新增对 `/opt/miniconda3/bin/panecast` 与
+  `~/Library/LaunchAgents/com.nzx.panecast.hub.plist` 中 `ProgramArguments` 路径的自动探测。
