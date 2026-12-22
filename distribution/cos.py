@@ -19,6 +19,8 @@ import hmac
 import http.client
 import mimetypes
 import os
+import socket
+import ssl
 import sys
 import time
 import urllib.parse
@@ -29,6 +31,40 @@ REGION = os.environ.get('PANECAST_COS_REGION', 'ap-guangzhou')
 HOST = f'{BUCKET}.cos.{REGION}.myqcloud.com'
 PUBLIC_BASE = f'https://{HOST}'
 ROOT_PREFIX = 'panecast/'
+_CACHED_DIRECT_IP = None
+
+
+def _resolve_cos_host(host):
+    """Bypass local TUN Fake-IP (198.18.0.0/15) for domestic Tencent Cloud COS."""
+    global _CACHED_DIRECT_IP
+    if _CACHED_DIRECT_IP:
+        return _CACHED_DIRECT_IP
+    try:
+        ip = socket.gethostbyname(host)
+        if not (ip.startswith('198.18.') or ip.startswith('198.19.')):
+            _CACHED_DIRECT_IP = ip
+            return ip
+    except OSError:
+        pass
+    try:
+        conn = http.client.HTTPConnection('119.29.29.29', timeout=5)
+        conn.request('GET', '/d?dn=' + urllib.parse.quote(host))
+        body = conn.getresponse().read().decode('ascii', errors='ignore').strip()
+        conn.close()
+        first = body.split(';')[0].strip()
+        if first:
+            _CACHED_DIRECT_IP = first
+            return first
+    except Exception:
+        pass
+    return host
+
+
+class _DirectCOSConnection(http.client.HTTPSConnection):
+    def connect(self):
+        target_ip = _resolve_cos_host(self.host)
+        raw = socket.create_connection((target_ip, self.port), self.timeout, self.source_address)
+        self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
 
 
 def _credentials():
@@ -59,7 +95,7 @@ def _request(method, key, headers=None, body=None, length=None):
         raise SystemExit(f'Refusing a key outside {ROOT_PREFIX}: {key}')
     path = '/' + urllib.parse.quote(key)
     signed = {'host': HOST, **(headers or {})}
-    connection = http.client.HTTPSConnection(HOST, timeout=600)
+    connection = _DirectCOSConnection(HOST, timeout=600)
     all_headers = {**signed, 'Authorization': _authorization(method, path, signed)}
     if length is not None:
         all_headers['Content-Length'] = str(length)
@@ -116,7 +152,7 @@ def verify(prefix, path):
     if existing is None or existing.get('x-cos-meta-sha256') != digest or int(existing.get('content-length', -1)) != size:
         raise SystemExit(f'COS object does not match {path}: {key}')
     # Anonymous access proves the object is public, without downloading it.
-    connection = http.client.HTTPSConnection(HOST, timeout=60)
+    connection = _DirectCOSConnection(HOST, timeout=60)
     connection.request('HEAD', '/' + urllib.parse.quote(key))
     response = connection.getresponse()
     response.read()
