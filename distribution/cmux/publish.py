@@ -118,4 +118,17 @@ print(json.dumps({'published':str(target),'backup':str(stage),'sourceCommit':rel
 '''
 command = 'python3 - ' + ' '.join(shlex.quote(value) for value in [stage, args.directory, args.previous_index_sha256])
 subprocess.run([*ssh, command], input=remote, text=True, check=True)
+if manifest.get('downloadBase'):
+    prefix = location.path.strip('/')
+    active_mac = {manifest[key]['file'] for key in ['dmg', 'archive', 'source']}
+    for key, size in cos.list_objects(prefix):
+        name = Path(key).name
+        is_mac_release = (
+            name.startswith('cmux-dr2-')
+            and 'windows' not in name
+            and (name.endswith('.dmg') or name.endswith('.zip') or name.endswith('-source.tar.gz'))
+        )
+        if is_mac_release and name not in active_mac:
+            cos.delete_object(key)
+            print(f'pruned old COS artifact: {key} ({size / 1048576:.1f} MiB)')
 print('Public URL: https://ningzx.cn/panecast/cmux/')

@@ -21,9 +21,11 @@ import mimetypes
 import os
 import socket
 import ssl
+import subprocess
 import sys
 import time
 import urllib.parse
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 BUCKET = os.environ.get('PANECAST_COS_BUCKET', 'drink-1304262565')
@@ -32,6 +34,26 @@ HOST = f'{BUCKET}.cos.{REGION}.myqcloud.com'
 PUBLIC_BASE = f'https://{HOST}'
 ROOT_PREFIX = 'panecast/'
 _CACHED_DIRECT_IP = None
+_CACHED_IFINDEX = False
+
+
+def _physical_ifindex():
+    """On macOS with TUN proxy active, bind sockets directly to physical en* interface (IP_BOUND_IF=25)."""
+    global _CACHED_IFINDEX
+    if _CACHED_IFINDEX is not False:
+        return _CACHED_IFINDEX
+    _CACHED_IFINDEX = None
+    if sys.platform != 'darwin':
+        return None
+    for iface in ('en0', 'en1', 'en2'):
+        try:
+            out = subprocess.run(['ipconfig', 'getifaddr', iface], capture_output=True, text=True, timeout=2)
+            if out.returncode == 0 and out.stdout.strip():
+                _CACHED_IFINDEX = socket.if_nametoindex(iface)
+                return _CACHED_IFINDEX
+        except Exception:
+            continue
+    return None
 
 
 def _resolve_cos_host(host):
@@ -47,14 +69,26 @@ def _resolve_cos_host(host):
     except OSError:
         pass
     try:
-        conn = http.client.HTTPConnection('119.29.29.29', timeout=5)
-        conn.request('GET', '/d?dn=' + urllib.parse.quote(host))
-        body = conn.getresponse().read().decode('ascii', errors='ignore').strip()
-        conn.close()
-        first = body.split(';')[0].strip()
-        if first:
-            _CACHED_DIRECT_IP = first
-            return first
+        ifidx = _physical_ifindex()
+        raw = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        if ifidx:
+            raw.setsockopt(socket.IPPROTO_IP, 25, ifidx)
+        raw.settimeout(5)
+        raw.connect(('119.29.29.29', 80))
+        req = f'GET /d?dn={urllib.parse.quote(host)} HTTP/1.1\r\nHost: 119.29.29.29\r\nConnection: close\r\n\r\n'
+        raw.sendall(req.encode('ascii'))
+        resp = b''
+        while chunk := raw.recv(4096):
+            resp += chunk
+        raw.close()
+        body = resp.split(b'\r\n\r\n', 1)[-1].decode('ascii', errors='ignore').strip()
+        # Handle optional chunked transfer or plain body
+        for token in body.replace('\r', '\n').splitlines():
+            if '.' in token and token[0].isdigit():
+                first = token.split(';')[0].strip()
+                if first:
+                    _CACHED_DIRECT_IP = first
+                    return first
     except Exception:
         pass
     return host
@@ -63,7 +97,15 @@ def _resolve_cos_host(host):
 class _DirectCOSConnection(http.client.HTTPSConnection):
     def connect(self):
         target_ip = _resolve_cos_host(self.host)
-        raw = socket.create_connection((target_ip, self.port), self.timeout, self.source_address)
+        ifidx = _physical_ifindex()
+        raw = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        if ifidx and target_ip != self.host:
+            raw.setsockopt(socket.IPPROTO_IP, 25, ifidx)
+        if self.timeout is not socket._GLOBAL_DEFAULT_TIMEOUT:
+            raw.settimeout(self.timeout)
+        if self.source_address:
+            raw.bind(self.source_address)
+        raw.connect((target_ip, self.port))
         self.sock = self._context.wrap_socket(raw, server_hostname=self.host)
 
 
@@ -125,6 +167,48 @@ def public_url(prefix, name=''):
 def head(key):
     status, headers, _ = _request('HEAD', key)
     return headers if status == 200 else None
+
+
+def list_objects(prefix):
+    """Lists (key, size) pairs under prefix inside panecast/."""
+    clean = prefix.strip('/') + '/'
+    if not clean.startswith(ROOT_PREFIX):
+        raise SystemExit(f'Refusing to list outside {ROOT_PREFIX}: {clean}')
+    secret_id, secret_key = _credentials()
+    now = int(time.time())
+    key_time = f'{now - 60};{now + 3600}'
+    sign_key = hmac.new(secret_key.encode(), key_time.encode(), hashlib.sha1).hexdigest()
+    params = {'prefix': clean, 'max-keys': '1000'}
+    param_list = ';'.join(sorted(params))
+    param_str = '&'.join(f'{k}={urllib.parse.quote(params[k], safe="")}' for k in sorted(params))
+    header_str = f'host={urllib.parse.quote(HOST, safe="")}'
+    http_string = f'get\n/\n{param_str}\n{header_str}\n'
+    string_to_sign = f'sha1\n{key_time}\n{hashlib.sha1(http_string.encode()).hexdigest()}\n'
+    sig = hmac.new(sign_key.encode(), string_to_sign.encode(), hashlib.sha1).hexdigest()
+    auth = (f'q-sign-algorithm=sha1&q-ak={secret_id}&q-sign-time={key_time}&q-key-time={key_time}'
+            f'&q-header-list=host&q-url-param-list={param_list}&q-signature={sig}')
+    conn = _DirectCOSConnection(HOST, timeout=30)
+    conn.request('GET', '/?' + urllib.parse.urlencode(params), headers={'Host': HOST, 'Authorization': auth})
+    resp = conn.getresponse()
+    body = resp.read()
+    conn.close()
+    if resp.status != 200:
+        raise SystemExit(f'List failed ({resp.status}) for {clean}')
+    root = ET.fromstring(body)
+    ns = {'s3': root.tag.split('}')[0].strip('{')} if '}' in root.tag else {}
+    contents = root.findall('s3:Contents', ns) if ns else root.findall('Contents')
+    return [
+        ((c.find('s3:Key', ns) if ns else c.find('Key')).text,
+         int((c.find('s3:Size', ns) if ns else c.find('Size')).text))
+        for c in contents
+    ]
+
+
+def delete_object(key):
+    status, _, data = _request('DELETE', key)
+    if status not in (200, 204):
+        raise SystemExit(f'Delete failed ({status}) for {key}: {data[:200].decode(errors="replace")}')
+    return status
 
 
 def upload(prefix, path):
