@@ -625,6 +625,9 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
       </View>
       {nonTerminal ? null : <View style={[isAgentChatMode ? (desktop ? styles.desktopChatDock : styles.bottomChat) : styles.bottom, side, { paddingBottom: keyboardVisible ? 0 : Math.max(insets.bottom - 10, 0) }]}>
         {readOnly ? <Text style={[styles.readOnly, landscape && styles.landscapeReadOnly]}>这个来源只允许读取</Text> : null}
+        {isOpen && !readOnly && surface?.legacyAgentInput ? (
+          <Text style={styles.agentInputHint}>旧网关可能把你的消息标为来自其他代理。请更新电脑端 Panecast。</Text>
+        ) : null}
         {sharedFiles && target ? <SharedFilesBar store={sharedFiles} onShowAll={() => desktopShell ? setPrefs({ desktopFilesPanel: true }) : setFilesOpen(true)} /> : null}
         <InputBar key={`${machine.computer?.id ?? 'demo'}:${target?.workspaceId}:${target?.surfaceId}:${terminalPresentation}:${desktop ? desktopInputMode : inputMode}`} session={session} disabled={!target || readOnly} error={state.input.error} inputRef={inputRef}
           presentation={isAgentChatMode ? 'chat' : 'terminal'}
@@ -759,7 +762,7 @@ function TerminalPane({ sidebar }: { sidebar: boolean }) {
       </View>}
       {!compact && !desktopShell && !nonTerminal ? <View style={[styles.presentation, side]} accessibilityRole="tablist">
         {presentationTabs}
-        {chat ? <Text style={styles.chatHint} numberOfLines={1}>直接发送到当前终端</Text> : null}
+        {chat && !cmuxChat ? <Text style={styles.chatHint} numberOfLines={1}>直接发送到当前终端</Text> : null}
       </View> : null}
       <TerminalImageContext.Provider value={imageContext}>
       {desktopShell ? <View style={styles.desktopBody}>
@@ -1195,6 +1198,7 @@ const styles = StyleSheet.create({
   landscapeTitle: { flexShrink: 1 },
   landscapeBanner: { paddingVertical: 4 },
   readOnly: { color: colors.yellow, padding: 12 },
+  agentInputHint: { color: colors.yellow, fontSize: 12, lineHeight: 17, paddingHorizontal: 14, paddingVertical: 4 },
   landscapeReadOnly: { paddingVertical: 4 },
   compactBadges: { marginRight: 0 },
   compactChips: { paddingTop: 4, paddingBottom: 4 },

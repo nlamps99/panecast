@@ -92,9 +92,9 @@ beforeEach(() => {
 afterEach(async () => { await act(async () => root.unmount()); mockMachine?.session.dispose(); mockMachine?.workspaces.dispose(); container.remove(); });
 afterAll(() => dom.window.close());
 
-async function mount(access = 'control') {
+async function mount(access = 'control', chatOptions: { direct_input?: boolean; chief_managed?: boolean } = {}) {
   let surfaces = [0, 1].map((index) => ({ id: `s${index}`, title: `terminal ${index}`, index, type: 'terminal',
-    ...(index === 0 && mockChatKind ? { cmux_chat: { kind: mockChatKind } } : {}),
+    ...(index === 0 && mockChatKind ? { cmux_chat: { kind: mockChatKind, ...chatOptions } } : {}),
   }));
   const channel: RpcChannel = { isOpen: true, onPush: () => () => {}, onStatus: () => () => {}, async call<T>(method: string, params?: Record<string, unknown>): Promise<T> {
     calls.push({ method, params });
@@ -112,6 +112,18 @@ const button = (label: string) => container.querySelector<HTMLButtonElement>(`bu
 
 let mockChatKind: 'chief' | 'agent' | undefined;
 afterEach(() => { mockChatKind = undefined; });
+
+it.each([
+  ['agent', 'control', {}, true],
+  ['agent', 'control', { direct_input: true }, false],
+  ['agent', 'control', { chief_managed: true }, false],
+  ['agent', 'read', {}, false],
+  ['chief', 'control', {}, false],
+] as const)('shows the gateway update hint only for legacy writable agent tabs (%s, %s, %j)', async (kind, access, options, visible) => {
+  mockChatKind = kind;
+  await mount(access, options);
+  expect(container.textContent?.includes('请更新电脑端 Panecast')).toBe(visible);
+});
 
 it.each(['chief', 'agent'] as const)('composes whole messages in cmux %s tabs even when viewing the terminal', async (kind) => {
   mockChatKind = kind;

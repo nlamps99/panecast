@@ -42,6 +42,8 @@ export type SurfaceInfo = {
   filePath?: string;
   /** cmux 2.0 exposes these chats as terminals, but each write submits a whole message. */
   cmuxChat?: 'chief' | 'agent';
+  /** Older gateways use the inter-agent channel except for sessions started by Chief. */
+  legacyAgentInput?: boolean;
 };
 
 export function isTerminalSurface(surface: { type?: string } | null | undefined): boolean {
@@ -165,7 +167,7 @@ export async function listSurfaces(channel: RpcChannel, workspaceId: string, win
       const rawType = (stringField(item, 'type') ?? 'terminal').toLowerCase();
       const type = rawType === 'file_preview' || rawType === 'filepreview' ? 'filepreview' : rawType;
       const filePath = stringField(item, 'file_path');
-      const chat = type === 'terminal' && isObject(item.cmux_chat) ? item.cmux_chat.kind : undefined;
+      const chat = type === 'terminal' && isObject(item.cmux_chat) ? item.cmux_chat : undefined;
       return {
         id,
         title: stringField(item, 'title') ?? id,
@@ -173,7 +175,8 @@ export async function listSurfaces(channel: RpcChannel, workspaceId: string, win
         focused: item.focused === true,
         type,
         ...(filePath ? { filePath } : {}),
-        ...(chat === 'chief' || chat === 'agent' ? { cmuxChat: chat } : {}),
+        ...(chat?.kind === 'chief' || chat?.kind === 'agent' ? { cmuxChat: chat.kind } : {}),
+        ...(chat?.kind === 'agent' && chat.direct_input !== true && chat.chief_managed !== true ? { legacyAgentInput: true } : {}),
       };
     })
     .filter((s): s is SurfaceInfo => s !== null && (s.type === 'terminal' || s.type === 'filepreview' || s.type === 'markdown'))
