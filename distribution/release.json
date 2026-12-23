@@ -2,11 +2,11 @@
   "baseUrl": "https://ningzx.cn/panecast",
   "downloadBase": "https://drink-1304262565.cos.ap-guangzhou.myqcloud.com/panecast",
   "mac": {
-    "date": "2026-12-21",
+    "date": "2026-12-23",
     "notes": [
-      "完美适配 cmux DR2 2.0.0 与官方 cmux 2.0 双终端标识：同时识别 Antigravity（agy）与交互式 Codex CLI 在 cmux 2.0 终端中的对话记录与提问选项",
-      "完整权限分享窗口支持访客新建终端时自选智能体（Claude、Codex 或 Antigravity agy），受限分享保持仅开启受限 Claude",
-      "支持通过线程写锁自动关联终端内直接启动的交互式 Codex 会话；升级后运行 panecast restart 即可生效"
+      "修复 Panecast 桌面版连接 cmux 2 时，在「终端模式」中上滑看不到历史内容的问题。",
+      "查看 Codex 等全屏程序时，优先读取可用的会话记录。没有记录时，可用滚轮在支持鼠标滚动的程序内翻页。",
+      "请在运行 cmux 的 Mac 上升级网关并执行 panecast restart。已安装 Panecast 桌面版 0.2.40 的用户无需重装客户端。"
     ]
   },
   "android": {
@@ -31,6 +31,18 @@
     "darwin-x64": "efcc2b0db6f94bf53eddb038fe2b370277a042bd29e4f19b8f8e23598795b819"
   },
   "history": [
+    {
+      "platform": "macOS CLI",
+      "version": "0.1.20",
+      "file": "panecast-cli-0.1.20.tgz",
+      "sha256": "014fdc56ab56339dbb2ba3e6fbf9e4e06c7ceaf508370a2752ecf909b0047e54",
+      "date": "2026-12-21",
+      "notes": [
+        "完美适配 cmux DR2 2.0.0 与官方 cmux 2.0 双终端标识：同时识别 Antigravity（agy）与交互式 Codex CLI 在 cmux 2.0 终端中的对话记录与提问选项",
+        "完整权限分享窗口支持访客新建终端时自选智能体（Claude、Codex 或 Antigravity agy），受限分享保持仅开启受限 Claude",
+        "支持通过线程写锁自动关联终端内直接启动的交互式 Codex 会话；升级后运行 panecast restart 即可生效"
+      ]
+    },
     {
       "platform": "macOS CLI",
       "version": "0.1.19",
