@@ -217,6 +217,73 @@ test('cmux 2.0 backend maps workspace groups, 10k scrollback limit, styled histo
   assert.ok(calls.some((c) => c.command.join(' ') === `terminal ${T1} keys left left ctrl+a`));
 });
 
+function scrollFixture(t) {
+  const registry = new SourceRegistry([{ id: 'rc', type: 'cmux-tui', cmux_version: 2, binary: '/opt/cmux', session: 'cmux-app-rc' }]);
+  const snapshot = {
+    workspaces: [{ id: W1 }, { id: W2 }], screens: [{ id: 's', workspace_id: W1 }], panes: [{ id: 'p', screen_id: 's' }],
+    tabs: [{ id: TAB1, pane_id: 'p', content_kind: 'terminal', content_id: T1 }], terminals: [{ id: T1, cols: 80, rows: 24 }],
+  };
+  const calls = [];
+  const state = { cols: 80, rows: 24, state_base64: '' };
+  registry.backend('rc').execute = async (_bin, args) => {
+    assert.deepEqual(args.slice(0, 2), ['--session', 'cmux-app-rc']);
+    const cmd = args.slice(2, -1).join(' ');
+    calls.push(cmd);
+    const value = cmd === 'session current snapshot' ? snapshot : cmd === `terminal ${T1} state read` ? state : {};
+    return { code: 0, stdout: JSON.stringify(value), stderr: '' };
+  };
+  const hub = new HubSession(registry, {}, () => {}, () => {}, () => {});
+  t.after(() => { hub.dispose(); registry.close(); });
+  const target = { workspace_id: scoped('rc', W1), surface_id: scoped('rc', T1) };
+  return { hub, target, calls, state };
+}
+
+test('cmux 2 reports the active screen and mouse modes for record history without returning the VT replay', async (t) => {
+  const { hub, target, calls, state } = scrollFixture(t);
+  const mode = async (vt) => {
+    state.state_base64 = Buffer.from(vt).toString('base64');
+    return hub.dispatch('terminal.replay', { ...target, fields: 'mode', anchor: 'screen', max_scrollback_rows: 0 });
+  };
+  const actual = await mode('private screen text\x1b[?1000h\x1b[?1006h\x1b[?1000h\x1b[?1049h\x1b[?2004h');
+  assert.deepEqual(actual, { ...target, columns: 80, rows: 24, render_grid: {
+    columns: 80, rows: 24, active_screen: 'alternate', modes: [{ ansi: false, code: 1000, on: true }],
+  } });
+  assert.deepEqual((await mode('\x1b[?1047;1002;1003h\x1b[?1002l')).render_grid.modes, [{ ansi: false, code: 1003, on: true }]);
+  assert.equal((await mode('\x1b[?47h')).render_grid.active_screen, 'alternate');
+  const shell = await mode('\x1b[?1049;1000h\x1b[?1000;1049l\x1b[?2004h');
+  assert.equal(shell.render_grid.active_screen, 'primary');
+  assert.deepEqual(shell.render_grid.modes, []);
+  await assert.rejects(mode(''), { code: 'backend_error' });
+  await assert.rejects(hub.dispatch('terminal.replay', { ...target, surface_id: scoped('rc', `browser_${'1'.repeat(32)}`), fields: 'mode' }), { code: 'method_not_found' });
+  assert.ok(calls.every(cmd => cmd === 'session current snapshot' || cmd === `terminal ${T1} state read`));
+  await assert.rejects(hub.dispatch('terminal.replay', target), { code: 'method_not_found' });
+  await assert.rejects(hub.dispatch('terminal.paste', { ...target, text: 'hello' }), { code: 'method_not_found' });
+});
+
+test('cmux 2 sends wheel steps to the target program with the correct sign and no focus or keyboard events', async (t) => {
+  const { hub, target, calls } = scrollFixture(t);
+  const scroll = (delta, extra = {}) => hub.dispatch('terminal.scroll', { ...target, col: 40, row: 12, delta_lines: delta, ...extra });
+  await scroll(3);
+  await scroll(-2);
+  await assert.rejects(scroll(2, { workspace_id: scoped('rc', W2) }), { code: 'not_found' });
+  await assert.rejects(scroll(2, { surface_id: scoped('other', T1) }), { code: 'invalid_target' });
+  for (const delta of [0, 1.5, '2', 1000000]) await assert.rejects(scroll(delta), { code: 'invalid_params' });
+  await assert.rejects(scroll(1, { col: -1 }), { code: 'invalid_params' });
+  assert.deepEqual(calls.filter(cmd => cmd !== 'session current snapshot'), [
+    `terminal ${T1} mouse wheel --row 12 --column 40 --delta-rows -3`,
+    `terminal ${T1} mouse wheel --row 12 --column 40 --delta-rows 2`,
+  ]);
+});
+
+test('a program wheel step brings an idle subscription back to full-speed polling', async (t) => {
+  const relay = new RelaySession({ dispatch: async () => ({}) }, {}, () => {}, () => {}, () => {});
+  t.after(() => relay.dispose());
+  const sub = { idle: 10, skip: 3 };
+  relay.subscriptions.set(T1, sub);
+  await relay.dispatch('terminal.scroll', { surface_id: T1, delta_lines: 1, row: 10, col: 40 });
+  assert.deepEqual(sub, { idle: 0, skip: 0 });
+});
+
 test('phone viewport resize claims attach --cols/--rows and auto-releases when the phone session disconnects', async (t) => {
   const root = await tempDir(t);
   const socketPath = join(root, 'cmux.sock');

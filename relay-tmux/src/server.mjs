@@ -221,7 +221,7 @@ export class RelaySession {
     if (method === 'file.upload') return saveUpload(this.config.upload_directory ?? join(homedir(), 'Downloads', 'cmux-remote'), p);
     let result;
     try { result = await this.backend.dispatch(method, p); }
-    finally { if (method === 'surface.send_text' || method === 'surface.send_key') this.wake(p.surface_id); }
+    finally { if (method === 'surface.send_text' || method === 'surface.send_key' || method === 'terminal.scroll') this.wake(p.surface_id); }
     if (/^(workspace|surface)\.(create|close|rename)$/.test(method)) this.notify({ category: method.split('.')[0], name: `${method}d`, workspace_id: p.workspace_id });
     return result;
   }

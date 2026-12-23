@@ -326,8 +326,8 @@ export class HubSession extends RelaySession {
       }
       catch (error) { if (error instanceof RpcError) throw error; throw new RpcError('conversation_unavailable', '对话记录暂时不可用，请稍后重试'); }
     }
-    if (['terminal.replay', 'terminal.scroll', 'terminal.paste'].includes(method) && source.config.type !== 'cmux') throw new RpcError('method_not_found', '这个终端来源不支持此操作');
-    if (['surface.action', 'surface.snapshot'].includes(method) && !['cmux', 'cmux-tui'].includes(source.config.type)) throw new RpcError('method_not_found', '这个终端来源不支持此操作');
+    if (method === 'terminal.paste' && source.config.type !== 'cmux') throw new RpcError('method_not_found', '这个终端来源不支持此操作');
+    if (['terminal.replay', 'terminal.scroll', 'surface.action', 'surface.snapshot'].includes(method) && !['cmux', 'cmux-tui'].includes(source.config.type)) throw new RpcError('method_not_found', '这个终端来源不支持此操作');
     if (method === 'terminal.viewport') {
       if (!['cmux', ...TERMINAL_TYPES].includes(source.config.type)) throw new RpcError('method_not_found', '这个终端来源不支持此操作');
       if (!params.workspace_id || !params.surface_id) throw new RpcError('invalid_target', '请选择当前终端');
@@ -368,8 +368,8 @@ export class HubSession extends RelaySession {
     }
     if (params.window_id === 'default') delete params.window_id;
     if (method === 'surface.unsubscribe') this.savedSubscriptions.get(id)?.delete(params.surface_id);
-    if (method === 'terminal.replay' && params.fields !== undefined) {
-      // The grid itself is tens of kilobytes; how the terminal scrolls is a few fields of it.
+    if (method === 'terminal.replay' && source.config.type === 'cmux' && params.fields !== undefined) {
+      // Classic cmux returns the full grid. cmux 2 handles the mode request directly.
       const { fields, ...request } = params;
       const full = await this.client(id).call(method, request);
       return scopeResult(id, fields === 'mode' ? replayMode(full) : full);

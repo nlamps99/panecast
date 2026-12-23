@@ -23,6 +23,8 @@ const ID = {
 const SESSION = /^[\w.-]{1,64}$/;
 const MUX_SESSION = /^[0-9a-fA-F-]{8,128}$/;
 const MAX_CAPTURE_LINES = 10_000;
+// A bounded cmux 2 VT replay can be nearly 15 MiB before base64 encoding.
+const MAX_STATE_JSON_BYTES = 21 * 1024 * 1024;
 const GROUPS_CACHE_TTL_MS = 1500;
 const CHATS_CACHE_TTL_MS = 3000;
 const GRAPHICS_IDLE_TTL_MS = 30_000;
@@ -362,6 +364,29 @@ export function cmuxKey(value) {
   throw new RpcError('invalid_key', 'cmux 不支持这个组合键');
 }
 
+/** cmux 2's state is a self-contained VT replay. Only expose the DEC modes
+ * needed to choose between shell scrollback and a full-screen program. */
+function scrollMode(state) {
+  const { cols: columns, rows, state_base64: encoded } = state ?? {};
+  if (!Number.isInteger(columns) || columns < 1 || !Number.isInteger(rows) || rows < 1 || !encoded || typeof encoded !== 'string') {
+    throw new RpcError('backend_error', '无法读取终端滚动模式');
+  }
+  const vt = Buffer.from(encoded, 'base64').toString('latin1');
+  let alternate = false;
+  const mouse = new Set();
+  for (const [, params, op] of vt.matchAll(/\x1b\[\?([0-9;]+)([hl])/g)) {
+    for (const code of params.split(';').map(Number)) {
+      if (code === 47 || code === 1047 || code === 1049) alternate = op === 'h';
+      if (code === 1000 || code === 1002 || code === 1003) {
+        if (op === 'h') mouse.add(code);
+        else mouse.delete(code);
+      }
+    }
+  }
+  const modes = [...mouse].map(code => ({ ansi: false, code, on: true }));
+  return { columns, rows, active_screen: alternate ? 'alternate' : 'primary', modes };
+}
+
 export class CmuxTuiBackend {
   constructor({
     binary,
@@ -413,10 +438,10 @@ export class CmuxTuiBackend {
     throw new RpcError('backend_error', errObj?.message ?? (stderr.trim() || 'cmux 命令失败'));
   }
 
-  async cli(args, input) {
+  async cli(args, input, limit) {
     const { code, stdout, stderr } = this.childEnv
-      ? await this.execute(this.binary, ['--session', this.session, ...args, '--json'], input, undefined, { env: this.childEnv })
-      : await this.execute(this.binary, ['--session', this.session, ...args, '--json'], input);
+      ? await this.execute(this.binary, ['--session', this.session, ...args, '--json'], input, limit, { env: this.childEnv })
+      : await this.execute(this.binary, ['--session', this.session, ...args, '--json'], input, limit);
     return this.parseCliOutcome(code, stdout, stderr);
   }
 
@@ -1496,6 +1521,27 @@ export class CmuxTuiBackend {
         await this.cli(['terminal', p.surface_id, 'write'], p.text); return {};
       }
       case 'surface.read_text': return { text: (await this.capture(p, p.lines)).rows.join('\n') };
+      case 'terminal.replay':
+      case 'terminal.scroll': {
+        const id = this.terminal(p.surface_id);
+        if (!(Number(this.cmuxVersion) >= 2) || !id.startsWith('term_') || (method === 'terminal.replay' && p.fields !== 'mode')) {
+          throw new RpcError('method_not_found', '这个终端来源不支持此操作');
+        }
+        if (method === 'terminal.replay') {
+          await this.surface(p);
+          const grid = scrollMode(await this.cli(['terminal', id, 'state', 'read'], undefined, MAX_STATE_JSON_BYTES));
+          return { workspace_id: p.workspace_id, surface_id: id, columns: grid.columns, rows: grid.rows, render_grid: grid };
+        }
+        const { delta_lines: delta, row, col } = p;
+        if (!Number.isInteger(delta) || !delta || Math.abs(delta) > 120
+          || ![row, col].every(n => Number.isInteger(n) && n >= 0 && n <= 65535)) {
+          throw new RpcError('invalid_params', '滚动距离或位置无效');
+        }
+        await this.surface(p);
+        // Panecast uses positive travel for older output. cmux uses negative wheel rows for up.
+        await this.cli(['terminal', id, 'mouse', 'wheel', '--row', String(row), '--column', String(col), '--delta-rows', String(-delta)]);
+        return {};
+      }
       case 'terminal.viewport': return this.viewport(p);
       case 'notification.list': return this.notifications();
       case 'window.screenshot':
