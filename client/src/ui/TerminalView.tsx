@@ -1320,6 +1320,8 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
   // Phones: ↑↓ float at the right edge, away from a program's bottom-left
   // mode line; dragging the terminal does the same.
   const programButtons = applicationScroll?.record === false && !readOnly;
+  // Scrollback that ended early, on a terminal whose session record holds more.
+  const recordInstead = browse && recordAfterScrollback(state) ? browse : null;
   const status = <>
     {state.restoringReading || state.readingNotice ? <Text style={[styles.readingNotice, floating && styles.floatingNotice]}>{state.restoringReading ? '正在恢复上次阅读的位置…' : state.readingNotice}</Text> : null}
     {applicationScroll?.record === false && !floating ? <View testID="terminal-application-scroll" style={styles.historyStatus}>
@@ -1342,6 +1344,10 @@ export function TerminalView({ session, state, fontSize, onFontSizeChange, place
       {browse && !browse.exhausted ? <Pressable testID="terminal-history-load" disabled={browse.loading || state.restoringReading}
         style={styles.historyLoad} hitSlop={LOAD_SLOP} onPress={() => void session.loadOlder({ retry: Boolean(browse.error) })} accessibilityRole="button">
         <Text style={styles.historyLoadText}>{browse.restartRequired ? '重新加载' : '加载更早'}</Text>
+      </Pressable> : null}
+      {recordInstead ? <Pressable testID="terminal-history-record" disabled={recordInstead.loading || state.restoringReading}
+        style={styles.historyLoad} hitSlop={LOAD_SLOP} onPress={() => void session.browseRecord()} accessibilityRole="button" accessibilityLabel="查看这个终端的完整会话记录">
+        <Text style={styles.historyLoadText}>会话记录</Text>
       </Pressable> : null}
     </View> : null}
     {browse?.error ? <Pressable testID="terminal-history-retry" style={[styles.historyRetry, floating && styles.floatingNotice]} hitSlop={LOAD_SLOP} onPress={() => void session.loadOlder({ retry: true })} accessibilityRole="button">
@@ -1739,11 +1745,21 @@ function HistoryEdge({ state, session }: { state: TerminalState; session: Termin
       </Pressable>
     );
   } else if (browse.exhausted) {
-    content = <Text style={styles.edgeText}>— 已到本次可读取的最早输出 —</Text>;
+    content = recordAfterScrollback(state)
+      ? <Pressable testID="terminal-history-edge-record" style={styles.edgeButton} onPress={() => void session.browseRecord()} accessibilityRole="button">
+        <Text style={styles.edgeText}>— 终端只保留到这里 · 点按查看完整会话记录 —</Text>
+      </Pressable>
+      : <Text style={styles.edgeText}>— 已到本次可读取的最早输出 —</Text>;
   } else {
     content = <Pressable style={styles.edgeButton} onPress={() => void session.loadOlder()} accessibilityRole="button"><Text style={styles.edgeText}>继续上滑或点按加载更早的输出</Text></Pressable>;
   }
   return <View style={styles.edge}>{content}</View>;
+}
+
+/** An ordinary browse at the start of the terminal's scrollback, with a session record to read instead. */
+function recordAfterScrollback(state: TerminalState): boolean {
+  const browse = state.browse;
+  return Boolean(browse && browse.kind !== 'application' && browse.exhausted && !browse.loading && state.sessionRecord === true && !state.applicationScroll);
 }
 
 // Small history buttons keep their look; the slop brings each touch area to about 44 pt.

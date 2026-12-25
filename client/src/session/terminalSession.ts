@@ -81,6 +81,12 @@ export type TerminalState = {
    * known); without one, the wheel goes straight to the program.
    */
   applicationScroll?: { columns: number; rows: number; busy: boolean; error: string | null; record?: boolean | null } | null;
+  /**
+   * Whether the terminal has a session record with something in it
+   * (`terminal.conversation`): null until read. Scrollback that ends at the
+   * screen is read from the record instead (`browseRecord`).
+   */
+  sessionRecord?: boolean | null;
   /** The terminal's real column count on the computer, when the relay reports its grid. */
   terminalColumns?: number | null;
   fromCache?: boolean;
@@ -177,6 +183,8 @@ export class TerminalSession {
   /** The newest record page, read ahead so browsing shows history at once. */
   private recordHead: RecordPage | null = null;
   private recordHeadTask: Promise<RecordPage | null> | null = null;
+  /** When the record was last found missing or empty; not asked again for a while unless forced. */
+  private recordMissingAt = -Infinity;
   /** The record being browsed: merged items, the newest ones the live screen already shows, the next older page. */
   private record: { items: AgentItem[]; hidden: Set<string>; cursor: string | null; conversationId: string | null; generation: string; active: boolean; verified: boolean; expanded: Set<string> } | null = null;
   /** An unsubscribe + subscribe is in flight (resync or a live-lines change). Only one at a time. */
@@ -280,7 +288,7 @@ export class TerminalSession {
     this.selectionIntent++;
     const previous = this.state.target;
     if (sameTarget(previous, target)) return;
-    this.record = null; this.recordHead = null; this.recordHeadTask = null;
+    this.record = null; this.recordHead = null; this.recordHeadTask = null; this.recordMissingAt = -Infinity;
     // The screen being left was live until now; a later visit dates it from here.
     if (previous && this.state.subscription === 'live') this.options.screenCache?.touch(JSON.stringify([previous.workspaceId, previous.surfaceId]));
     if (previous && this.channel.isOpen) {
@@ -313,6 +321,7 @@ export class TerminalSession {
       restoringReading: this.pendingReading !== null,
       readingNotice: null,
       applicationScroll: null,
+      sessionRecord: null,
       terminalColumns: null,
     });
     if (target && !cached && this.options.screenCache) {
@@ -633,6 +642,9 @@ export class TerminalSession {
     }, 30_000).then(parseHistoryPage).then((page) => {
       if (generation === this.historyToken && !this.disposed) {
         this.preparedPage = page;
+        // Scrollback this short may be all a restored or cleared terminal kept:
+        // learn whether its session record holds more.
+        if (page.nextCursor === null) void this.prepareRecord();
         void this.fillPreparedHistory(target, page, generation);
       }
       return page;
@@ -690,16 +702,50 @@ export class TerminalSession {
   }
 
   /**
+   * Shows the session record above an ordinary browse's frozen screen, in
+   * place of scrollback that ends early: a terminal restored after its app
+   * restarted, a cleared one, or a full-screen program the gateway does not
+   * describe (older gateways with cmux 2, or a program without mouse
+   * reporting). Resolves false when there is nothing to show or browsing moved on.
+   */
+  private async adoptRecord(token: number): Promise<boolean> {
+    const asked = Date.now();
+    const head = await this.prepareRecord();
+    const browse = this.state.browse;
+    if (!head?.items.length || token !== this.historyToken || this.disposed || !browse || browse.kind === 'application') return false;
+    this.record = null;
+    this.update({ browse: { kind: 'application', frozenRows: browse.frozenRows, olderRows: [],
+      ...(browse.frozenInlineImages?.length ? { frozenInlineImages: browse.frozenInlineImages } : {}),
+      cursor: null, started: false, exhausted: false, loading: false, error: null, liveChanged: browse.liveChanged } });
+    // A page read just now is current; one read ahead earlier is confirmed by the next load.
+    this.showRecord(head, head.at >= asked);
+    return true;
+  }
+
+  /** "会话记录" at the old edge: the record instead of scrollback that ended early. */
+  async browseRecord(): Promise<void> {
+    const browse = this.state.browse;
+    if (!browse || browse.kind === 'application' || browse.loading || this.state.applicationScroll || !this.channel.isOpen || this.disposed) return;
+    const token = ++this.historyToken;
+    this.update({ browse: { ...browse, loading: true, error: null } });
+    if (await this.adoptRecord(token)) return;
+    const current = this.state.browse;
+    if (token === this.historyToken && current && current.kind !== 'application') this.update({ browse: { ...current, loading: false } });
+  }
+
+  /**
    * Reads the newest record page ahead of browsing. With a revision, an
    * unchanged record costs one small answer. Resolves null when there is no
    * record or the read failed.
    */
   prepareRecord(force = false): Promise<RecordPage | null> {
     const target = this.state.target, scroll = this.state.applicationScroll;
-    if (!target || !scroll || scroll.record === false || !this.channel.isOpen || this.disposed) return Promise.resolve(null);
+    if (!target || scroll?.record === false || !this.channel.isOpen || this.disposed) return Promise.resolve(null);
     if (this.recordHeadTask) return this.recordHeadTask;
     const previous = this.recordHead;
     if (!force && previous && Date.now() - previous.at < RECORD_FRESH_MS) return Promise.resolve(previous);
+    // A terminal found without a record is asked again after a while, or when forced.
+    if (!force && !previous && Date.now() - this.recordMissingAt < RECORD_FRESH_MS) return Promise.resolve(null);
     const read = (params: Record<string, unknown>) => this.channel.call('terminal.conversation', { workspace_id: target.workspaceId, surface_id: target.surfaceId, limit: RECORD_PAGE, ...params }, 15_000);
     const task: Promise<RecordPage | null> = read({ ...(previous?.revision ? { revision: previous.revision } : {}), ...(previous?.branch ? { branch: previous.branch } : {}) }).then(async (value) => {
       if (!sameTarget(target, this.state.target) || this.disposed) return null;
@@ -716,7 +762,7 @@ export class TerminalSession {
       }
       const page = unchanged ? { ...previous, active: fresh.active, at: fresh.at } : fresh;
       this.recordHead = page;
-      this.markRecord(true);
+      this.markRecord(true, page.items.length > 0);
       return page;
     }, (error: unknown) => {
       if (error instanceof RpcCallError && ['method_not_found', '-32601'].includes(error.code)) this.markRecord(false);
@@ -727,9 +773,11 @@ export class TerminalSession {
   }
 
   /** Without a record, history browsing ends and the wheel goes to the program. */
-  private markRecord(available: boolean): void {
+  private markRecord(available: boolean, readable = available): void {
     const scroll = this.state.applicationScroll;
     if (scroll && scroll.record !== available) this.update({ applicationScroll: { ...scroll, record: available } });
+    if ((this.state.sessionRecord ?? null) !== readable) this.update({ sessionRecord: readable });
+    this.recordMissingAt = readable ? -Infinity : Date.now();
     if (!available && this.state.browse?.kind === 'application') { this.record = null; this.update({ browse: null }); }
   }
 
@@ -1039,11 +1087,14 @@ export class TerminalSession {
       if (page && (!page.anchorRows || !alignHistory(browse.frozenRows, page.rows, page.anchorRows).matched)) page = null;
       if (!page) page = await readPage(first ? null : browse.cursor);
       else if (page.nextCursor) seen.add(page.nextCursor);
+      // Nothing older than the screen: the session record, when there is one, is this terminal's history.
+      if (first && !page.rows.length && page.nextCursor === null && await this.adoptRecord(token)) return;
       let olderRows: readonly string[] = page.rows;
       let collectedImages: ScreenInlineImage[] = page.inlineImages ?? [];
       let replacementAnchor: readonly string[] | null = null;
       let replacementAnchorImages: readonly ScreenInlineImage[] | undefined;
-      if (first && page.anchorRows !== null) {
+      // An empty last page has nothing to join to the screen, however much the screen moved since.
+      if (first && page.anchorRows !== null && (page.rows.length || page.nextCursor)) {
         const anchor = page.anchorRows;
         let collected = page.rows;
         let aligned = alignHistory(browse.frozenRows, collected, anchor);

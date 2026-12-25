@@ -362,6 +362,45 @@ it.each([true, false])('reads a full-screen program\'s history from its session 
   expect(scrolls()).toEqual([]);
 });
 
+// cmux 2 terminals restored after the app restarted keep no scrollback, nor do
+// full-screen programs on gateways that cannot report the screen mode.
+it('reads the session record when a terminal\'s scrollback ends at its screen', async () => {
+  mockWrap = false;
+  channel.rpc.mockImplementation(async (method, params) => {
+    if (method === 'surface.history') return { rows: [], anchor_rows: channel.rows, next_cursor: null };
+    if (method === 'terminal.conversation') return params?.cursor === 'older' ? recordPage(0, 80, null) : recordPage(80, 160, 'older');
+    return {};
+  });
+  await mount(recordScreen(150, 160));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  await act(async () => { callback('terminal-output-list', 'onScroll', scroll(100)); await new Promise((resolve) => setTimeout(resolve, 0)); });
+  const browse = session.getState().browse!;
+  expect(browse.kind).toBe('application');
+  expect(plainRows(browse.olderRows).filter(Boolean).at(-1)).toBe('⏺ reply number 149 with some words');
+  expect(container.querySelector('[data-testid="terminal-history-status"]')?.textContent).toContain('已读取会话记录');
+  expect(container.textContent).not.toContain('未提供更早历史');
+  expect(scrolls()).toEqual([]);
+});
+
+it('offers the session record where a short scrollback ends', async () => {
+  mockWrap = false;
+  channel.rpc.mockImplementation(async (method) => {
+    if (method === 'surface.history') return { rows: ['$ make', 'built'], anchor_rows: channel.rows, next_cursor: null };
+    if (method === 'terminal.conversation') return recordPage(0, 160, null);
+    return {};
+  });
+  await mount(recordScreen(150, 160));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  await act(async () => { callback('terminal-output-list', 'onScroll', scroll(100)); await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(session.getState().browse).toMatchObject({ olderRows: ['$ make', 'built'], exhausted: true });
+  expect(container.textContent).toContain('点按查看完整会话记录');
+  await act(async () => { callback('terminal-history-record', 'onPress', undefined); await new Promise((resolve) => setTimeout(resolve, 0)); });
+  const browse = session.getState().browse!;
+  expect(browse.kind).toBe('application');
+  expect(plainRows(browse.olderRows).filter(Boolean)).toHaveLength(150);
+  expect(container.textContent).not.toContain('点按查看完整会话记录');
+});
+
 it('expands a shortened tool output when its "点按展开" line is tapped', async () => {
   const tool = { id: 'tool', type: 'toolExecution', tool: 'Bash', command: 'ls', aggregatedOutput: Array.from({ length: 20 }, (_, i) => `file ${i}`).join('\n'), sequence: 120 };
   channel.rpc.mockImplementation(async (method) => {
