@@ -1,8 +1,12 @@
-# Panecast 在 DR2 管理后台的入口
+# DR2 管理后台的中文界面和 Panecast 入口
 
 有 DR2 项目访问权限的管理员打开 `/projects` 后，可以从左栏或项目卡片进入用户管理。
 窄屏下入口移到顶部。项目仍保留原名，搜索 Panecast、cmux DR2 或原名均可找到。
-进入项目后，侧栏里显示「用户管理 · Users」，小屏幕可以点「菜单」展开侧栏。
+进入项目后，侧栏里显示「用户管理」，小屏幕可以点「菜单」展开侧栏。
+
+`zh.js` 在浏览器本地翻译登录页、项目列表、概览、用户管理和设置等常用界面。
+它按固定词表匹配已渲染的界面文案，不向第三方发送内容，不修改输入框的值、用户数据或配置。
+用户表格只对时间、验证状态和登录方式列启用翻译。上游新文案需补入词表。
 
 项目卡片和概览复用 Hexclave 登录会话的 `internal/metrics/user-counts`。
 默认注册人数为总人数减去匿名人数，概览保留原有的匿名用户筛选。
@@ -15,7 +19,7 @@
 `CMUX_ACCOUNT_PROJECT_ID` 使用对应 broker 的公开项目 UUID。构建无需口令或服务端密钥。
 
 ```sh
-bun test counts.test.js
+node --test counts.test.js
 work=$(mktemp -d)
 mkdir "$work/input"
 for file in 327j6t4-o_wpr.js 26bqt_2xkn11_.js 1ai-srx1at8pm.js
@@ -33,11 +37,12 @@ cat "$work/site/map.json"
 ## 部署与回滚
 
 1. 备份 `/opt/cmux-cloud-test/nginx-locations.conf` 和已有的定制配置。
-   把 `map.json` 中列出的三个新 JS 和生成的 `locations.conf` 放入
+   把 `map.json` 中列出的四个版本化 JS、`profile-zh.conf` 和 `locations.conf` 放入
    `/opt/cmux-cloud-test/panecast-dashboard/`。保留旧版本的 JS 和对应的静态资源规则，供已打开的页面使用。
 2. 在 `nginx-locations.conf` 中保留原有的防沉迷配置和匿名注册限制，另引用一次
    `include /opt/cmux-cloud-test/panecast-dashboard/locations.conf;`。
-   用户详情已有的正则路由优先于新配置的项目路径前缀。执行 `nginx -t && systemctl reload nginx`。
+   用户详情的正则路由优先于新的项目路径前缀，需同步使用[用户详情页配置](../README.md)，其中包含 `profile-*.conf` 的引用。
+   执行 `nginx -t && systemctl reload nginx`。
 3. 登录后在宽屏和窄屏验证项目入口、菜单和概览。对照 Users 列表核对人数，
    从列表进入用户详情，确认「Panecast 防沉迷」仍可见。验证登录页和其他项目未加载定制的导航脚本。
 4. 如需回滚，恢复备份的 Nginx 配置并重新执行检查和加载命令。无需重启账号服务或变更数据库。

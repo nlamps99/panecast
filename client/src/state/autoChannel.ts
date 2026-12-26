@@ -1,6 +1,6 @@
 import type { NetworkState } from 'expo-network';
 
-import { RpcCallError, type ConnectionStatus } from '../protocol/connection';
+import { accessNotice, RpcCallError, type ConnectionStatus } from '../protocol/connection';
 import type { PushFrame } from '../protocol/frames';
 import type { TransportPreference } from './computers';
 
@@ -176,6 +176,10 @@ export class AutoChannel {
     return this.currentStatus.state === 'open' && this.active !== null && this.active.connection.isOpen;
   }
 
+  get accessMessage(): string | null {
+    return accessNotice(this.currentStatus);
+  }
+
   get transport(): ActiveTransport {
     return this.currentTransport;
   }
@@ -196,6 +200,8 @@ export class AutoChannel {
   }
 
   call<T = unknown>(method: string, params: Record<string, unknown> = {}, timeoutMs?: number): Promise<T> {
+    const pause = this.accessMessage;
+    if (pause) return Promise.reject(new RpcCallError('panecast_access_hours', pause));
     const active = this.active;
     if (!active || !this.isOpen) return Promise.reject(new RpcCallError('not_connected', '还没有连上电脑'));
     return active.connection.call<T>(method, params, timeoutMs);

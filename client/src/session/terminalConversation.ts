@@ -213,6 +213,8 @@ export class TerminalConversationStore {
     }
   }
   async send(text: string, { cmuxChat = false } = {}): Promise<SendReceipt> {
+    const pause = this.channel.accessMessage;
+    if (pause) return { status: 'not_sent', message: pause + '未发送，草稿已保留。' };
     const target = this.state.target, current = this.terminal.getState().target;
     if (!text.trim()) return { status: 'not_sent', message: '请输入消息' };
     if (!cmuxChat && /[\r\n]/.test(text) && this.state.inputMethod !== 'terminal.paste') {

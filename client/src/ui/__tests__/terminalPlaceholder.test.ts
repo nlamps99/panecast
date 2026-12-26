@@ -3,6 +3,13 @@ import { bannerAction, clockTime, staleScreenNotice, terminalPlaceholder } from 
 const open = { state: 'open' } as const;
 const base = { status: open, hasTarget: true, subscription: 'live' as const, subscriptionError: null, targetError: null };
 
+it('shows the scheduled pause with and without a cached screen', () => {
+  const status = { state: 'waiting', attempt: 1, retryAt: 0, reason: 'access_hours' } as const;
+  expect(terminalPlaceholder({ ...base, status }).text).toContain('休息时段');
+  expect(bannerAction({ ...base, status })).toBeNull();
+  expect(staleScreenNotice({ status, hasScreen: true, screenAt: null })?.text).toContain('休息时段');
+});
+
 it('keeps the loading messages while things are on their way', () => {
   expect(terminalPlaceholder({ ...base, status: { state: 'connecting', attempt: 0 } })).toEqual({ text: '正在连接电脑…', action: null, label: null });
   expect(terminalPlaceholder({ ...base, hasTarget: false }).text).toBe('正在查找终端…');

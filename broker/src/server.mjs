@@ -6,6 +6,7 @@ import { pathToFileURL } from "node:url";
 import { WebSocket, WebSocketServer } from "ws";
 import { AccountStore } from "./accounts.mjs";
 import { CloudIdentity } from "./cloud-identity.mjs";
+import { AccessHours, refuseDuringBreak } from "./access-hours.mjs";
 import { accountRoute } from "./account-routes.mjs";
 import { GuestStore } from "./guests.mjs";
 import { fileLinksFromEnvironment, issueTransfer, validSha256 } from "./file-links.mjs";
@@ -74,6 +75,7 @@ function rejectUpgrade(socket, status, reason) {
     400: "Bad Request",
     401: "Unauthorized",
     404: "Not Found",
+    423: "Locked",
     500: "Internal Server Error",
     503: "Service Unavailable",
   };
@@ -349,6 +351,7 @@ export async function createBrokerServer(options) {
   await store.load();
   const accounts = new AccountStore(config.accountFile ?? resolve(dirname(config.dataFile), 'accounts.json'), { cloud: config.cloudIdentity ?? null });
   await accounts.load();
+  const hours = accounts.cloud && new AccessHours(accounts.cloud, { logger, now: config.now });
   const guests = new GuestStore(config.guestFile ?? resolve(dirname(config.dataFile), "guests.json"));
   await guests.load();
   const enrollment = {
@@ -370,6 +373,7 @@ export async function createBrokerServer(options) {
   const totalPairingLimiter = new SlidingWindowRateLimiter(config.totalPairingLimit ?? 30, 60_000);
   const relayConnections = new Map();
   const phoneSessions = new Map();
+  const noticeSockets = new Map();
   const pushRequests = new Map();
   const pushLimiter = new SlidingWindowRateLimiter(12, 60_000);
   const guestLimiter = new SlidingWindowRateLimiter(config.guestLimit ?? 60, 60_000);
@@ -386,6 +390,11 @@ export async function createBrokerServer(options) {
       if (session.relayId === relayId && !allowed.has(session.deviceId)) {
         closePhoneSession(sessionId);
         session.socket.close(4003, "device authorization revoked");
+      }
+    }
+    for (const [socket, viewer] of noticeSockets) {
+      if (viewer.relayId === relayId && !allowed.has(viewer.deviceId)) {
+        socket.close(4003, "device authorization revoked");
       }
     }
     sendToRelay(relayId, { type: "push.sync", session_id: "push-sync", text: JSON.stringify(deviceIds) });
@@ -496,6 +505,9 @@ export async function createBrokerServer(options) {
           relay_scoped_health: true,
           accounts: true,
           shared_accounts: Boolean(accounts.cloud),
+          account_access_hours: Boolean(hours),
+          account_access_notices: Boolean(hours),
+          account_custom_reminders: Boolean(hours),
           relay_enrollment: enrollment.enabled,
           window_sharing: true,
           share_tasks: true,
@@ -657,6 +669,55 @@ export async function createBrokerServer(options) {
     }
   }
 
+  // Stop only the viewer. Keep the relay, terminal processes and account login alive.
+  function allowSession(sessionId, session, data) {
+    if (!session.cloudId) return true;
+    const status = hours.status(session.cloudId);
+    if (status === 'allowed') return true;
+    closePhoneSession(sessionId);
+    if (status === 'blocked') {
+      const notice = hours.notice(session.cloudId);
+      refuseDuringBreak(session.socket, data, notice);
+      session.socket.close(4423, notice
+        ? `panecast_access_hours ${notice.end} ${notice.time_zone}` : 'panecast_access_hours');
+    } else session.socket.close(1013, 'account_hours_unavailable');
+    return false;
+  }
+
+  // The HTTP upgrade error body is unavailable to the native WebSocket API.
+  // Authenticated Panecast apps can instead read the restriction on a separate
+  // connection. No relay handle, session ID or terminal access is granted.
+  function serveNotice(socket, device, relayId) {
+    const cloudId = device.cloud_id;
+    const viewer = { cloudId, relayId, deviceId: device.device_id };
+    noticeSockets.set(socket, viewer);
+    socket.isAlive = true;
+    socket.on('pong', () => { socket.isAlive = true; });
+    socket.on('close', () => noticeSockets.delete(socket));
+    socket.on('error', () => socket.terminate());
+    socket.on('message', (data, binary) => {
+      if (binary) return socket.close(1003, 'text messages required');
+      const notice = updateNotice(socket, viewer);
+      if (notice) refuseDuringBreak(socket, data, notice);
+    });
+    updateNotice(socket, viewer);
+  }
+
+  function updateNotice(socket, viewer) {
+    if (socket.readyState !== WebSocket.OPEN) return;
+    const notice = hours.notice(viewer.cloudId);
+    if (!notice) {
+      // Always reauthenticate via a fresh upgrade. Never promote this socket.
+      socket.close(1000, 'recheck account access');
+      return;
+    }
+    if (viewer.message !== notice.message) {
+      viewer.message = notice.message;
+      socket.send(JSON.stringify({ type: 'event', category: 'account', name: 'account.access_hours', payload: notice }));
+    }
+    return notice;
+  }
+
   function disconnectRelayPhones(relayId, reason) {
     for (const [sessionId, session] of phoneSessions) {
       if (session.relayId !== relayId) continue;
@@ -737,7 +798,7 @@ export async function createBrokerServer(options) {
         return;
       }
       if (typeof envelope.text !== "string") return socket.close(1008, "missing text");
-      if (session.socket.readyState === WebSocket.OPEN) session.socket.send(envelope.text);
+      if (session.socket.readyState === WebSocket.OPEN && allowSession(envelope.session_id, session)) session.socket.send(envelope.text);
     });
     socket.on("close", () => {
       rejectRelayPushes(socket);
@@ -759,6 +820,7 @@ export async function createBrokerServer(options) {
       relayId: context.relayId,
       relay,
       deviceId: context.device.device_id,
+      cloudId: context.device.cloud_id,
     });
     socket.isAlive = true;
     socket.on("pong", () => {
@@ -772,7 +834,8 @@ export async function createBrokerServer(options) {
       ...(context.device.guest ? { guest: { share_id: context.device.share_id } } : {}),
     });
     socket.on("message", (data, isBinary) => {
-      if (!phoneSessions.has(sessionId)) return;
+      const session = phoneSessions.get(sessionId);
+      if (!session || !allowSession(sessionId, session, isBinary ? undefined : data)) return;
       if (relayConnections.get(context.relayId) !== relay) {
         closePhoneSession(sessionId, false);
         socket.close(1013, "relay connection changed; reconnect required");
@@ -822,6 +885,22 @@ export async function createBrokerServer(options) {
         rejectUpgrade(socket, 401, "invalid device credentials");
         return;
       }
+      if (device.cloud_id) {
+        await hours.refresh(device.cloud_id);
+        if (socket.destroyed) return;
+        // Logout/unbind can race the first request to the account service.
+        if (accounts.authenticateDevice(bearerToken(request), relayId)?.cloud_id !== device.cloud_id) {
+          return rejectUpgrade(socket, 401, "invalid device credentials");
+        }
+        const status = hours.status(device.cloud_id);
+        if (status === 'blocked') {
+          if (request.headers['sec-websocket-protocol'] !== 'cmuxremote.v1') {
+            return rejectUpgrade(socket, 423, 'panecast_access_hours');
+          }
+          return phoneWSS.handleUpgrade(request, socket, head, ws => serveNotice(ws, device, relayId));
+        }
+        if (status === 'unavailable') return rejectUpgrade(socket, 503, 'account_hours_unavailable');
+      }
       if (relayConnections.get(relayId)?.readyState !== WebSocket.OPEN) {
         rejectUpgrade(socket, 503, "Mac relay offline");
         return;
@@ -862,6 +941,21 @@ export async function createBrokerServer(options) {
   const pushSync = setInterval(() => { for (const id of relayConnections.keys()) void syncPushDevices(id).catch(() => {}); }, config.pushSyncMs ?? 15_000);
   pushSync.unref();
 
+  // The two frame paths above enforce the boundary even between ticks. Sweep
+  // idle sockets too, and poll Hexclave only for accounts with active viewers.
+  const hoursTimer = hours && setInterval(() => {
+    const active = new Set();
+    for (const [id, session] of phoneSessions) {
+      if (session.cloudId && allowSession(id, session)) active.add(session.cloudId);
+    }
+    for (const [socket, viewer] of noticeSockets) {
+      if (updateNotice(socket, viewer)) active.add(viewer.cloudId);
+    }
+    for (const id of active) void hours.refresh(id);
+    hours.prune();
+  }, config.hoursTickMs ?? 1_000);
+  hoursTimer?.unref();
+
   return {
     server,
     async listen() {
@@ -877,6 +971,7 @@ export async function createBrokerServer(options) {
     async close() {
       clearInterval(heartbeat);
       clearInterval(pushSync);
+      clearInterval(hoursTimer);
       for (const pending of pushRequests.values()) {
         clearTimeout(pending.timer);
         pending.reject(Object.assign(new Error("broker_stopped"), { statusCode: 503 }));

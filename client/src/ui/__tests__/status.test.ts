@@ -3,7 +3,14 @@ jest.mock('../theme', () => ({ colors: {} }));
 import type { ConnectionStatus } from '../../protocol/connection';
 import { connectionAction, isGuest, isLocalOutage, offlineNotice, statusBanner, statusLabel } from '../status';
 
-const waiting = (reason: 'relay_offline' | 'network' | 'closed_by_server'): ConnectionStatus => ({ state: 'waiting', attempt: 1, retryAt: 0, reason });
+const waiting = (reason: 'relay_offline' | 'network' | 'closed_by_server' | 'access_hours'): ConnectionStatus => ({ state: 'waiting', attempt: 1, retryAt: 0, reason });
+
+it('explains a scheduled pause without reporting a network or pairing failure', () => {
+  const state = waiting('access_hours');
+  expect(statusLabel(state)).toBe('休息时段');
+  expect(statusBanner(state)).toContain('自动重新连接');
+  expect(offlineNotice(state, true)).toBeNull();
+});
 
 it('tells a guest to ask for a new share key instead of re-pairing', () => {
   expect(statusBanner({ state: 'auth_failed' }, true)).toContain('新的密钥');

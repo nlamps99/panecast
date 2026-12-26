@@ -70,13 +70,21 @@ await adapt('1ai-srx1at8pm.js', 'f179945b09b0f111b2dd90e7097b7062583b0030dbc6f37
   change(logo, logo + `,n===${target}&&(0,u.jsx)("a",{href:"/projects/${project}/users","data-panecast":"header-users",className:"lg:hidden text-sm font-semibold whitespace-nowrap",style:{padding:"9px 6px"},children:"用户管理"})`);
 });
 
-const locations = Object.values(map).map(name => `location = /_next/static/chunks/${name} {
+const language = (await read('zh.js')) + '\n';
+new Script(language);
+const localeFile = 'pc' + digest(language).slice(0, 11) + '.js';
+await writeFile(join(out, localeFile), language);
+const translate = `    sub_filter '</head>' '<script defer src="/_next/static/chunks/${localeFile}"></script></head>';`;
+const locations = [...Object.values(map), localeFile].map(name => `location = /_next/static/chunks/${name} {
     alias /opt/cmux-cloud-test/panecast-dashboard/${name};
     default_type application/javascript;
     add_header Cache-Control "public, max-age=31536000, immutable";
     add_header X-Content-Type-Options nosniff;
 }`).join('\n');
-function route(path, names) {
+function filters(names) {
+  return [translate, ...names.map(name => `    sub_filter 'static/chunks/${name}' 'static/chunks/${map[name]}';`)].join('\n');
+}
+function route(path, names = []) {
   return `location ${path} {
     proxy_pass http://127.0.0.1:28101;
     proxy_http_version 1.1;
@@ -89,13 +97,16 @@ function route(path, names) {
     proxy_read_timeout 60s;
     sub_filter_types text/x-component;
     sub_filter_once off;
-${names.map(name=>`    sub_filter 'static/chunks/${name}' 'static/chunks/${map[name]}';`).join('\n')}
+${filters(names)}
 }`;
 }
 // The existing regex for individual user profiles takes priority over this prefix.
 const [list, overview, shell] = Object.keys(map);
 await writeFile(join(out,'locations.conf'), [
   locations, route('= /projects',[list]), route('= /projects/' + project,[overview,shell]),
-  route('/projects/' + project + '/', [shell]), ''
+  route('/projects/' + project + '/', [shell]), route('/projects/'), route('/handler/'),
+  route('/account-settings'), route('/team-settings'), ''
 ].join('\n'));
+await writeFile(join(out, 'profile-zh.conf'), filters([shell]) + '\n');
+map['zh.js'] = localeFile;
 await writeFile(join(out,'map.json'), JSON.stringify(map,null,2) + '\n');

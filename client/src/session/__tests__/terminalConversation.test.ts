@@ -5,6 +5,7 @@ import { ECHO_EXPIRY_MS, ECHO_WAIT_MS, mergeTerminalItems, settleSubmissions, Te
 import { terminalPrompt } from '../terminalPrompt';
 
 class Channel implements RpcChannel {
+  accessMessage?: string;
   isOpen = true;
   snapshot: Record<string, unknown> = { available: true, conversation_id: 'one', generation: 'epoch', revision: 'r1', items: [], next_cursor: 'older', head_sequence: 100 };
   handler: ((params: Record<string, unknown>) => Promise<unknown>) | null = null;
@@ -24,6 +25,17 @@ const message = (id: string, sequence: number, text: string) => ({ id, sequence,
 let channel: Channel, terminal: TerminalSession, store: TerminalConversationStore;
 beforeEach(async () => { channel = new Channel(); terminal = new TerminalSession(channel); terminal.setTarget(target); store = new TerminalConversationStore(channel, terminal); store.start(); await store.refresh(); });
 afterEach(() => { store.dispose(); terminal.dispose(); });
+
+it('keeps restricted chat and terminal drafts local and shows the recovery time', async () => {
+  channel.isOpen = false;
+  channel.accessMessage = '防沉迷提醒：北京时间 06:00 恢复。';
+  channel.calls.length = 0;
+  for (const result of [await store.send('hi'), await store.send('a\nb', { cmuxChat: true }), await terminal.submitLine('hi')]) {
+    expect(result.status).toBe('not_sent');
+    expect(result.message).toMatch(/防沉迷.*北京时间 06:00.*草稿已保留/);
+  }
+  expect(channel.calls).toEqual([]);
+});
 
 it('sends exact Chinese text and Enter through the selected terminal, then reconciles its real transcript echo', async () => {
   expect((await store.send('请检查这个项目，保留中文')).status).toBe('sent');

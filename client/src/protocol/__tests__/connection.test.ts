@@ -170,6 +170,47 @@ describe('RelayConnection', () => {
     expect(sockets).toHaveLength(1);
   });
 
+  it('waits through access hours and reuses the login after the schedule ends', () => {
+    const { connection, sockets, latest } = setup();
+    connection.start();
+    latest().open();
+    latest().serverClose(4423);
+    expect(connection.status).toMatchObject({ state: 'waiting', reason: 'access_hours' });
+    jest.advanceTimersByTime(29_999);
+    expect(sockets).toHaveLength(1);
+    jest.advanceTimersByTime(1);
+    latest().serverClose(1006, 'Received bad response code from server: 423.');
+    expect(connection.status).toMatchObject({ state: 'waiting', reason: 'access_hours' });
+    jest.advanceTimersByTime(30_000);
+    expect(latest().headers).toEqual(sockets[0].headers);
+    latest().open();
+    expect(connection.status.state).toBe('open');
+  });
+
+  it('keeps the notice channel separate from a usable terminal and honors time changes', async () => {
+    const { connection, latest } = setup();
+    connection.start();
+    latest().open();
+    const update = (end: string) => latest().receive({ type: 'event', category: 'account',
+      name: 'account.access_hours', payload: { time_zone: 'Asia/Shanghai', end, reminder: '早点休息' } });
+    update('not a time');
+    expect(connection.isOpen).toBe(true);
+    update('06:00');
+    expect(connection.isOpen).toBe(false);
+    expect(connection.status).toMatchObject({ reason: 'access_hours', accessUntil: '北京时间 06:00' });
+    update('06:30');
+    expect(connection.accessMessage).toMatch(/^早点休息\n防沉迷提醒：北京时间 06:30/);
+    await expect(connection.call('surface.send_text', { text: 'keep local' })).rejects.toThrow(/防沉迷.*北京时间 06:30/);
+    expect(latest().sent).toHaveLength(1);
+    latest().serverClose(1000);
+    jest.advanceTimersByTime(1000);
+    latest().open();
+    expect(connection.isOpen).toBe(true);
+    latest().serverClose(4423, 'panecast_access_hours 06:00 Asia/Shanghai');
+    expect(connection.status).toMatchObject({ reason: 'access_hours', accessUntil: '北京时间 06:00' });
+    connection.stop();
+  });
+
   it('keeps retrying while the Mac relay is offline', () => {
     const { connection, sockets, latest } = setup();
     connection.start();

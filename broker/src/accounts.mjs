@@ -258,7 +258,8 @@ export class AccountStore {
   authenticateDevice(token, relayId) {
     const session = this.session(token);
     if (!session || !this.data.computers.some((c) => c.account_id === session.account_id && c.relay_id === relayId)) return null;
-    return { device_id: deviceId(session, relayId), relay_id: relayId };
+    const cloudId = this.cloud && this.data.users.find((u) => u.id === session.account_id)?.cloud_id;
+    return { device_id: deviceId(session, relayId), relay_id: relayId, ...(cloudId ? { cloud_id: cloudId } : {}) };
   }
   deviceIds(relayId) {
     const owners = new Set(this.data.computers.filter((c) => c.relay_id === relayId).map((c) => c.account_id));

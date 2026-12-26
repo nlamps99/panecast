@@ -1,4 +1,4 @@
-import type { ConnectionStatus } from '../protocol/connection';
+import { accessNotice, type ConnectionStatus } from '../protocol/connection';
 import { desktopBridge } from '../platform/desktop';
 import type { Machine } from '../state/appStore';
 import { colors } from './theme';
@@ -35,6 +35,7 @@ export function statusLabel(status: ConnectionStatus, guest = false): string {
       if (status.local && status.attempt > 0) return '重连本机网关…';
       return status.attempt > 0 ? '重连中…' : '连接中…';
     case 'waiting':
+      if (status.reason === 'access_hours') return '休息时段';
       if (status.local) return '本机网关未响应，正在重试';
       if (status.reason === 'relay_offline') return '电脑离线';
       return status.reason === 'network' ? '网络断开，稍后自动重试' : '已断开，稍后自动重试';
@@ -47,6 +48,9 @@ export function statusLabel(status: ConnectionStatus, guest = false): string {
 
 /** A banner for problems the user has to act on; null when there is nothing to say. */
 export function statusBanner(status: ConnectionStatus, guest = false, desktop = onDesktop()): string | null {
+  if (status.state === 'waiting' && status.reason === 'access_hours') {
+    return accessNotice(status);
+  }
   if (status.state === 'auth_failed') {
     if (guest) return '这把分享密钥已失效（可能被对方撤销了）。请向分享给你的人要一把新的密钥，再到「设置」里点「粘贴新的分享密钥」。';
     return desktop
@@ -70,7 +74,7 @@ export function statusBanner(status: ConnectionStatus, guest = false, desktop = 
  * could help. Null while connected, and for problems `statusBanner` covers.
  */
 export function offlineNotice(status: ConnectionStatus, waitedLong: boolean, desktop = onDesktop()): string | null {
-  if (status.state === 'waiting' && status.local) return null;
+  if (status.state === 'waiting' && (status.local || status.reason === 'access_hours')) return null;
   if (status.state === 'waiting' && status.reason !== 'relay_offline') {
     return status.reason === 'network'
       ? '连不上服务器，可能是网络断了。网络恢复后会自动重连，也可以现在重试。'

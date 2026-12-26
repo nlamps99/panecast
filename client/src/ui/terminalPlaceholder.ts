@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 
-import type { ConnectionStatus } from '../protocol/connection';
+import { accessNotice, type ConnectionStatus } from '../protocol/connection';
 import { desktopBridge } from '../platform/desktop';
 import type { SubscriptionState } from '../session/terminalSession';
 
@@ -36,6 +36,7 @@ export function terminalPlaceholder(input: {
     case 'connecting':
       return placeholder(status.state === 'connecting' && status.local ? '正在连接本机网关…' : '正在连接电脑…');
     case 'waiting':
+      if (status.reason === 'access_hours') return placeholder(accessNotice(status)!);
       if (status.local) return placeholder('本机的 Panecast 网关没有响应，正在自动重试', 'reconnect');
       return placeholder(status.reason === 'relay_offline' ? '电脑不在线，它上线后会自动连上' : '连不上电脑，稍后会自动重试', 'reconnect');
     case 'auth_failed':
@@ -61,7 +62,7 @@ export function bannerAction(input: {
   subscriptionError: string | null;
   targetError: string | null;
 }): PlaceholderAction | null {
-  if (input.status.state === 'waiting') return 'reconnect';
+  if (input.status.state === 'waiting') return input.status.reason === 'access_hours' ? null : 'reconnect';
   if (input.status.state !== 'open') return null;
   if (input.subscription === 'error' && !(input.subscriptionError && /正在重新连接/.test(input.subscriptionError))) return 'retryTerminal';
   if (input.targetError) return 'retryTarget';
@@ -108,6 +109,7 @@ export function staleScreenNotice(input: {
 }): { text: string; action: PlaceholderAction | null } | null {
   const { status } = input;
   if (!input.hasScreen || status.state === 'open' || status.state === 'auth_failed') return null;
+  if (status.state === 'waiting' && status.reason === 'access_hours') return { text: accessNotice(status) + '当前显示的是之前的画面。', action: null };
   const outage = status.state === 'waiting' && (status.local === true || status.reason === 'relay_offline');
   if (input.settled === false && !outage) return null;
   const when = input.screenAt ? clockTime(input.screenAt, input.now ?? Date.now()) : null;

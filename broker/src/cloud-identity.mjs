@@ -37,6 +37,15 @@ export class CloudIdentity {
 
   email(username) { return `${username}@${this.emailDomain}`; }
 
+  async accessHours(id) {
+    const { status, data } = await this.call('GET', `/api/v1/users/${encodeURIComponent(id)}`, { server: true });
+    if (status === 404 && data?.code === 'USER_NOT_FOUND') fail(404, 'account_not_found');
+    if (status !== 200 || data?.id !== id || !Object.hasOwn(data, 'server_metadata')) {
+      fail(503, 'account_hours_unavailable');
+    }
+    return data.server_metadata?.panecast_access_hours;
+  }
+
   async call(method, path, { body, server = false, accessToken } = {}) {
     // The account service rejects a JSON content type on requests without a body (DELETE).
     const headers = { ...(body === undefined ? {} : { 'content-type': 'application/json' }), 'x-stack-project-id': this.projectId,

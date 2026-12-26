@@ -23,6 +23,8 @@ export type SocketFactory = (url: string, protocols: string[], headers: Record<s
 export type CloseReason =
   /** Upgrade rejected with 401/403/404: the stored token is no longer valid. */
   | 'auth_failed'
+  /** Broker schedule. The login stays valid and the same token can reconnect. */
+  | 'access_hours'
   /** Broker answered 503 or closed with 1013: the Mac relay is not connected. */
   | 'relay_offline'
   | 'network'
@@ -37,8 +39,22 @@ export type ConnectionStatus =
    * `local` (set by `AutoChannel`): the computer is the one this desktop app
    * runs on, so what is not answering is its own gateway, not a remote Mac.
    */
-  | { state: 'waiting'; attempt: number; retryAt: number; reason: CloseReason; local?: boolean }
+  | { state: 'waiting'; attempt: number; retryAt: number; reason: CloseReason; local?: boolean; accessUntil?: string; reminder?: string }
   | { state: 'auth_failed' };
+
+function resumeTime(end: unknown, zone: unknown): string | undefined {
+  if (typeof end !== 'string' || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(end) ||
+      typeof zone !== 'string' || !/^[A-Za-z0-9_+./-]{1,80}$/.test(zone)) return;
+  return `${zone === 'Asia/Shanghai' ? '北京时间' : zone} ${end}`;
+}
+
+export function accessNotice(status?: ConnectionStatus): string | null {
+  if (status?.state !== 'waiting' || status.reason !== 'access_hours') return null;
+  const greeting = status.reminder ? status.reminder + '\n' : '';
+  return status.accessUntil
+    ? greeting + `防沉迷提醒：${status.accessUntil} 恢复远程访问。`
+    : '防沉迷提醒：现在是休息时段，结束后会自动重新连接。';
+}
 
 export class RpcCallError extends Error {
   constructor(
@@ -142,6 +158,10 @@ export class RelayConnection {
     return this.currentStatus.state === 'open';
   }
 
+  get accessMessage(): string | null {
+    return accessNotice(this.currentStatus);
+  }
+
   onStatus(listener: (status: ConnectionStatus) => void): () => void {
     this.statusListeners.add(listener);
     return () => this.statusListeners.delete(listener);
@@ -215,6 +235,8 @@ export class RelayConnection {
   }
 
   call<T = unknown>(method: string, params: Record<string, unknown> = {}, timeoutMs?: number): Promise<T> {
+    const pause = this.accessMessage;
+    if (pause) return Promise.reject(new RpcCallError('panecast_access_hours', pause));
     const socket = this.socket;
     if (!socket || !this.isOpen) {
       return Promise.reject(new RpcCallError('not_connected', '还没有连上电脑'));
@@ -314,7 +336,8 @@ export class RelayConnection {
         this.setStatus({ state: 'auth_failed' });
         return;
       }
-      if (this.running) this.scheduleRetry(reason);
+      const [name, end, zone] = (event.reason ?? '').split(' ');
+      if (this.running) this.scheduleRetry(reason, reason === 'access_hours' && name === 'panecast_access_hours' ? resumeTime(end, zone) : undefined);
       else this.setStatus({ state: 'idle' });
     };
   }
@@ -327,6 +350,19 @@ export class RelayConnection {
       return;
     }
     const frame = inbound.frame;
+    if (frame.type === 'event' && frame.category === 'account' && frame.name === 'account.access_hours') {
+      const payload = frame.payload as { end?: unknown; time_zone?: unknown; reminder?: unknown } | null;
+      const accessUntil = resumeTime(payload?.end, payload?.time_zone);
+      if (!accessUntil) return;
+      // The broker only holds this socket for notices. It closes the socket
+      // on release, so a fresh authenticated session can open automatically.
+      this.stopWatchdog();
+      const reminder = typeof payload?.reminder === 'string' && payload.reminder.length <= 48 ? payload.reminder.trim() : '';
+      const paused = { state: 'waiting', reason: 'access_hours', attempt: this.attempt, retryAt: 0, accessUntil, reminder } as const;
+      this.setStatus(paused);
+      this.failAllPending('panecast_access_hours', accessNotice(paused)!);
+      return;
+    }
     if (frame.type === 'ping') {
       try {
         socket.send(JSON.stringify({ type: 'pong', ts: frame.ts }));
@@ -358,10 +394,11 @@ export class RelayConnection {
     }
   }
 
-  private scheduleRetry(reason: CloseReason): void {
-    const delay = Math.min(this.opts.backoffBaseMs * 2 ** Math.min(this.attempt, 10), this.opts.backoffMaxMs);
+  private scheduleRetry(reason: CloseReason, accessUntil?: string): void {
+    const delay = reason === 'access_hours' ? 30_000
+      : Math.min(this.opts.backoffBaseMs * 2 ** Math.min(this.attempt, 10), this.opts.backoffMaxMs);
     this.attempt++;
-    this.setStatus({ state: 'waiting', attempt: this.attempt, retryAt: Date.now() + delay, reason });
+    this.setStatus({ state: 'waiting', attempt: this.attempt, retryAt: Date.now() + delay, reason, ...(accessUntil ? { accessUntil } : {}) });
     this.clearRetry();
     this.retryTimer = setTimeout(() => {
       this.retryTimer = null;
@@ -466,10 +503,12 @@ export function classifyClose(opened: boolean, code?: number, reason?: string): 
   // The broker can revoke an already connected phone without waiting for its
   // next HTTP upgrade. Stop immediately even when the platform omits reason.
   if (code === 4003) return 'auth_failed';
+  if (code === 4423) return 'access_hours';
   if (code === 1013) return 'relay_offline';
   if (!opened) {
     const status = httpStatusIn(reason ?? '');
     if (status !== null && AUTH_STATUSES.has(status)) return 'auth_failed';
+    if (status === 423) return 'access_hours';
     if (status === 503) return 'relay_offline';
     return 'network';
   }

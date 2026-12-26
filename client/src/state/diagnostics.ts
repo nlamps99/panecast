@@ -50,6 +50,7 @@ export async function diagnose(machine: Machine, fetchImpl: typeof fetch = servi
   const status = machine.channel.status;
   const authenticated: Diagnostic = { name: desktop ? '本机连接' : '手机连接', state: status.state === 'open' ? 'ok' : 'error', detail: status.state === 'open' ? '已通过身份验证并建立连接'
     : status.state === 'auth_failed' ? (desktop ? '配对已失效，请到「设置」里重新配对' : '配对已失效，请重新扫码')
+    : status.state === 'waiting' && status.reason === 'access_hours' ? '休息时段内暂停远程访问，结束后会自动重连'
     : local && local.state !== 'ok' ? '尚未连接；本机网关恢复后会自动连上' : '尚未连接；先解决上方网络或电脑离线问题' };
   let backend: Diagnostic = { name: '终端后端', state: 'warning', detail: '连接恢复后才能检查' };
   if (machine.channel.isOpen) {

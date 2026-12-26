@@ -5,6 +5,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { WebSocket } from 'ws';
 import { AccountStore } from '../src/accounts.mjs';
 import { CloudIdentity } from '../src/cloud-identity.mjs';
 import { createBrokerServer } from '../src/server.mjs';
@@ -58,6 +59,7 @@ async function fakeAccountService(t) {
     if (match && kind === 'server') {
       const entry = byId(decodeURIComponent(match[1]));
       if (!entry) return send(404, { code: 'USER_NOT_FOUND' });
+      if (request.method === 'GET') return send(200, { id: entry[1].id, server_metadata: entry[1].metadata ?? null });
       if (request.method === 'PATCH') {
         if (body.password !== undefined) entry[1].password = body.password;
         if (body.selected_team_id !== undefined) entry[1].selected_team_id = body.selected_team_id;
@@ -78,11 +80,11 @@ async function fakeAccountService(t) {
   };
 }
 
-async function broker(t, cloud, directory) {
+async function broker(t, cloud, directory, options = {}) {
   directory ??= await mkdtemp(join(tmpdir(), 'panecast-cloud-accounts-'));
   const server = await createBrokerServer({ host: '127.0.0.1', port: 0, dataFile: join(directory, 'devices.json'),
     relays: [{ relay_id: 'home', relay_token: 'home-tunnel', pairing_code: 'home-pair' }],
-    logger: { error() {} }, accountLimit: 100, cloudIdentity: cloud.identity() });
+    logger: { error() {} }, accountLimit: 100, cloudIdentity: cloud.identity(), ...options });
   const address = await server.listen(), base = `http://127.0.0.1:${address.port}`;
   t.after(async () => { await server.close(); await rm(directory, { recursive: true, force: true }); });
   const request = async (route, method = 'GET', body, token) => {
@@ -91,6 +93,14 @@ async function broker(t, cloud, directory) {
   };
   const accounts = async () => JSON.parse(await readFile(join(directory, 'accounts.json'), 'utf8'));
   return { base, request, accounts, directory };
+}
+
+async function relaySocket(base, relayId, relayToken) {
+  const socket = new WebSocket(`${base.replace('http', 'ws')}/v1/relay/ws?relay_id=${encodeURIComponent(relayId)}`, {
+    headers: { authorization: `Bearer ${relayToken}` },
+  });
+  await once(socket, 'open');
+  return socket;
 }
 
 test('a Panecast registration creates one shared account that signs in to both, keyed by username', async (t) => {
@@ -118,6 +128,7 @@ test('a Panecast registration creates one shared account that signs in to both, 
   assert.equal((await request('register', 'POST', { username: 'lesley', password, device_name: 'x' })).status, 409);
   const health = await (await fetch(`${base}/v1/health`)).json();
   assert.equal(health.shared_accounts, true);
+  assert.equal(health.account_access_hours, true);
   // The server key is used only for administration, never for sign-in.
   for (const call of cloud.calls) {
     if (call.url.startsWith('/api/v1/auth/')) { assert.equal(call.serverKey, undefined); assert.equal(call.kind, 'client'); }
@@ -209,4 +220,110 @@ test('shared account settings are read from the environment and validated', () =
     CMUX_ACCOUNT_PUBLISHABLE_KEY: PUBLISHABLE, CMUX_ACCOUNT_SERVER_KEY: SERVER, CMUX_ACCOUNT_EMAIL_DOMAIN: 'users.drinklake.com' }), /HTTPS/);
   assert.throws(() => CloudIdentity.fromEnvironment({ CMUX_ACCOUNT_ORIGIN: 'https://cmux.drinklake.com', CMUX_ACCOUNT_PROJECT_ID: PROJECT,
     CMUX_ACCOUNT_PUBLISHABLE_KEY: PUBLISHABLE, CMUX_ACCOUNT_EMAIL_DOMAIN: 'users.drinklake.com' }), /server key/);
+});
+
+test('DR2 account hours cut off open viewers, reject reconnects, and leave others and the relay running', { timeout: 5000 }, async (t) => {
+  let now = Date.parse('2026-12-23T15:59:59Z');
+  const cloud = await fakeAccountService(t);
+  const { base, request } = await broker(t, cloud, undefined, { now: () => now, hoursTickMs: 10 });
+  const register = async (username) => {
+    const { body } = await request('register', 'POST', { username, password, device_name: 'Phone' });
+    await request('computers', 'POST', { relay_id: 'home', pairing_code: 'home-pair' }, body.token);
+    return body.token;
+  };
+  const alice = await register('alice'), bob = await register('bob');
+  const rule = { enabled: true, start: '00:00', end: '06:00', time_zone: 'Asia/Shanghai' };
+  const user = cloud.users.get('alice@users.drinklake.com');
+  user.metadata = { unrelated: 'private', panecast_access_hours: rule };
+  const relay = await relaySocket(base, 'home', 'home-tunnel');
+  const frames = [];
+  relay.on('message', (text) => frames.push(JSON.parse(text)));
+  const connect = async (token) => {
+    const socket = new WebSocket(base.replace('http', 'ws') + '/v1/ws?relay_id=home', { headers: { authorization: 'Bearer ' + token } });
+    await once(socket, 'open');
+    return socket;
+  };
+  const one = await connect(alice), two = await connect(alice), other = await connect(bob);
+  assert.equal(cloud.calls.filter((c) => c.method === 'GET' && c.url === '/api/v1/users/' + user.id).length, 1);
+  const closed = [once(one, 'close'), once(two, 'close')];
+  now += 1000;
+  one.send('must not reach the terminal');
+  assert.deepEqual((await Promise.all(closed)).map(([code]) => code), [4423, 4423]);
+  await assert.rejects(connect(alice), /423/);
+  assert.equal(frames.filter((f) => f.type === 'session.close').length, 2);
+  assert.equal(frames.filter((f) => f.type === 'session.open').length, 3);
+  assert.equal(frames.some((f) => f.text === 'must not reach the terminal'), false);
+  assert.equal(other.readyState, WebSocket.OPEN);
+  assert.equal(relay.readyState, WebSocket.OPEN);
+  assert.equal((await request('me', 'GET', undefined, alice)).status, 200);
+  // A change in the dashboard is picked up without a broker restart.
+  now += 20_000;
+  rule.allow_until = now + 5_000;
+  const released = await connect(alice);
+  const expired = once(released, 'close');
+  now = rule.allow_until;
+  assert.equal((await expired)[0], 4423);
+  now = Date.parse('2026-12-23T22:00:00Z');
+  const morning = await connect(alice);
+  assert.equal(morning.readyState, WebSocket.OPEN);
+  const changed = once(morning, 'close');
+  rule.end = '07:00';
+  now += 20_000;
+  assert.equal((await changed)[0], 4423);
+  rule.enabled = false;
+  now += 20_000;
+  assert.equal((await connect(alice)).readyState, WebSocket.OPEN);
+});
+
+test('phone and desktop get the daily cutoff and chat refusal without a relay session', { timeout: 6000 }, async (t) => {
+  let now = Date.parse('2026-12-23T16:00:00Z');
+  const cloud = await fakeAccountService(t);
+  const { base, request } = await broker(t, cloud, undefined, { now: () => now, hoursTickMs: 10 });
+  const { body } = await request('register', 'POST', { username: 'rest-test', password, device_name: 'Phone' });
+  await request('computers', 'POST', { relay_id: 'home', pairing_code: 'home-pair' }, body.token);
+  const desktop = (await request('login', 'POST', { username: 'rest-test', password, device_name: 'Desktop' })).body;
+  const schedule = { enabled: true, start: '00:00', end: '06:00', time_zone: 'Asia/Shanghai', reminder: '今天早点休息' };
+  cloud.users.get('rest-test@users.drinklake.com').metadata = { private_field: 'hidden', panecast_access_hours: schedule };
+  const url = base.replace('http', 'ws') + '/v1/ws?relay_id=home';
+  const open = token => new WebSocket(url, 'cmuxremote.v1', { headers: { authorization: 'Bearer ' + token } });
+  await assert.rejects(once(open('invalid'), 'open'), /401/);
+  const relay = await relaySocket(base, 'home', 'home-tunnel'), frames = [];
+  relay.on('message', data => frames.push(JSON.parse(data)));
+  const receive = async socket => JSON.parse((await once(socket, 'message'))[0]);
+  const viewers = [];
+  for (const token of [body.token, desktop.token]) {
+    const socket = open(token);
+    viewers.push(socket);
+    const event = await receive(socket);
+    assert.equal(event.name, 'account.access_hours');
+    assert.equal(event.payload.reminder, '今天早点休息');
+    assert.match(event.payload.message, /^今天早点休息\n防沉迷/);
+    assert.match(event.payload.message, /防沉迷.*北京时间 06:00/);
+    assert.equal(JSON.stringify(event).includes('hidden'), false);
+    socket.send(JSON.stringify({ protocolVersion: 1, appVersion: 'test', deviceId: 'app' }));
+    for (const method of ['terminal.conversation', 'terminal.paste', 'surface.send_text', 'surface.send_key', 'file.upload', 'unknown']) {
+      socket.send(JSON.stringify({ id: '1', method, params: { text: 'do-not-echo' } }));
+      const reply = await receive(socket);
+      assert.equal(reply.id, '1');
+      assert.equal(reply.ok, false);
+      assert.equal(reply.error.code, 'panecast_access_hours');
+      assert.equal(reply.error.message, event.payload.message);
+      assert.equal(reply.error.data.not_sent, true);
+      assert.equal(JSON.stringify(reply).includes('do-not-echo'), false);
+    }
+  }
+  assert.equal(frames.some(f => f.type.startsWith('session.')), false);
+  const updates = viewers.map(receive);
+  schedule.end = '06:30';
+  now += 16_000;
+  for (const event of await Promise.all(updates)) assert.match(event.payload.message, /北京时间 06:30/);
+  const disconnected = once(viewers[1], 'close');
+  assert.equal((await request('logout', 'POST', {}, desktop.token)).status, 204);
+  assert.equal((await disconnected)[0], 4003);
+  const resume = once(viewers[0], 'close');
+  now = Date.parse('2026-12-23T22:30:00Z');
+  assert.equal((await resume)[0], 1000);
+  assert.equal(frames.some(f => f.type.startsWith('session.')), false);
+  await once(open(body.token), 'open');
+  await assert.rejects(once(open(desktop.token), 'open'), /401/);
 });

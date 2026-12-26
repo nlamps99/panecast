@@ -20,6 +20,7 @@ export type StatusSource = {
 
 /** What the session needs from a connection; `RelayConnection` satisfies it. */
 export interface RpcChannel {
+  readonly accessMessage?: string | null;
   readonly isOpen: boolean;
   call<T = unknown>(method: string, params?: Record<string, unknown>, timeoutMs?: number): Promise<T>;
   onPush(listener: (frame: PushFrame) => void): () => void;
@@ -1218,6 +1219,8 @@ export class TerminalSession {
    * conversation), never type it.
    */
   submitLine(line: string, options: { paste?: boolean; cmuxChat?: boolean } = {}): Promise<SendReceipt> {
+    const pause = this.channel.accessMessage;
+    if (pause) return Promise.resolve({ status: 'not_sent', message: pause + '未发送，草稿已保留。' });
     const target = this.state.target;
     if (!target || !this.channel.isOpen || this.disposed) {
       return Promise.resolve({ status: 'not_sent', message: '尚未连接，草稿已保留' });
@@ -1615,7 +1618,7 @@ function unsent(code: string, message: string): RpcCallError {
 }
 function notSent(error: unknown): boolean {
   if (!(error instanceof RpcCallError)) return false;
-  return error.code === 'not_connected' || error.data === NOT_SENT;
+  return error.code === 'not_connected' || error.code === 'panecast_access_hours' || error.data === NOT_SENT;
 }
 
 type BatchItem = { text: string } | { key: string };

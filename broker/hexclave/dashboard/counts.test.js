@@ -1,4 +1,5 @@
-import { describe, expect, test } from 'bun:test';
+import { describe, test } from 'node:test';
+import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
 
@@ -23,12 +24,12 @@ const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 describe('DR2 dashboard account totals', () => {
   test('starts loading, excludes anonymous users by default and isolates app state', async () => {
     const page = setup(async () => ({ total_users: 9, anonymous_users: 2 }));
-    expect(page.initial).toBeUndefined();
+    assert.equal(page.initial, undefined);
     await settle();
-    expect(page.read()).toBe(7);
-    expect(page.read(true)).toBe(9);
-    expect(page.hook(null)).toBeUndefined();
-    expect(page.hook({})).toBeUndefined();
+    assert.equal(page.read(), 7);
+    assert.equal(page.read(true), 9);
+    assert.equal(page.hook(null), undefined);
+    assert.equal(page.hook({}), undefined);
     page.dispose();
   });
 
@@ -39,15 +40,15 @@ describe('DR2 dashboard account totals', () => {
       return response;
     });
     await settle();
-    expect(page.read()).toBeNull();
+    assert.equal(page.read(), null);
     response = { total_users: 1, anonymous_users: 2 };
     page.window.dispatchEvent(new Event('pageshow'));
     await settle();
-    expect(page.read()).toBeNull();
+    assert.equal(page.read(), null);
     response = { total_users: 0, anonymous_users: 0 };
     page.document.dispatchEvent(new Event('visibilitychange'));
     await settle();
-    expect(page.read()).toBe(0);
+    assert.equal(page.read(), 0);
     page.dispose();
   });
 
@@ -55,12 +56,12 @@ describe('DR2 dashboard account totals', () => {
     let calls = 0, finish;
     const page = setup(() => new Promise(resolve => { calls++; finish = resolve; }));
     page.window.dispatchEvent(new Event('pageshow'));
-    expect(calls).toBe(1);
+    assert.equal(calls, 1);
     page.dispose();
     finish({ total_users: 3, anonymous_users: 0 });
     await settle();
     page.document.dispatchEvent(new Event('visibilitychange'));
-    expect(calls).toBe(1);
-    expect(page.read()).toBeUndefined();
+    assert.equal(calls, 1);
+    assert.equal(page.read(), undefined);
   });
 });
