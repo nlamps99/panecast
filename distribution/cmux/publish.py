@@ -106,7 +106,9 @@ immutable={item['file'] for item in artifacts}
 def publish(p,destination):
     temporary=destination.with_name('.'+destination.name+'.new')
     shutil.copyfile(p,temporary);os.chmod(temporary,0o644);os.replace(temporary,destination)
-for name in sorted(n for n in immutable if (source/n).exists()): publish(source/name,target/name)
+uploaded = sorted(p for p in source.iterdir() if p.is_file() and p.name in immutable)
+for p in uploaded:
+    publish(p, target/p.name)
 # Publish metadata only after every referenced artifact exists.
 for p in sorted(source.iterdir()):
     if p.name not in immutable and p.name not in ['index.html','release.json']:
@@ -114,6 +116,10 @@ for p in sorted(source.iterdir()):
 publish(source/'release.json',target/'release.json')
 publish(source/'index.html',target/'index.html')
 publish(unpacked/'index.html',root/'index.html')
+# Keep the previous site and manifests, never the duplicate package payloads.
+for p in uploaded:
+    p.unlink()
+(stage/'upload.tar').unlink()
 print(json.dumps({'published':str(target),'backup':str(stage),'sourceCommit':release['sourceCommit']}))
 '''
 command = 'python3 - ' + ' '.join(shlex.quote(value) for value in [stage, args.directory, args.previous_index_sha256])

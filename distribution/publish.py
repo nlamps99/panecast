@@ -86,12 +86,12 @@ if desktop_only:
     if {k:v for k,v in before.items() if k not in ('desktop', 'windows')} != {k:v for k,v in after.items() if k not in ('desktop', 'windows')}:
         raise SystemExit('Other releases changed during this build. Prepare the desktop release again.')
 # Versioned packages first. Old packages stay available for existing links.
-for source in unpacked.iterdir():
-    if source.is_file() and source.name in versioned:
-        target = destination / source.name
-        shutil.copyfile(source, str(target) + '.new')
-        os.chmod(str(target) + '.new', 0o644)
-        os.replace(str(target) + '.new', target)
+uploaded = [p for p in unpacked.iterdir() if p.is_file() and p.name in versioned]
+for source in uploaded:
+    target = destination / source.name
+    shutil.copyfile(source, str(target) + '.new')
+    os.chmod(str(target) + '.new', 0o644)
+    os.replace(str(target) + '.new', target)
 # The Git object database is append-only. Publish refs after objects.
 source_tap, target_tap = unpacked / 'homebrew-tap.git', destination / 'homebrew-tap.git'
 if not desktop_only:
@@ -123,8 +123,12 @@ if not desktop_only:
     if link.is_symlink() or link.exists(): link.unlink()
     link.symlink_to(latest)
     os.replace(link, destination / 'panecast-latest.apk')
+# Only after the whole publication succeeds. Keep rollback metadata and the tap.
+for source in uploaded:
+    source.unlink()
+(stage / 'upload.tar.gz').unlink()
 print('Published desktop download and metadata.' if desktop_only else 'Published download page, CLI, installers, Homebrew tap and Android APK.')
 '''
 command = 'python3 - ' + shlex.quote(staging) + ' ' + shlex.quote(args.directory) + (' 1' if args.desktop_only else ' 0')
 subprocess.run([*ssh, command], input=remote, text=True, check=True)
-print('Remote staging retained for rollback:', staging)
+print('Remote metadata retained for rollback:', staging)

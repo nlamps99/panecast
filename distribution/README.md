@@ -13,6 +13,8 @@
 - `build.mjs`：打包 `relay-tmux/` 的 CLI，包含运行依赖；生成 Homebrew Formula 和静态 Git tap。
 - `publish.py`：上传并校验产物，拒绝修改已发布的版本化文件，原子替换元数据和页面。
 
+`publish.py` 和 `cmux/publish.py` 在远端页面与元数据发布成功后，删除本次上传归档和已发布的版本化产物副本。回退用的元数据及已有备份仍留在本次暂存目录。上传校验或发布中途失败时保留暂存文件。历史下载地址不受影响。可用 `python3 -m unittest discover -s distribution -p test_publish.py` 在临时目录验证，无需连接服务器。
+
 Homebrew tap 通过 HTTPS 的 Git 静态协议提供，地址为 `/panecast/homebrew-tap.git`。
 不依赖 GitHub 账号或 npm 发布令牌；npm 直接安装版本化 `.tgz`。独立安装器固定校验
 包与 Node 运行时的 SHA-256，不接收服务器上的可变校验值来替代本地模板中的值。
