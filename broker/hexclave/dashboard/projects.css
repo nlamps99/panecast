@@ -1,0 +1,29 @@
+.pc-layout { display:flex; flex:1 0 auto; width:100%; align-items:flex-start; --pc-blue:#314ecc; --pc-edge:rgba(57,75,143,.16); --pc-light:rgba(255,255,255,.82) }
+.dark .pc-layout { --pc-blue:#afc1ff; --pc-edge:rgba(180,198,255,.24); --pc-light:rgba(30,37,61,.94) }
+.pc-main { flex:1; min-width:0 }
+.pc-main .pc-grid { grid-template-columns:repeat(auto-fit,minmax(min(100%,265px),1fr)); max-width:100% }
+.pc-nav { flex:0 0 206px; padding:24px 0 16px 16px; display:flex; flex-direction:column; gap:5px; position:sticky; top:52px }
+.pc-nav strong { font-size:15px; margin:0 10px 7px; letter-spacing:-.35px }
+.pc-nav a,.pc-title,.pc-open { display:flex; align-items:center; gap:9px; text-decoration:none; color:inherit }
+.pc-nav a { font-size:14px; font-weight:500; padding:10px 12px; border-radius:11px; white-space:nowrap }
+.pc-nav a:first-of-type,.pc-nav a:hover { color:var(--pc-blue); background:var(--pc-light) }
+.pc-card { position:relative; min-width:0; display:flex; flex-direction:column; border-radius:16px; background:var(--pc-light); border:1px solid var(--pc-edge); box-shadow:0 2px 4px rgba(39,56,110,.06); overflow:hidden }
+.pc-title { padding:13px 14px; border-bottom:1px solid var(--pc-edge); font-size:14px; line-height:1.4 }
+.pc-title:hover { color:var(--pc-blue) }
+.pc-mark { display:grid; place-items:center; width:33px; height:33px; border-radius:10px; font-size:19px; font-weight:700; color:white; background:linear-gradient(145deg,#526deb,#293da5) }
+.pc-title small { display:block; opacity:.72; margin-top:2px; font-size:12px }
+.pc-arrow { margin-left:auto; color:var(--pc-blue) }
+.pc-footer { flex:1; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; padding:14px }
+.pc-stat { display:flex; flex-wrap:wrap; align-items:baseline; gap:6px; font-size:12px }
+.pc-stat strong { font-size:26px; letter-spacing:-.6px; font-variant-numeric:tabular-nums }
+.pc-open { color:white; background:#354fc6; border-radius:10px; padding:9px 13px; font-size:13px; font-weight:600; line-height:1.4 }
+.pc-open:hover { background:#293da5; color:white }
+.pc-layout a:focus-visible { outline:2px solid var(--pc-blue); outline-offset:-2px }
+@media(max-width:900px){
+ .pc-layout { display:block }
+ .pc-nav { position:static; flex-direction:row; margin:0; padding:12px 14px 0; align-items:center; gap:3px }
+ .pc-nav strong { flex:1; margin:0 6px 0 0; font-size:14px }
+ .pc-nav a { padding:10px 9px; gap:5px; font-size:13px }
+ .pc-nav svg { width:16px }
+}
+@media(max-width:370px){ .pc-nav a:last-child svg { display:none } .pc-nav a { padding-inline:6px } }
