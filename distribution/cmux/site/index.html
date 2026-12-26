@@ -7,7 +7,7 @@
   <meta name="description" content="下载 cmux DR2 2.0 自建版。完整保留 cmux 2.0 原生工作区与 Agent 体验，与 Panecast 共用一套账号密码。">
   <title>cmux DR2 2.0 · 自建原生终端，直连 Panecast</title>
   <link rel="stylesheet" href="./style.css">
-  <script src="./app.js" defer></script>
+  <script type="module" src="./app.js"></script>
 </head>
 <body>
   <header class="wrap"><a class="brand" href="./"><span class="mark">›_</span>cmux <b>DR2</b></a><a class="back" href="../">Panecast 下载中心 ↗</a></header>
@@ -23,7 +23,16 @@
       </div>
     </section>
     <section class="download" id="download">
-      <div class="download-info"><p class="eyebrow">DOWNLOAD</p><h2>cmux DR2 自建版（2.0）</h2><p><strong id="version">正在读取版本…</strong><span id="size"></span></p><p class="muted">macOS 14+ · Apple Silicon（M1 / M2 / M3 / M4 等）</p><p class="muted">独立安装为「cmux DR2」，与官方 cmux 互不干扰；旧版 cmux DR2 可直接平滑升级。</p></div>
+      <div class="download-info">
+        <p class="eyebrow">MACOS · APPLE SILICON</p>
+        <h2>cmux DR2 自建版</h2>
+        <div class="dr2-release" id="dr2-mac">
+          <strong id="version">正在读取版本…</strong><span id="size"></span>
+          <time hidden></time>
+        </div>
+        <p class="muted">macOS 14+ · Apple Silicon（M1 / M2 / M3 / M4 等）</p>
+        <p class="muted">独立安装为「cmux DR2」，与官方 cmux 互不干扰；旧版 cmux DR2 可直接平滑升级。</p>
+      </div>
       <div class="download-actions"><a class="primary" id="dmg" hidden download>下载 Mac 安装包 <span>↓</span></a><div class="links"><a id="archive" hidden download>ZIP 压缩包</a><a id="checksum" hidden>SHA-256</a><a id="source" hidden download>对应源代码</a></div><p class="notice">此自建包尚未经过 Apple 公证。若提示「已损坏」或「移到废纸篓」，请使用下方终端安装器一键安装。</p></div>
     </section>
     <p id="load-error" role="alert" hidden></p>
@@ -37,7 +46,16 @@
       <div class="installer"><div class="code-title"><span>终端安装器</span><button id="copy" type="button">复制命令</button></div><pre><code id="install-command">curl -fsSL https://ningzx.cn/panecast/cmux/install.sh | bash</code></pre><p>按 ⌘ + 空格，输入「终端」并回车，粘贴以上命令。安装器会校验固定 SHA-256 和应用签名完整性，再处理这份应用的下载隔离标记；升级时保留旧应用备份。</p></div>
     </section>
     <section class="download windows" id="windows" hidden>
-      <div class="download-info"><p class="eyebrow">WINDOWS · 预览版</p><h2>cmux DR2 for Windows</h2><p><strong id="windows-version"></strong><span id="windows-size"></span></p><p class="muted">Windows 10 / 11 · 64 位 · 在终端窗口中运行</p><p class="muted">基于 cmux 官方的 cmux TUI（终端界面版，Windows 支持仍为实验阶段），工作区、分屏与标签页的用法与 cmux 一致。附带 Panecast 网关：手机登录同一个账号，就能查看和操作这台电脑上的终端。</p></div>
+      <div class="download-info">
+        <p class="eyebrow">WINDOWS · 预览版</p>
+        <h2>cmux DR2 for Windows</h2>
+        <div class="dr2-release" id="dr2-windows">
+          <strong id="windows-version"></strong><span id="windows-size"></span>
+          <time hidden></time>
+        </div>
+        <p class="muted">Windows 10 / 11 · 64 位 · 在终端窗口中运行</p>
+        <p class="muted">基于 cmux 官方的 cmux TUI（终端界面版，Windows 支持仍为实验阶段），工作区、分屏与标签页的用法与 cmux 一致。附带 Panecast 网关：手机登录同一个账号，就能查看和操作这台电脑上的终端。</p>
+      </div>
       <div class="download-actions">
         <div class="installer windows-installer"><div class="code-title"><span>在 PowerShell 中安装</span><button id="windows-copy" type="button">复制命令</button></div><pre><code id="windows-command"></code></pre><p>按 Win + X，选择「终端」或「Windows PowerShell」，粘贴后回车。安装到当前用户，不需要管理员权限；安装器先校验固定 SHA-256，再登录账号并在后台启动网关，开机登录后自动运行。</p></div>
         <div class="links"><a id="windows-zip" hidden download>ZIP 包</a><a id="windows-checksum" hidden>SHA-256</a><a id="windows-source" hidden download>对应源代码</a></div>

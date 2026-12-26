@@ -8,3 +8,7 @@
 
 #desktop-install-panel{border-radius:7px}#desktop-install-panel .code-top{font:11px var(--font);letter-spacing:0;gap:12px}#desktop-card .small-note a{color:var(--green)}
 .wide-card{grid-column:1/-1}.wide-card .download-button{max-width:380px}.wide-card .card-description{max-width:560px}
+#dr2-summary{margin-bottom:18px;color:var(--muted);font-size:12px;line-height:1.7}
+#dr2-summary>div:not([hidden]){display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 18px;margin-bottom:7px}
+#dr2-summary strong{min-width:155px;color:#d4ddc9;font:500 13px var(--mono)}
+#dr2-summary time{font-variant-numeric:tabular-nums;word-break:keep-all;text-wrap:balance}
