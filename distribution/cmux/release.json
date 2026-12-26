@@ -1,10 +1,10 @@
 {
-  "upstreamVersion": "0.65.2.2",
-  "appVersion": "0.65.2",
-  "revision": "r7",
-  "sourceCommit": "82104d78bb91b37ae2e7db86eaf9addbb2fb19c0",
-  "upstreamCommit": "12023d89feb5425c766ba05e8d8e4cfc176e3991",
-  "publishedAt": "2026-11-11T16:31:38.540536+00:00",
+  "upstreamVersion": "2.0.0",
+  "appVersion": "2.0.0",
+  "revision": "r3",
+  "sourceCommit": "817d528a640c022849881ddf1a8352d87d8be381",
+  "upstreamCommit": "2e047c0d4dadee6596b5e2ea27b4fce985d8f8da",
+  "publishedAt": "2026-12-26T06:01:25.675799+00:00",
   "architecture": "arm64",
   "minimumMacOS": "14.0",
   "bundleIdentifier": "com.cmuxterm.app.debug.dr2.selfhost",
@@ -12,34 +12,66 @@
   "signing": "ad-hoc",
   "notarized": false,
   "dmg": {
-    "file": "cmux-dr2-0.65.2.2-r7-macos-arm64.dmg",
-    "size": 112730637,
-    "sha256": "2756b5993ff5c0ca0a486009308412efff88d4e5f2e2e2e32d0276dd56930b10"
+    "file": "cmux-dr2-2.0.0-r3-macos-arm64.dmg",
+    "size": 466966468,
+    "sha256": "67d48bab7db674cace9bc70141f45843511f044b8eec2bd8821c057fe2d338a4"
   },
   "archive": {
-    "file": "cmux-dr2-0.65.2.2-r7-macos-arm64.zip",
-    "size": 106079194,
-    "sha256": "7be0b20a2ae2216adc6fac38fbef1b72102cefd1fa212781aacfe6be1ef89a66"
+    "file": "cmux-dr2-2.0.0-r3-macos-arm64.zip",
+    "size": 425098572,
+    "sha256": "736256be424e94ff1fe4ded0744614922b08a4e51fd4ab34a737ff91b654c050"
   },
   "source": {
-    "file": "cmux-dr2-0.65.2.2-r7-source.tar.gz",
-    "size": 191363787,
-    "sha256": "566a07cd7bb8739830715cdcf42a8b9913f805b5481e6fa31968d10bebf1785b"
+    "file": "cmux-dr2-2.0.0-r3-source.tar.gz",
+    "size": 850605353,
+    "sha256": "a17344195dc093a409f06261c5062bea384960887719511bba9b6578bce30b8a"
   },
   "installer": {
-    "file": "install-cmux-dr2-0.65.2.2-r7-macos-arm64.sh",
-    "size": 5647,
-    "sha256": "4aabeb80156b79a9c6b450289cca8494919ef10cb66c6de9f6baaece08c27b65"
+    "file": "install-cmux-dr2-2.0.0-r3-macos-arm64.sh",
+    "size": 5643,
+    "sha256": "65a7e1e516ad5ca32d3a15d716e0d381ad214e9b188cd109b008c762d5c38f8b"
   },
-  "bundledTerminalHelperCommit": "786ab29824b470de376a8030d60f1445dde241cc",
-  "bundleVersion": "113.7",
+  "bundledTerminalHelperCommit": "0e5ca05061dcfd78da8efafa70d9b6e46f5eebad",
+  "bundledTerminalHelper": {
+    "mode": "tree",
+    "key": "ff87c877e5cdd88d52a15be2a5b478a8a86368aa",
+    "commit": "0e5ca05061dcfd78da8efafa70d9b6e46f5eebad",
+    "source": "tree-hosted",
+    "sha256": "ee21892eb0abad1ad967f497ece0ff5ba9781d0ce57d2eb94e415ec9340a885b",
+    "run": "50593577468",
+    "url": "https://files.cmux.com/cmux-tui/tree/ff87c877e5cdd88d52a15be2a5b478a8a86368aa/cmux-tui-aarch64-apple-darwin",
+    "version": "cmux 2.0.0 (0e5ca05061dcfd78da8efafa70d9b6e46f5eebad; ghostty ccec94a0c5e22d7c10802e7c83c386271a5b649d)",
+    "app_host_sha256": "",
+    "cloud_server_sha256": "",
+    "browser_host_sha256": "",
+    "terminal_host_sha256": "e6ca20f1886e71151ba62ddd393b471764bd0aeff73f1b64427a1a49a6f58419",
+    "holder_sha256": "f0c5731037ea19702735d60c749a1b34cadda140a3c768e7096a1e7d5ba92919",
+    "agent_screen_detection_sha256": "",
+    "launch_preread_sha256": "17194aaf933756b023391d1df0b6045868a7e1a9c3282881ee560af39dfc802f"
+  },
+  "chromium": {
+    "cef": "cef-159.0.0-cmux.2",
+    "chromium": "159.0.8154.59",
+    "forkRef": "6d4590383021cb92a10d3d710f784d9517bbb667",
+    "donor": {
+      "bundleIdentifier": "com.cmuxterm.app.nightly",
+      "version": "2.0.0-nightly.5056615862001",
+      "commit": "2e047c0"
+    }
+  },
+  "bundleVersion": "117.3",
   "downloadBase": "https://drink-1304262565.cos.ap-guangzhou.myqcloud.com/panecast/cmux",
   "update": {
     "feed": "https://ningzx.cn/panecast/cmux/appcast.xml",
-    "edSignature": "sujrmJ9Gj+7MTYk76pHU1rRoeBpjQzH5hFihPm0Du3MSRkQ+rELrXfLzmxFJ5CtyOBJHsCiGLOwZG2pKLk7fAA==",
+    "edSignature": "7mQA9b08QEfvTVByKxXLzREKONArYyeyB/j+EFZdnWJb6FNA+9QOxwmv9kBY+CoX9GHMxr0DSnbbVzNWBUBdBQ==",
     "notes": [
-      "修复「我的设备」查看另一台 Mac 时，鼠标移动或滚动会把乱码（如 [<35;12;7M）打进 Codex、Claude Code 等程序的问题；Esc 键不再变成 Esc 加 [27u。移植自上游 cmux PR #22735。",
-      "两台 Mac 都需要更新到 r7：修复分别在查看方和被连方。"
+      "修复无法新建 Chromium 标签页的问题。升级后可直接使用内置浏览器，无需另装 Chrome。",
+      "新标签页默认使用 Chromium 159。也可以在“设置 → 浏览器 → 浏览器引擎”中选择 WebKit。"
     ]
+  },
+  "nativeBuild": {
+    "commit": "c481507adbd6c7731b065e5c95593d76efd69e85",
+    "dirty": true,
+    "reusedFrom": "117.2"
   }
 }

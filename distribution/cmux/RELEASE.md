@@ -162,3 +162,19 @@ COS 上 dmg、zip、源码完整下载 SHA 一致，`windows.json` 与下载中�
   （已安装则弹出扫码配对二维码，未安装则一键安装并登录）。
 - **增强网关安装路径检测**：`PanecastGatewayStatus.findInstallation` 新增对 `/opt/miniconda3/bin/panecast` 与
   `~/Library/LaunchAgents/com.nzx.panecast.hub.plist` 中 `ProgramArguments` 路径的自动探测。
+
+## 2.0.0-r3（2026-12-26）
+
+macOS 14 及以上，Apple Silicon，构建号 `117.3`。修复「新建 Chromium 标签页」提示当前版本没有 Chromium 的问题。
+默认标签页使用 Chromium 159，设置中仍可选择 WebKit。用户无需安装 Chrome。
+
+本次重新打包 r2 的原生程序。对应源码归档为 `817d528a640c022849881ddf1a8352d87d8be381`。
+与线上 r2 相同，原生程序记录的构建基线为 `c481507adbd6c7731b065e5c95593d76efd69e85`，
+构建时有未提交更改。两份包的主程序和分享扩展在签名区之前的字节一致，原有框架和终端程序未变。
+新增的 CEF、桥接库、辅助进程及远程浏览器宿主来自同一上游提交的官方 NIGHTLY 构建
+`2.0.0-nightly.5056615862001`。打包时核对签名团队、提交、架构、CEF 版本及 Chromium 版本和分支提交。
+
+在隔离副本中验证了 Chromium 与 WebKit 的新建标签页命令、网页脚本和点击操作。检查了 DMG、
+应用签名完整性、辅助进程 JIT 权限、全新安装、从 r2 升级和旧版备份。r2 自带的 Sparkle 识别
+`117.3` 为新版本，r2 的公钥可以验证更新 ZIP。安装包、更新 ZIP、源码包和版本化安装脚本由 COS
+直接提供，旧客户端继续在 `https://ningzx.cn/panecast/cmux/appcast.xml` 查询更新。

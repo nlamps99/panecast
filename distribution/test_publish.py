@@ -92,3 +92,20 @@ class Publication(unittest.TestCase):
     def test_cmux_index_conflict_retains_staging(self):
         self.cmux(False)
         self.assertEqual((self.site / "cmux/index.html").read_bytes(), b"old page")
+
+    def test_cmux_cos_release_only_updates_site_metadata(self):
+        target = self.site / "cmux"
+        target.mkdir()
+        (target / "windows.json").write_bytes(b"unchanged")
+        (target / "appcast.xml").write_bytes(b"previous feed")
+        release = {name: {"file": name, "sha256": sha(name.encode()), "size": len(name)}
+                   for name in ("dmg", "archive", "source", "installer")}
+        release.update(downloadBase="https://example.com/panecast/cmux", sourceCommit="example")
+        files = {"index.html": b"previous", "cmux/index.html": b"page", "cmux/install.sh": b"installer",
+                 "cmux/appcast.xml": b"new feed", "cmux/release.json": json.dumps(release).encode()}
+        self.publish("cmux/publish.py", files, sha(b"previous"))
+        self.assertEqual((self.stage / "previous-cmux/appcast.xml").read_bytes(), b"previous feed")
+        self.assertEqual((target / "appcast.xml").read_bytes(), b"new feed")
+        self.assertEqual((target / "windows.json").read_bytes(), b"unchanged")
+        self.assertEqual({p.name for p in target.iterdir()},
+                         {"appcast.xml", "index.html", "install.sh", "release.json", "windows.json"})

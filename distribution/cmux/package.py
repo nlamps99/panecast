@@ -5,6 +5,7 @@ import base64
 import datetime
 import hashlib
 import json
+import mmap
 import os
 import plistlib
 import re
@@ -25,6 +26,16 @@ DOWNLOAD_BASE = 'https://drink-1304262565.cos.ap-guangzhou.myqcloud.com/panecast
 # repository, the source archive or the public directory.
 DEFAULT_SPARKLE_KEY = Path.home() / '.cmuxremote/dr2-release/sparkle-ed25519-private.key'
 DEFAULT_UPSTREAM_COMMIT = '2e047c0d4dadee6596b5e2ea27b4fce985d8f8da'
+CEF_FRAMEWORK = 'Chromium Embedded Framework.framework'
+CEF_SHIM = 'libcmux_cef_shim.dylib'
+CEF_HELPER_KINDS = ('', ' (GPU)', ' (Renderer)', ' (Plugin)', ' (Alerts)')
+# embed-cef.sh identifies helper N as `<app bundle id>.helper<suffix N>`.
+CEF_HELPER_SUFFIXES = ('', '.gpu', '.renderer', '.plugin', '.alerts')
+REMOTE_BROWSER_HOST = 'cmux-remote-browser-host.app'
+# The pinned CEF artifact is private to Manaflow, so a dr2 build can come out
+# without Chromium: the build only warns "CEF unavailable". Upstream's own
+# builds of the same commit carry the pinned engine, signed by its team.
+CHROMIUM_DONOR_REQUIREMENT = '=anchor apple generic and certificate leaf[subject.OU] = "7WLXT3NR37"'
 
 
 def run(*command, **kwargs):
@@ -90,6 +101,113 @@ def find_app_dsym(app_path, repo_path):
     return None
 
 
+def chromium_helpers(frameworks):
+    """The five Chromium helper apps, named after the one base `<Name> Helper.app` as CEF does."""
+    bases = sorted(path.name for path in frameworks.glob('* Helper.app'))
+    if len(bases) != 1:
+        return None
+    product = bases[0][: -len(' Helper.app')]
+    return [f'{product} Helper{kind}.app' for kind in CEF_HELPER_KINDS]
+
+
+def chromium_runtime_problems(app):
+    """The parts of the Chromium runtime (scripts/cmux-next/embed-cef.sh plus the remote
+    browser host) that the app lacks; empty when it has them all."""
+    contents = app / 'Contents'
+    frameworks = contents / 'Frameworks'
+    cef = frameworks / CEF_FRAMEWORK
+    required = [
+        cef / 'Chromium Embedded Framework',
+        cef / 'Resources/resources.pak',
+        cef / 'Resources/icudtl.dat',
+        cef / 'Resources/v8_context_snapshot.arm64.bin',
+        # en (en-US) is Chromium's fallback catalog and always stays in the framework.
+        # Other languages are in Resources/ChromiumLocales or download on first use.
+        cef / 'Resources/en.lproj/locale.pak',
+        frameworks / CEF_SHIM,
+        contents / 'Helpers' / REMOTE_BROWSER_HOST / 'Contents/MacOS/cmux-remote-browser-host',
+    ]
+    problems = []
+    helpers = chromium_helpers(frameworks)
+    if helpers is None:
+        problems.append('Frameworks/<Name> Helper.app (exactly one base Chromium helper)')
+    else:
+        required += [frameworks / name / 'Contents/MacOS' / name[: -len('.app')] for name in helpers]
+    problems += [str(path.relative_to(contents)) for path in required if not path.is_file() or not path.stat().st_size]
+    return problems
+
+
+def has_chromium(app):
+    frameworks = app / 'Contents/Frameworks'
+    return (
+        (frameworks / CEF_FRAMEWORK).exists()
+        or (frameworks / CEF_SHIM).exists()
+        or any(frameworks.glob('* Helper*.app'))
+        or (app / 'Contents/Helpers' / REMOTE_BROWSER_HOST).exists()
+    )
+
+
+def verify_chromium_pin(app, pin):
+    """The embedded engine is the arm64 CEF build pinned in scripts/cmux-next/cef-manifest.json."""
+    cef = app / 'Contents/Frameworks' / CEF_FRAMEWORK
+    version = str(plistlib.loads((cef / 'Resources/Info.plist').read_bytes()).get('CFBundleShortVersionString', ''))
+    binary = cef / 'Chromium Embedded Framework'
+    archs = subprocess.run(
+        ['/usr/bin/lipo', '-archs', str(binary)], check=True, capture_output=True, text=True
+    ).stdout.split()
+    # The library records its Chromium version and the commit of the CEF fork it was built from.
+    with binary.open('rb') as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
+        missing = [value for value in (pin['fork_ref'], pin['chromium']) if data.find(value.encode()) < 0]
+    if not version.startswith(pin['cef'] + '.') or 'arm64' not in archs or missing:
+        raise SystemExit(
+            f'{cef} is not the pinned arm64 {pin["version"]} '
+            f'(Chromium {pin["chromium"]}, fork {pin["fork_ref"][:12]})'
+        )
+
+
+def check_chromium_donor(donor, upstream_commit, pin):
+    """An official cmux build of the dr2 upstream commit, whose Chromium runtime the app lacks."""
+    info = plistlib.loads((donor / 'Contents/Info.plist').read_bytes())
+    commit = str(info.get('CMUXCommit', ''))
+    if len(commit) < 7 or not upstream_commit.startswith(commit):
+        raise SystemExit(f'The Chromium donor is built from {commit or "an unknown commit"}, not upstream {upstream_commit}')
+    # Upstream's signature covers every file that is copied; the copies are re-signed with the app.
+    run('/usr/bin/codesign', '--verify', '--deep', '--strict', '-R', CHROMIUM_DONOR_REQUIREMENT, donor)
+    problems = chromium_runtime_problems(donor)
+    if problems:
+        raise SystemExit('The Chromium donor lacks:\n  - ' + '\n  - '.join(problems))
+    verify_chromium_pin(donor, pin)
+    return {
+        'bundleIdentifier': info['CFBundleIdentifier'],
+        'version': info['CFBundleShortVersionString'],
+        'commit': commit,
+    }
+
+
+def graft_chromium_runtime(app, donor, bundle_id):
+    """Copies the donor's engine, shim, helper apps and remote browser host into the staged app,
+    leaving out their extended attributes, ACLs and quarantine flag, and identifies the helpers
+    by the app's bundle id as embed-cef.sh would have. sign-cmux-bundle.sh signs the copies."""
+    contents = donor / 'Contents'
+    helpers = chromium_helpers(contents / 'Frameworks')
+    pieces = [Path('Frameworks') / CEF_FRAMEWORK, Path('Frameworks') / CEF_SHIM]
+    pieces += [Path('Frameworks') / name for name in helpers]
+    pieces.append(Path('Helpers') / REMOTE_BROWSER_HOST)
+    for piece in pieces:
+        run('/usr/bin/ditto', '--norsrc', '--noextattr', '--noacl', '--noqtn', contents / piece, app / 'Contents' / piece)
+    # The donor's helpers carry the donor's bundle id. Sharing it would also share the
+    # Alerts helper's notification identity with the official app.
+    for name, suffix in zip(helpers, CEF_HELPER_SUFFIXES):
+        path = app / 'Contents/Frameworks' / name / 'Contents/Info.plist'
+        data = path.read_bytes()
+        info = plistlib.loads(data)
+        if not str(info.get('CFBundleIdentifier', '')).endswith('.helper' + suffix):
+            raise SystemExit(f'Unexpected Chromium helper identifier in {name}: {info.get("CFBundleIdentifier")}')
+        info['CFBundleIdentifier'] = f'{bundle_id}.helper{suffix}'
+        fmt = plistlib.FMT_BINARY if data.startswith(b'bplist') else plistlib.FMT_XML
+        path.write_bytes(plistlib.dumps(info, fmt=fmt))
+
+
 def appcast(*, title, bundle_version, display_version, notes, url, length, signature):
     """A single-item Sparkle feed for the newest dr2 revision."""
     description = '<ul>' + ''.join(f'<li>{escape(line)}</li>' for line in notes) + '</ul>'
@@ -127,6 +245,11 @@ def main():
     parser.add_argument('--notes', action='append', default=[], help='Release note line shown by the updater (repeatable)')
     parser.add_argument('--sparkle-key', type=Path, default=DEFAULT_SPARKLE_KEY)
     parser.add_argument('--sign-update', type=Path, help='Sparkle sign_update binary')
+    parser.add_argument(
+        '--chromium-donor',
+        type=Path,
+        help='Official cmux app of the same upstream commit; its pinned Chromium runtime is copied in',
+    )
     parser.add_argument(
         '--test-feed-url',
         help='Local verification only: point the packaged app at another feed. Never publish such output.',
@@ -169,6 +292,14 @@ def main():
     bundle_version = f'{base_bundle_version}.{revision_number}'
     if not args.notes:
         parser.error('Pass at least one --notes line for the updater')
+    chromium_pin = json.loads((repo / 'scripts/cmux-next/cef-manifest.json').read_text())
+    donor_path, donor = None, None
+    if args.chromium_donor:
+        if has_chromium(args.app):
+            parser.error('The app already embeds a Chromium runtime; package it without --chromium-donor')
+        donor_path = args.chromium_donor.resolve()
+        donor = check_chromium_donor(donor_path, args.upstream_commit, chromium_pin)
+    chromium_origin = f'，取自同一上游提交的官方 cmux {donor["version"]}' if donor else ''
 
     bundled_cmux = args.app / 'Contents/Resources/bin/cmux'
     bundled_acpmux = args.app / 'Contents/Resources/bin/acpmux'
@@ -226,6 +357,8 @@ JSON 必须含 origin、projectID、publishableClientKey、environment 四项（
 对应源代码：{DOWNLOAD_BASE}/{stem}-source.tar.gz
 源码包包含完整修改补丁、构建说明、子模块版本信息及许可证。
 原生客户端遵循 GPL-3.0-or-later；仓库其他部分遵循各自许可证。
+内置的 Chromium 引擎是 {chromium_pin['version']}（Chromium {chromium_pin['chromium']}）{chromium_origin}；
+第三方许可见应用内 Contents/Frameworks/{CEF_FRAMEWORK}/Resources/CREDITS.html.gz。
 本包不是 cmux 官方发行版；账号与网关服务由自建部署提供。
 '''
     app_dsym = find_app_dsym(args.app, repo)
@@ -233,6 +366,15 @@ JSON 必须含 origin、projectID、publishableClientKey、environment 四项（
         stage = Path(work)
         app = stage / 'cmux DR2.app'
         run('/usr/bin/ditto', args.app, app)
+        if donor_path:
+            graft_chromium_runtime(app, donor_path, bundle_id)
+        problems = chromium_runtime_problems(app)
+        if problems:
+            raise SystemExit(
+                'The app lacks the Chromium runtime; its build only warned "CEF unavailable". '
+                'Rebuild with the pinned CEF artifact or pass --chromium-donor:\n  - ' + '\n  - '.join(problems)
+            )
+        verify_chromium_pin(app, chromium_pin)
         info_path = app / 'Contents/Info.plist'
         info = plistlib.loads(info_path.read_bytes())
         # Tagged builds contain developer-machine paths and debug env keys.
@@ -271,6 +413,9 @@ JSON 必须含 origin、projectID、publishableClientKey、environment 四项（
             env={**os.environ, 'CMUX_TIMESTAMP': 'none'},
         )
         run('/usr/bin/codesign', '--verify', '--deep', '--strict', app)
+        # Upstream's release gate: Chromium's real credits, not the sample page.
+        run('/bin/bash', repo / 'scripts/cmux-next/check-cef-credits.sh', app)
+        run('/bin/bash', repo / 'scripts/cmux-next/check-cef-helper-jit.sh', app)
         run(app / 'Contents/Resources/bin/cmux', '--version')
         zip_path = output / f'{stem}-macos-arm64.zip'
         run('/usr/bin/ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', app, zip_path)
@@ -339,6 +484,10 @@ JSON 必须含 origin、projectID、publishableClientKey、environment 四项（
         'appVersion': version,
         'revision': args.revision,
         'sourceCommit': args.source_commit,
+        'nativeBuild': {
+            'commit': original.get('CMUXCommit'),
+            'dirty': original.get('CMUXCommitDirty'),
+        },
         'upstreamCommit': args.upstream_commit,
         'publishedAt': datetime.datetime.now(datetime.timezone.utc).isoformat(),
         'architecture': 'arm64',
@@ -352,6 +501,13 @@ JSON 必须含 origin、projectID、publishableClientKey、environment 四项（
     manifest['bundledTerminalHelperCommit'] = helper_commit
     if helper_meta:
         manifest['bundledTerminalHelper'] = helper_meta
+    manifest['chromium'] = {
+        'cef': chromium_pin['version'],
+        'chromium': chromium_pin['chromium'],
+        'forkRef': chromium_pin['fork_ref'],
+    }
+    if donor:
+        manifest['chromium']['donor'] = donor
     manifest['bundleVersion'] = bundle_version
     manifest['downloadBase'] = DOWNLOAD_BASE
     manifest['update'] = {'feed': args.test_feed_url or FEED_URL, 'edSignature': signature, 'notes': args.notes}

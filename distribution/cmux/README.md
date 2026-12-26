@@ -30,18 +30,31 @@ repository `nlamps99/cmux-dr2` (branch `dr2-selfhost`), tracking upstream
    `python3 distribution/cmux/source.py --repo /Users/nzx/code/cmux-2-dev --output SOURCE.tar.gz`.
 3. Package, thin, strip, ad-hoc sign, and EdDSA-sign the Sparkle archive:
    `python3 distribution/cmux/package.py --app TAGGED_APP --repo /Users/nzx/code/cmux-2-dev --source SOURCE.tar.gz --source-commit SHA --output EMPTY_DIRECTORY --notes "..."`.
+   The packager requires the Chromium runtime. The pinned CEF artifact
+   (`scripts/cmux-next/cef-manifest.json`) is private to Manaflow. If the
+   native build warns `CEF unavailable`, pass
+   `--chromium-donor "/Applications/cmux NIGHTLY.app"` with an official
+   build of the same upstream commit. The packager verifies Manaflow's
+   signature, the upstream commit, the CEF and Chromium versions and the
+   fork commit. It copies the engine, shim, five helper apps and remote
+   browser host into the staged bundle, assigns the DR2 helper identifiers
+   and signs the bundle. It also checks Chromium credits and helper JIT permissions.
 4. Mount the DMG read-only, verify the packaged app (`codesign --verify --deep --strict`),
-   and test `install.sh` in an isolated directory.
+   and test `install.sh` in an isolated directory. In a tagged copy, run
+   `openBrowser.chromium` and check the rendered page and renderer process.
+   The default `openBrowser` action can silently fall back to WebKit.
 5. Commit and push `distribution/cmux/` changes to `nlamps99/panecast`, load
    COS credentials, and publish:
 
 ```sh
 python3 distribution/cmux/publish.py --public PUBLIC_DIR \
   --host root@175.178.106.217 \
+  --keep-previous \
   --previous-index-sha256 SHA_OF_REVIEWED_LIVE_INDEX
 ```
 
-Large immutable artifacts (`dmg`, `zip`, `source.tar.gz`) are uploaded to
-Tencent Cloud COS (`panecast/cmux/`), while `appcast.xml`, `release.json`,
-`install.sh`, checksums, and static pages are atomically updated on
-`ningzx.cn`, preserving `windows.json` and all other Panecast downloads.
+The Mac disk image, update ZIP, source archive and versioned installer go
+directly to Tencent Cloud COS (`panecast/cmux/`). The website receives
+only the small files that point to these downloads. Existing DR2 clients
+read `appcast.xml` on `ningzx.cn` and download the signed ZIP from COS.
+Keep the previous COS files available for users already downloading them.
