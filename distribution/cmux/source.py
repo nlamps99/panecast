@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Archive committed cmux source and its native source submodules."""
 import argparse
+import hashlib
 import io
 import json
+import re
 import subprocess
 import tarfile
 from pathlib import Path
@@ -12,6 +14,7 @@ SKIP_SUBMODULES = {'homebrew-cmux'}
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--repo', type=Path, required=True)
 parser.add_argument('--output', type=Path, required=True)
+parser.add_argument('--gateway', type=Path, help='Same verified gateway-public directory passed to package.py')
 parser.add_argument('--base-ref', default='v2.0.0-upstream-base')
 parser.add_argument('--upstream-version', default='2.0.0')
 parser.add_argument('--upstream-commit', default='2e047c0d4dadee6596b5e2ea27b4fce985d8f8da')
@@ -34,6 +37,18 @@ if gitmodules.is_file():
             submodule_names.append(parts[1])
 
 prefix = 'cmux-dr2-source/'
+distribution = Path(__file__).resolve().parent
+root = distribution.parents[1]
+gateway = None
+if args.gateway:
+    gateway = json.loads((args.gateway / 'releases.json').read_text())['mac']
+    version = gateway['version']
+    if not re.fullmatch(r'\d+\.\d+\.\d+', version) or gateway['file'] != f'panecast-cli-{version}.tgz':
+        raise SystemExit('Unexpected gateway name')
+    payload = args.gateway / gateway['file']
+    if payload.is_symlink() or hashlib.sha256(payload.read_bytes()).hexdigest() != gateway['sha256']:
+        raise SystemExit('Unverified gateway payload')
+
 components = [{'path': '.', 'commit': commit}]
 for name in submodule_names:
     tree = subprocess.check_output(['git', '-C', str(repo), 'ls-tree', 'HEAD', name], text=True).strip()
@@ -65,6 +80,26 @@ with tarfile.open(args.output, 'w:gz') as destination:
         'upstreamCommit': args.upstream_commit,
         'components': components,
     }
+    if gateway:
+        # This is the exact npm archive with readable JS, dependency licenses
+        # and vendor executables. Include the native helper sources separately.
+        revisions['gateway'] = {k: gateway[k] for k in ('file', 'version', 'sha256')}
+        directory = prefix + 'selfhost/panecast/'
+        destination.add(payload, arcname=directory + 'gateway-public/' + payload.name)
+        destination.add(args.gateway / 'releases.json', arcname=directory + 'gateway-public/releases.json')
+        files = ['LICENSE', 'distribution/mac-helper.mjs', 'relay/Package.swift', 'relay/Package.resolved',
+                 'client/modules/terminal-input/Package.swift', 'client/modules/file-peer/peer/go.mod',
+                 'client/modules/file-peer/peer/go.sum', 'client/modules/file-peer/ios/FilePeerNotices.txt']
+        for subtree, pattern in [('relay/Sources', '*.swift'), ('client/modules/terminal-input/macos', '*.swift'),
+                                 ('client/modules/terminal-input/ios/LampDeskStream', '*.swift'),
+                                 ('client/modules/file-peer/peer', '*.go')]:
+            files.extend(str(p.relative_to(root)) for p in sorted((root / subtree).rglob(pattern)))
+        for name in files:
+            path = root / name
+            if path.is_symlink() or not path.resolve().is_relative_to(root):
+                raise SystemExit('Unexpected symlink in gateway source: ' + name)
+            destination.add(path, arcname=directory + name, recursive=False)
+        destination.add(distribution.parent / 'release.json', arcname=prefix + 'selfhost/release.json')
     data = (json.dumps(revisions, indent=2) + '\n').encode()
     info = tarfile.TarInfo(prefix + 'SOURCE-REVISIONS.json')
     info.size = len(data)
@@ -74,7 +109,6 @@ with tarfile.open(args.output, 'w:gz') as destination:
     info = tarfile.TarInfo(prefix + 'DR2.patch')
     info.size, info.mode = len(patch), 0o644
     destination.addfile(info, io.BytesIO(patch))
-    distribution = Path(__file__).resolve().parent
     for name in [
         'package.py',
         'source.py',

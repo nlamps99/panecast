@@ -41,9 +41,10 @@
       <div class="steps">
         <article><span>01</span><h3>安装或升级应用</h3><p>打开 DMG 将 cmux DR2 拖进「应用程序」，或直接运行下方终端安装器；已安装旧版 DR2 也可在应用内一键检查更新。</p></article>
         <article><span>02</span><h3>使用 Panecast 账号登录</h3><p>点击左下角登录入口，直接输入你在 Panecast 使用的用户名与密码（无需注册第二套账号）。</p></article>
-        <article><span>03</span><h3>连接 Panecast 手机访问</h3><p>点击左下角头像菜单 →「Panecast 手机访问」，可一键安装、启动网关或显示配对二维码，在手机端实时查看终端与 Agent 对话。</p></article>
+        <article><span>03</span><h3>手机登录同一账号</h3><p>DR2 登录后会启动内置网关。手机登录同一账号就能看到这台 Mac。网关收到新版通知后会自动下载，等手机和桌面端断开后再更新。</p></article>
       </div>
-      <div class="installer"><div class="code-title"><span>终端安装器</span><button id="copy" type="button">复制命令</button></div><pre><code id="install-command">curl -fsSL https://ningzx.cn/panecast/cmux/install.sh | bash</code></pre><p>按 ⌘ + 空格，输入「终端」并回车，粘贴以上命令。安装器会校验固定 SHA-256 和应用签名完整性，再处理这份应用的下载隔离标记；升级时保留旧应用备份。</p></div>
+      <p class="muted">已有独立网关的电脑会保留原配置。官网脚本安装的旧网关可在左下角头像菜单的「Panecast 手机访问」升级一次，之后自动更新。Homebrew 和 npm 用户仍通过原包管理器升级。</p>
+      <div class="installer"><div class="code-title"><span>终端安装器</span><button id="copy" type="button">复制命令</button></div><pre><code id="install-command">curl -fsSL https://ningzx.cn/panecast/cmux/install.sh | bash</code></pre><p>按 ⌘ + 空格，输入「终端」并回车，粘贴以上命令。安装器会校验固定 SHA-256 和应用签名完整性，再处理这份应用的下载隔离标记。升级时保留旧应用备份。</p></div>
     </section>
     <section class="download windows" id="windows" hidden>
       <div class="download-info">

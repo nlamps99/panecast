@@ -232,6 +232,33 @@ def appcast(*, title, bundle_version, display_version, notes, url, length, signa
 '''
 
 
+def embed_gateway(app, directory, runtime, node):
+    """Stage the verified CLI and arm64 Node runtime before signing DR2."""
+    resources = app / 'Contents/Resources'
+    release = json.loads((directory / 'releases.json').read_text())['mac']
+    version = release['version']
+    if not re.fullmatch(r'\d+\.\d+\.\d+', version) or release['file'] != f'panecast-cli-{version}.tgz':
+        raise SystemExit('Unexpected gateway version')
+    archive = directory / release['file']
+    if sha256(archive) != release['sha256'] or sha256(runtime) != node['darwin-arm64']:
+        raise SystemExit('Gateway or Node checksum mismatch')
+    pkg = resources / 'panecast'
+    pkg.mkdir()
+    run('/usr/bin/tar', '-xzf', archive, '--strip-components=1', '-C', pkg)
+    if not (pkg / 'src/updates/runner.mjs').is_file():
+        raise SystemExit('The gateway does not support push updates')
+    binary = resources / 'bin/panecast-node'
+    root = 'node-v' + node['version'] + '-darwin-arm64'
+    with binary.open('xb') as stream:
+        run('/usr/bin/tar', '-xOzf', runtime, root + '/bin/node', stdout=stream)
+    binary.chmod(0o755)
+    with (resources / 'panecast-node-LICENSE.txt').open('wb') as stream:
+        run('/usr/bin/tar', '-xOf', runtime, root + '/LICENSE', stdout=stream)
+    if subprocess.check_output([binary, pkg / 'bin/panecast.mjs', '--version'], text=True).strip() != version:
+        raise SystemExit('Bundled gateway version check failed')
+    return {'version': version, 'sha256': release['sha256'], 'node': node['version']}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--app', type=Path, required=True)
@@ -240,6 +267,7 @@ def main():
     parser.add_argument('--source-commit', required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--revision', default='r1')
+    parser.add_argument('--gateway', type=Path, help='Verified gateway-public directory for a DR2 build with embedded gateway support')
     parser.add_argument('--upstream-version', help='Upstream release version (default: CFBundleShortVersionString)')
     parser.add_argument('--upstream-commit', default=DEFAULT_UPSTREAM_COMMIT)
     parser.add_argument('--notes', action='append', default=[], help='Release note line shown by the updater (repeatable)')
@@ -270,6 +298,10 @@ def main():
     version = original['CFBundleShortVersionString']
     upstream_version = args.upstream_version or version
     profile = original['CMUXSelfHostedConfiguration']
+    if profile.get('panecastBrokerURL') and not args.gateway:
+        parser.error('This DR2 build requires --gateway with the verified gateway-public directory')
+    if args.gateway and not profile.get('panecastBrokerURL'):
+        parser.error('The selected app must support embedded Panecast')
     if profile['origin'] != 'https://cmux.drinklake.com':
         parser.error('Unexpected self-hosted service origin')
     # Usernames map to <username>@users.drinklake.com in both cmux DR2 and the Panecast broker.
@@ -318,6 +350,8 @@ def main():
 
     stem = f'cmux-dr2-{upstream_version}-{args.revision}'
     base = 'https://ningzx.cn/panecast/cmux'
+    gateway_help = ('登录后内置网关自动启动。发布新版时自动下载，空闲时切换。已有独立网关的电脑继续沿用原配置。'
+                    if args.gateway else '从「Panecast 手机访问」安装或启动网关，手机登录同一账号即可连接。')
     readme = f'''cmux DR2 {upstream_version} / {args.revision}
 
 适用于 macOS 14 或更新版本，Apple Silicon（M 系列芯片）。
@@ -327,7 +361,7 @@ def main():
 主要特性
 - 完整保留 cmux 2.0 官方本地体验：多工作区终端、Chief 与子代理协作、Agent 对话面板、内置 Chromium 浏览器。
 - 与 Panecast 共用一套用户名和密码（无需单独注册第二套账号）。
-- 左下角头像菜单内置「Panecast 手机访问」：一键安装、配置、启动网关与显示扫码配对二维码，在手机或远程网页实时查看和操控这台 Mac 的终端与 Agent 对话。
+- 在左下角头像菜单的「Panecast 手机访问」中查看网关状态。
 
 安装
 1. 将 cmux DR2 拖到「应用程序」。
@@ -337,7 +371,7 @@ def main():
    安装器校验固定 SHA-256、应用标识、版本和签名完整性，
    然后仅移除本应用的下载隔离标记；不会关闭系统 Gatekeeper。
 3. 打开 cmux DR2，点击左下角登录，直接输入你的 Panecast 用户名和密码即可。
-4. 点击左下角头像菜单 →「Panecast 手机访问」，可一键安装或启动本机 Panecast 网关，手机登录同一账号即可随时连接。
+4. {gateway_help}
 
 升级
 有新版本时 cmux DR2 会在侧栏提示更新（更新源为 {FEED_URL}），点击即可升级；
@@ -399,6 +433,11 @@ JSON 必须含 origin、projectID、publishableClientKey、environment 四项（
         if app_dsym:
             strip_env['CMUX_APP_DSYM'] = str(app_dsym)
         run(repo / 'scripts/strip-release-bundle.sh', app, env=strip_env)
+        gateway = None
+        if args.gateway:
+            node = json.loads((HERE.parent / 'release.json').read_text())['node']
+            runtime = HERE.parents[1] / 'build/distribution/cache' / ('node-v' + node['version'] + '-darwin-arm64.tar.gz')
+            gateway = embed_gateway(app, args.gateway.resolve(), runtime, node)
         entitlements = plistlib.loads((repo / 'cmux.entitlements').read_bytes())
         for key in ['keychain-access-groups', 'com.apple.developer.web-browser.public-key-credential']:
             entitlements.pop(key, None)
@@ -417,6 +456,9 @@ JSON 必须含 origin、projectID、publishableClientKey、environment 四项（
         run('/bin/bash', repo / 'scripts/cmux-next/check-cef-credits.sh', app)
         run('/bin/bash', repo / 'scripts/cmux-next/check-cef-helper-jit.sh', app)
         run(app / 'Contents/Resources/bin/cmux', '--version')
+        if gateway:
+            resources = app / 'Contents/Resources'
+            run(resources / 'bin/panecast-node', resources / 'panecast/bin/panecast.mjs', '--version')
         zip_path = output / f'{stem}-macos-arm64.zip'
         run('/usr/bin/ditto', '-c', '-k', '--sequesterRsrc', '--keepParent', app, zip_path)
         signature = subprocess.run(
@@ -509,6 +551,8 @@ JSON 必须含 origin、projectID、publishableClientKey、environment 四项（
     if donor:
         manifest['chromium']['donor'] = donor
     manifest['bundleVersion'] = bundle_version
+    if gateway:
+        manifest['gateway'] = gateway
     manifest['downloadBase'] = DOWNLOAD_BASE
     manifest['update'] = {'feed': args.test_feed_url or FEED_URL, 'edSignature': signature, 'notes': args.notes}
     if args.test_feed_url:

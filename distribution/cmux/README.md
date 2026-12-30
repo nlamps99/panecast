@@ -27,9 +27,16 @@ repository `nlamps99/cmux-dr2` (branch `dr2-selfhost`), tracking upstream
    (`git@github.com:nlamps99/cmux-dr2.git`). Never push custom changes to
    `upstream`.
 2. Archive committed source and native submodules (`ghostty`, `ghostty-next`):
-   `python3 distribution/cmux/source.py --repo /Users/nzx/code/cmux-2-dev --output SOURCE.tar.gz`.
+   `python3 distribution/cmux/source.py --repo /Users/nzx/code/cmux-2-dev --gateway build/distribution/gateway-public --output SOURCE.tar.gz`.
+   From 2.0.0 r4 onward, the source archive also includes the complete published
+   gateway package (readable JS and licenses) and native helper sources in
+   `selfhost/panecast/`. Use the same gateway directory for the application.
 3. Package, thin, strip, ad-hoc sign, and EdDSA-sign the Sparkle archive:
-   `python3 distribution/cmux/package.py --app TAGGED_APP --repo /Users/nzx/code/cmux-2-dev --source SOURCE.tar.gz --source-commit SHA --output EMPTY_DIRECTORY --notes "..."`.
+   `python3 distribution/cmux/package.py --app TAGGED_APP --repo /Users/nzx/code/cmux-2-dev --source SOURCE.tar.gz --source-commit SHA --revision r4 --gateway build/distribution/gateway-public --output EMPTY_DIRECTORY --notes "..."`.
+   To repackage from an extracted source archive, the packaging scripts live in
+   `selfhost/distribution/`. Set `--gateway selfhost/panecast/gateway-public`
+   and place the stock Node arm64 archive named in `selfhost/release.json`
+   in `build/distribution/cache/`. The packager checks the runtime checksum.
    The packager requires the Chromium runtime. The pinned CEF artifact
    (`scripts/cmux-next/cef-manifest.json`) is private to Manaflow. If the
    native build warns `CEF unavailable`, pass
