@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 
 // Additional to the last four turns, exact recall hits and workspace notes.
-const BUDGET: usize = 16_000;
+const BUDGET: usize = optchat_core::VIEW;
 
 #[derive(Serialize, Deserialize)]
 struct Snapshot {
@@ -224,7 +224,7 @@ impl Book {
             |r| r.get(0),
         )?;
         let mut result = Vec::new();
-        for l in 2..=end.trailing_zeros().min(10) {
+        for l in 2..=end.trailing_zeros().min(62) {
             let node = NodeId::new(l, (end >> l) - 1);
             let (left, _) = node.children().context("缺少合并节点")?;
             let text = log.node(left).context("缺少早期摘要")?;
@@ -245,6 +245,7 @@ impl Book {
         self.record_turn(stream, request, question, reply, summary, &Value::Null)
     }
 
+    #[cfg(test)]
     pub fn record_turn(
         &mut self,
         stream: &str,
@@ -254,6 +255,30 @@ impl Book {
         summary: &str,
         merges: &Value,
     ) -> Result<()> {
+        self.save_turn(Turn {
+            stream,
+            request,
+            question,
+            reply,
+            summary,
+            merges,
+            ops: &[],
+            follow_up: &Value::Null,
+        })
+        .map(|_| ())
+    }
+
+    pub fn save_turn(&mut self, turn: Turn<'_>) -> Result<String> {
+        let Turn {
+            stream,
+            request,
+            question,
+            reply,
+            summary,
+            merges,
+            ops,
+            follow_up,
+        } = turn;
         let tx = self.conn.transaction()?;
         let log = Log {
             db: &tx,
@@ -267,7 +292,7 @@ impl Book {
             |r| r.get(0),
         )?;
         if duplicate {
-            return Ok(());
+            return Ok(String::new());
         }
         let mut mem = log.load()?;
         let redacted = secret(question) || secret(reply);
@@ -293,8 +318,53 @@ impl Book {
             merges,
         )?;
         tx.execute("INSERT INTO snapshots VALUES(?1,?2) ON CONFLICT(stream) DO UPDATE SET checkpoint=excluded.checkpoint",params![stream, Snapshot::encode(mem.checkpoint())?])?;
+        tx.execute(
+            "INSERT OR REPLACE INTO settings VALUES('active',?1)",
+            [stream],
+        )?;
+        let mut notice = String::new();
+        if !redacted
+            && (!ops.is_empty() || !follow_up.is_null())
+            && dream::who("user", question) == Some("person")
+        {
+            let id = tx.query_row(
+                "SELECT id FROM messages WHERE stream=?1 AND request=?2 AND kind='user'",
+                params![stream, request],
+                |r| r.get(0),
+            )?;
+            let person = dream::Line {
+                id,
+                who: "person",
+                text: question.to_owned(),
+                date: Local::now().to_rfc3339(),
+            };
+            // Daytime rules are kept with remember() as verified verbatim
+            // preferences. Only Dream sees numbered text for standing rules.
+            let allowed: Vec<_> = ops
+                .iter()
+                .filter(|op| op["path"] != files::RULES)
+                .cloned()
+                .collect();
+            let result =
+                review::apply(&tx, &allowed, &[person], &Default::default(), "turn", true)?;
+            let n = result.written.len() + result.deleted.len();
+            if n > 0 {
+                notice = format!("\n\n已更新 {n} 项记忆 · 输入「记忆」查看");
+            }
+            if !result.dropped.is_empty() {
+                notice += "\n部分记忆未通过校验，未保存。";
+            }
+            if !follow_up.is_null() {
+                if let Some(line) = wake::from_turn(&tx, follow_up, question, Local::now())? {
+                    notice += &format!("\n{line}");
+                } else {
+                    notice += "\n未设置定时跟进，请用「定时跟进 30m 内容」。";
+                }
+            }
+            notes::purge(&tx)?;
+        }
         tx.commit()?;
-        Ok(())
+        Ok(notice)
     }
 
     fn log<'a>(&'a self, stream: &'a str) -> Log<'a> {

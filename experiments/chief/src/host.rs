@@ -196,6 +196,7 @@ fn serve(home: &Path, socket: &Path, cancel: &AtomicBool, busy: &AtomicBool) -> 
     link.flush(&mut ledger, &path)?;
     let workspace = home.join("workspace.json").is_file();
     let mut next_check = std::time::Instant::now() + Duration::from_secs(60);
+    let mut next_review = std::time::Instant::now();
     let mut last_activity = None::<std::time::Instant>;
     loop {
         while !link.changed {
@@ -205,7 +206,13 @@ fn serve(home: &Path, socket: &Path, cancel: &AtomicBool, busy: &AtomicBool) -> 
                     next_check = std::time::Instant::now() + Duration::from_secs(60);
                     let quiet =
                         last_activity.is_none_or(|at| at.elapsed() >= Duration::from_secs(1800));
-                    if idle(&mut link, &ledger, home, cancel, busy, quiet).is_err() {
+                    let check = std::time::Instant::now() >= next_review;
+                    let result = idle(&mut link, &ledger, home, cancel, busy, quiet, check);
+                    busy.store(false, Ordering::Release);
+                    if matches!(result, Ok(true)) {
+                        next_review = std::time::Instant::now() + Duration::from_secs(600);
+                    }
+                    if result.is_err() {
                         eprintln!("车头本地记忆检查未完成，聊天仍可使用。");
                     }
                     continue;
@@ -345,8 +352,29 @@ pub fn run(socket: &Path, home: &Path) -> Result<()> {
     }
 }
 
-// Check-ins only post a local list. A night review has no tools. Foreground
-// messages preempt it and an uncommitted result is never applied after a move.
+// Any new foreground message preempts background inference. Validate the
+// project binding and selected service after each wait, before saving data.
+fn while_idle<T: Send>(
+    link: &Link,
+    cancel: &AtomicBool,
+    work: impl FnOnce() -> Result<T> + Send,
+) -> Result<T> {
+    thread::scope(|scope| {
+        let worker = scope.spawn(work);
+        while !worker.is_finished() {
+            if link.readable(180).unwrap_or(true) {
+                cancel.store(true, Ordering::Release);
+                break;
+            }
+        }
+        let result = worker
+            .join()
+            .map_err(|_| anyhow::anyhow!("后台任务已中断"))?;
+        ensure!(!cancel.load(Ordering::Acquire), "前台消息优先");
+        result
+    })
+}
+
 fn idle(
     link: &mut Link,
     ledger: &Ledger,
@@ -354,64 +382,105 @@ fn idle(
     cancel: &AtomicBool,
     busy: &AtomicBool,
     quiet: bool,
-) -> Result<()> {
-    use crate::{memory, workspace::Scope};
-    let scope = Scope::load(home)?;
-    if !memory::location(home, &scope)?.try_exists()? {
-        return Ok(());
-    }
-    let mut book = memory::Book::open(home, &scope)?;
-    let time = chrono::Local::now();
-    if let Some(line) = book.reminder(time)? {
-        scope.validate()?;
-        let key = format!("reminder-{}", time.timestamp());
-        link.op(&ledger.conversation,&key,json!({"kind":"message.send","client_msg_id":key,"parts":[{"type":"text","text":line}]}))?;
-        return Ok(());
-    }
-    if !quiet {
-        return Ok(());
-    }
-    let Some((stream, engine)) = ledger.review_scope(&scope)? else {
-        return Ok(());
+    check: bool,
+) -> Result<bool> {
+    use crate::{memory, workers, workspace::Scope};
+    let s = Scope::load(home)?;
+    let Some((stream, approved)) = ledger.review_scope(&s)? else {
+        return Ok(false);
     };
-    let Some(review) = book.scheduled_review(stream, time)? else {
-        return Ok(());
+    let engine = &crate::model::for_scope(&s)?;
+    if !memory::location(home, &s)?.try_exists()? || approved.provider() != engine.provider() {
+        return Ok(false);
+    }
+    let book = memory::Book::open(home, &s)?;
+    let valid = || -> Result<()> {
+        let current = Scope::load(home)?;
+        current.validate()?;
+        ensure!(
+            !cancel.load(Ordering::Acquire)
+                && ledger.review_scope(&current)?.is_some()
+                && &crate::model::for_scope(&current)? == engine,
+            "项目或模型已改变"
+        );
+        Ok(())
     };
-    scope.validate()?;
-    if &crate::model::for_scope(&scope)? != engine {
-        return Ok(());
-    }
-    cancel.store(false, Ordering::Release);
-    busy.store(true, Ordering::Release);
-    let result = review_while_idle(link, &review, engine, cancel);
-    busy.store(false, Ordering::Release);
-    if cancel.load(Ordering::Acquire) {
-        return Ok(());
-    }
-    let reply = result?;
-    let current = Scope::load(home)?;
-    current.validate()?;
-    if ledger.review_scope(&current)?.is_some() && &crate::model::for_scope(&current)? == engine {
-        book.apply_review(review, &reply)?;
-    }
-    Ok(())
-}
-
-fn review_while_idle(
-    link: &Link,
-    plan: &crate::memory::Review,
-    engine: &crate::model::Engine,
-    cancel: &AtomicBool,
-) -> Result<String> {
-    let prompt = plan.prompt();
-    thread::scope(|scope| {
-        let worker = scope.spawn(|| crate::workers::chat(engine, &prompt, cancel));
-        while !worker.is_finished() {
-            if link.readable(200).unwrap_or(true) {
-                cancel.store(true, Ordering::Release);
-                break;
-            }
+    let flush = |link: &mut Link| -> Result<()> {
+        if let Some((id, text)) = book.outgoing()? {
+            valid()?;
+            let key = format!("dr2-wake-{}", &digest(format!("{stream}:{id}"))[..24]);
+            link.op(&ledger.conversation,&key,json!({"kind":"message.send","client_msg_id":key,"parts":[{"type":"text","text":text}]}))?;
+            book.posted()?;
         }
-        worker.join().map_err(|_| anyhow::anyhow!("整理已中断"))?
-    })
+        Ok(())
+    };
+    let time = chrono::Local::now();
+    cancel.store(false, Ordering::Release);
+    flush(link)?;
+    if link.changed {
+        return Ok(false);
+    }
+    if let Some(mut w) = book.claim(time)? {
+        busy.store(true, Ordering::Release);
+        let result = (|| -> Result<()> {
+            valid()?;
+            if let Some(agent) = &w.agent {
+                let note = &w.note;
+                let report = while_idle(link, cancel, || s.dispatch(agent, note, cancel))?;
+                valid()?;
+                return book.dispatched(&mut w, &report);
+            }
+            let mut merged = Vec::new();
+            for pr in w.prs() {
+                if book.known_pr(stream, &pr)?
+                    && while_idle(link, cancel, || {
+                        Ok(workers::pr_merged(&pr, cancel).unwrap_or(false))
+                    })?
+                {
+                    merged.push(pr);
+                }
+            }
+            valid()?;
+            book.follow(
+                &mut w,
+                &ledger.follow_status(&s)?,
+                &merged,
+                |prompt, limit| {
+                    valid()?;
+                    let result = while_idle(link, cancel, || {
+                        workers::metered(engine, prompt, limit, cancel)
+                    })?;
+                    valid()?;
+                    Ok(result)
+                },
+            )
+        })();
+        if let Err(err) = result {
+            book.fail_wake(&mut w, cancel.load(Ordering::Acquire))?;
+            return Err(err);
+        }
+        flush(link)?;
+        return Ok(false);
+    }
+    if !check {
+        return Ok(false);
+    }
+    if book.review_due(stream, time, quiet)? {
+        busy.store(true, Ordering::Release);
+        let result = book.review_priced(stream, &engine.label(), time, |prompt| {
+            valid()?;
+            let reply = while_idle(link, cancel, || {
+                workers::metered(engine, prompt, None, cancel)
+            })?;
+            valid()?;
+            Ok(reply)
+        });
+        if let Err(e) = result {
+            if !cancel.load(Ordering::Acquire) {
+                book.review_failed(time)?;
+            }
+            return Err(e);
+        }
+    }
+    Ok(true)
 }

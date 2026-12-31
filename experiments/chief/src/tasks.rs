@@ -485,7 +485,17 @@ impl Ledger {
         let t = &mut self.tasks[pos];
         t.plan = Some(plan);
         t.finish(cancel);
-        Ok(t.details())
+        let mut text = t.details();
+        if t.phase == Phase::Reported
+            && memory::final_report(&t.reply)
+            && memory::location(home, s)?.exists()
+            && memory::Book::open(home, s)
+                .and_then(|book| book.agent_done(&format!("a{}", pos + 1)))
+                .is_err()
+        {
+            text += "\n待办状态未同步，下次跟进时会重新核对。";
+        }
+        Ok(text)
     }
 }
 
@@ -522,7 +532,7 @@ impl Ledger {
         &'a self,
         s: &Scope,
     ) -> Result<Option<(&'a str, &'a crate::model::Engine)>> {
-        if !self.dialog.allowed || self.dialog.scope != scope_id(s)? {
+        if !self.dialog.auto_memory || !self.dialog.allowed || self.dialog.scope != scope_id(s)? {
             return Ok(None);
         }
         Ok(self
@@ -530,5 +540,28 @@ impl Ledger {
             .stream
             .as_deref()
             .zip(self.dialog.engine.as_ref()))
+    }
+}
+
+impl Ledger {
+    /// Only status and locally verified terminal states enter a check-in.
+    /// File contents, task evidence and agent transcripts never accompany it.
+    pub fn follow_status(&self, s: &Scope) -> Result<serde_json::Value> {
+        let stamp = scope_id(s)?;
+        let mut data = serde_json::json!({});
+        for (i, t) in self
+            .tasks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| t.scope == stamp)
+            .rev()
+            .take(64)
+        {
+            let done = t.phase == Phase::Accepted
+                || (t.phase == Phase::Reported && memory::final_report(&t.reply));
+            data[format!("a{}", i + 1)] =
+                serde_json::json!({"id":t.id,"phase":t.phase,"final":done});
+        }
+        Ok(data)
     }
 }

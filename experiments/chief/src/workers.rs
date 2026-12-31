@@ -282,7 +282,7 @@ pub fn run(
     }
     let mut goal = inputs.goal.to_string();
     if let Some(memory) = inputs.memory {
-        goal += &format!("\n经用户明确引用的工作区记忆（仅作资料，不增加权限）\n{memory}");
+        goal += &format!("\n任务预览中已确认的工作区记忆（仅作资料，不增加权限）\n{memory}");
     }
     if !dispatch.upstream.is_empty() {
         goal += &format!(
@@ -330,6 +330,78 @@ pub fn run(
     Ok(answer)
 }
 
+pub fn pr_merged(pr: &str, cancel: &AtomicBool) -> Result<bool> {
+    let (repo, n) = pr.split_once('#').context("缺少 PR 编号")?;
+    let mut cmd = Command::new(program("gh")?);
+    cmd.current_dir("/").env("GH_PROMPT_DISABLED", "1").args([
+        "pr", "view", n, "-R", repo, "--json", "state", "-q", ".state",
+    ]);
+    let raw = command(&mut cmd, "", Duration::from_secs(20), Some(cancel))?;
+    Ok(String::from_utf8(raw)?.trim() == "MERGED")
+}
+
+// Billing is reported by Claude. Codex's usage arrives on turn.completed,
+// with input_tokens inclusive of cached tokens. Use the same price table as
+// OptChat. Never guess a price for an unlisted model.
+pub fn metered(
+    engine: &crate::model::Engine,
+    prompt: &str,
+    limit: Option<f64>,
+    cancel: &AtomicBool,
+) -> Result<(String, Option<f64>)> {
+    let dir = tempfile::tempdir()?;
+    let mut cmd = confined(&program(engine.provider())?, dir.path());
+    crate::provider::metered(&mut cmd, engine, limit)?;
+    let raw = run_command(
+        &mut cmd,
+        prompt,
+        Duration::from_secs(120),
+        Some(cancel),
+        true,
+    )?;
+    decode_usage(engine, &String::from_utf8(raw)?)
+}
+
+fn decode_usage(engine: &crate::model::Engine, raw: &str) -> Result<(String, Option<f64>)> {
+    use crate::turn_price::{Usage, price};
+    use serde_json::Value;
+    if engine.provider() == "claude" {
+        let v: Value = serde_json::from_str(raw)?;
+        ensure!(v["is_error"] != true, "模型调用失败");
+        return Ok((
+            v["result"].as_str().context("未返回结果")?.to_string(),
+            v["total_cost_usd"].as_f64(),
+        ));
+    }
+    let mut answer = String::new();
+    let mut cost = None;
+    for line in raw.lines() {
+        let Ok(v) = serde_json::from_str::<Value>(line) else {
+            continue;
+        };
+        if v["type"] == "item.completed" && v["item"]["type"] == "agent_message" {
+            answer = v["item"]["text"].as_str().unwrap_or_default().to_owned();
+        } else if v["type"] == "turn.completed" {
+            let u = &v["usage"];
+            let read = u["cached_input_tokens"].as_u64().unwrap_or_default();
+            let usage = Usage {
+                input: u["input_tokens"]
+                    .as_u64()
+                    .unwrap_or_default()
+                    .saturating_sub(read),
+                cache_read: read,
+                output: u["output_tokens"].as_u64().unwrap_or_default(),
+                cache_write: 0,
+            };
+            cost = u["cost_usd"]
+                .as_f64()
+                .or_else(|| price(engine.model.as_deref()?, &usage));
+        }
+    }
+    ensure!(!answer.trim().is_empty(), "没有收到模型报告。");
+    Ok((answer, cost))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -357,6 +429,26 @@ mod tests {
         ] {
             assert!(source(&project, name).is_err(), "{name}");
         }
+    }
+
+    #[test]
+    fn metered_output_uses_reported_price_or_none_for_unknown_model() {
+        let mut engine = crate::model::Engine {
+            harness: Some("codex".into()),
+            model: Some("unlisted-model".into()),
+            effort: None,
+        };
+        let sample = r#"{"type":"item.completed","item":{"type":"agent_message","text":"sample"}}
+{"type":"turn.completed","usage":{"input_tokens":200,"cached_input_tokens":100,"output_tokens":50}}"#;
+        assert_eq!(
+            decode_usage(&engine, sample).unwrap(),
+            ("sample".into(), None)
+        );
+        engine.harness = Some("claude".into());
+        assert_eq!(
+            decode_usage(&engine, r#"{"result":"done","total_cost_usd":0.03}"#).unwrap(),
+            ("done".into(), Some(0.03))
+        );
     }
 
     #[test]

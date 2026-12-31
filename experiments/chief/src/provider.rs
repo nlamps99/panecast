@@ -13,6 +13,17 @@ fn forward(cmd: &mut Command, keys: &[&str]) {
 }
 
 pub fn configure(cmd: &mut Command, engine: &Engine) -> Result<()> {
+    configure_output(cmd, engine, false, None)
+}
+pub fn metered(cmd: &mut Command, engine: &Engine, limit: Option<f64>) -> Result<()> {
+    configure_output(cmd, engine, true, limit)
+}
+fn configure_output(
+    cmd: &mut Command,
+    engine: &Engine,
+    json: bool,
+    limit: Option<f64>,
+) -> Result<()> {
     forward(
         cmd,
         &[
@@ -25,7 +36,7 @@ pub fn configure(cmd: &mut Command, engine: &Engine) -> Result<()> {
     );
     match engine.provider() {
         "codex" => codex(cmd, engine)?,
-        "claude" => claude(cmd, engine)?,
+        "claude" => claude(cmd, engine, json, limit)?,
         _ => anyhow::bail!("点击顶部头像，选择 Codex 或 Claude Code。"),
     }
     if let Some(id) = engine.model.as_deref() {
@@ -33,6 +44,9 @@ pub fn configure(cmd: &mut Command, engine: &Engine) -> Result<()> {
         cmd.args(["--model", id]);
     }
     if engine.provider() == "codex" {
+        if json {
+            cmd.arg("--json");
+        }
         cmd.arg("-");
     }
     Ok(())
@@ -124,7 +138,7 @@ fn codex_connection(cmd: &mut Command, cfg: &toml::Table) -> Result<()> {
     Ok(())
 }
 
-fn claude(cmd: &mut Command, engine: &Engine) -> Result<()> {
+fn claude(cmd: &mut Command, engine: &Engine, json: bool, limit: Option<f64>) -> Result<()> {
     // Restricted mode ignores the user settings file. Keep only transport and
     // auth names from the user's home, never a project's .claude directory.
     let cfg = model::claude_settings()?;
@@ -162,8 +176,11 @@ fn claude(cmd: &mut Command, engine: &Engine) -> Result<()> {
         "--disable-slash-commands",
         "--no-session-persistence",
         "--output-format",
-        "text",
+        if json { "json" } else { "text" },
     ]);
+    if let Some(limit) = limit {
+        cmd.arg("--max-budget-usd").arg(limit.to_string());
+    }
     if let Some(effort) = engine.effort.as_deref() {
         cmd.args(["--effort", effort]);
     }

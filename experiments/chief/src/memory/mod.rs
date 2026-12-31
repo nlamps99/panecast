@@ -1,19 +1,25 @@
 //! One local OptChat store per verified workspace + project. The conversation
 //! owner keeps its transcript separately. Only successful, consented AI turns
-//! enter the tree. Changing provider starts a new, unlinked stream.
+//! enter the tree. Models share one stream within that boundary.
+mod check_in;
 mod commands;
+mod dream;
+mod files;
 mod notes;
+mod remember;
 mod review;
 mod search;
 #[cfg(test)]
 mod tests;
 mod tree;
+mod wake;
 
 use crate::{digest, private_dir, workspace::Scope};
 use anyhow::{Context, Result, bail, ensure};
+pub use check_in::report_is_final as final_report;
 use chrono::Local;
 pub use commands::{Action, parse};
-pub use review::Review;
+
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use std::{
@@ -22,6 +28,16 @@ use std::{
     time::Duration,
 };
 
+pub struct Turn<'a> {
+    pub stream: &'a str,
+    pub request: &'a str,
+    pub question: &'a str,
+    pub reply: &'a str,
+    pub summary: &'a str,
+    pub merges: &'a Value,
+    pub ops: &'a [Value],
+    pub follow_up: &'a Value,
+}
 pub struct Book {
     conn: Connection,
 }
@@ -107,8 +123,12 @@ impl Book {
             "PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON; PRAGMA synchronous=FULL;",
         )?;
         match conn.pragma_query_value(None, "user_version", |r| r.get::<_, i32>(0))? {
-            0 => conn.execute_batch(include_str!("schema.sql"))?,
-            1 => (),
+            0 => {
+                conn.execute_batch(include_str!("schema.sql"))?;
+                conn.execute_batch(include_str!("upgrade.sql"))?;
+            }
+            1 => conn.execute_batch(include_str!("upgrade.sql"))?,
+            2 => (),
             _ => bail!("记忆库来自较新的车头，请升级后再打开。"),
         }
         Ok(Self { conn })
@@ -132,8 +152,67 @@ impl Book {
         let (past, end) = self.view(stream, recent)?;
         let matches = self.matches(Some((stream, end)), question, 4)?;
         let merge = self.merge_inputs(stream)?;
+        let rows = notes::rows(&self.conn)?;
         Ok(
-            json!({"history":past,"recall":matches,"merge":merge,"workspace":self.note_context(question)?}),
+            json!({"history":past,"recall":matches,"merge":merge,"workspace":self.note_context(question)?,
+             "profile":notes::profile(&rows),"files":files::block_text(&rows),
+             "now": Local::now().to_rfc3339(), "followups":self.pending()?, "last_check_in": self.setting("last_post")?}),
         )
+    }
+}
+
+impl Book {
+    pub fn active(&self) -> Result<Option<String>> {
+        self.setting("active")
+    }
+    pub fn detach(&self) -> Result<()> {
+        self.conn.execute(
+            "DELETE FROM settings WHERE key IN ('active','last_post')",
+            [],
+        )?;
+        Ok(())
+    }
+
+    /// Read requests from the planner are restricted to virtual project files
+    /// and the active conversation; they cannot access other streams or paths.
+    pub fn lookup(&self, stream: &str, request: &Value) -> Result<Value> {
+        let arg = request["arg"].as_str().context("缺少记忆查询参数")?;
+        ensure!(arg.len() <= 512, "参数太长");
+        let result = match request["tool"].as_str() {
+            Some("memory_read") => {
+                let rows = notes::rows(&self.conn)?;
+                if arg == "index.md" {
+                    files::index_text(&rows, 48_000)
+                } else {
+                    rows.into_iter()
+                        .find(|r| r.path == arg)
+                        .context("找不到笔记")?
+                        .body
+                }
+            }
+            Some("recall") => self
+                .matches(Some((stream, i64::MAX as u64)), arg, 8)?
+                .join("\n"),
+            Some("zoom") => self.zoom(stream, arg)?,
+            Some("original" | "date") => {
+                let id: i64 = arg
+                    .split_whitespace()
+                    .next()
+                    .unwrap_or("")
+                    .trim_start_matches('h')
+                    .parse()?;
+                ensure!(
+                    self.conn.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM messages WHERE id=?1 AND stream=?2)",
+                        params![id, stream],
+                        |r| r.get::<_, bool>(0)
+                    )?,
+                    "找不到原文"
+                );
+                self.original(arg, request["tool"] == "date")?
+            }
+            _ => bail!("未知记忆工具"),
+        };
+        Ok(json!({"request":request,"result":optchat_core::cut_at_bytes(&result,48_000)}))
     }
 }

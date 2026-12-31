@@ -131,6 +131,9 @@ impl Ledger {
             "成员概览" => self.available(&s),
             "进度" | "status" | "任务" => Ok(self.progress(&s)),
             "拒绝对话" | "停用对话" => {
+                if verb == "停用对话" {
+                    memory::Book::open(home, &s)?.detach()?;
+                }
                 self.dialog = dialog::Dialog::default();
                 Ok("已关闭 AI 对话。聊天记录仍在这里，成员和进度可以继续查。".into())
             }
@@ -262,20 +265,33 @@ impl Ledger {
             .stream
             .as_deref()
             .filter(|_| self.dialog.allowed);
+        if let Action::Dispatch(args) = action {
+            stream.context("请先同意开启 AI 对话。")?;
+            let (time, rest) = split(args);
+            let (handle, goal) = split(rest);
+            let rows = s.roster()?;
+            let mut found = rows.iter().filter(|a| a.handle() == handle);
+            let agent = found.next().context("用「成员」核实当前会话编号。")?;
+            ensure!(
+                found.next().is_none() && !goal.is_empty(),
+                "请指定唯一会话和任务原文。"
+            );
+            return book.timer(&format!("{time} {goal}"), Some(agent));
+        }
         if matches!(action, Action::Review) {
             let id = stream.context("请先在本项目发一条自由提问，并同意开启 AI 对话。")?;
-            let Some(plan) = book.review(id)? else {
-                return Ok("没有新增的 AI 对话需要整理。".into());
-            };
             let engine = self.dialog.engine.as_ref().context("缺少当前模型。")?;
-            let reply = workers::chat(engine, &plan.prompt(), cancel)?;
-            s.validate()?;
-            ensure!(
-                scope_id(&Scope::load(home)?)? == scope_id(s)?
-                    && &crate::model::for_scope(s)? == engine,
-                "项目或模型已改变，未保存整理结果。"
-            );
-            return book.apply_review(plan, &reply);
+            return book.review_priced(id, &engine.label(), chrono::Local::now(), |prompt| {
+                let reply = workers::metered(engine, prompt, None, cancel)?;
+                s.validate()?;
+                ensure!(
+                    !cancel.load(Ordering::Acquire)
+                        && scope_id(&Scope::load(home)?)? == scope_id(s)?
+                        && &crate::model::for_scope(s)? == engine,
+                    "项目或模型已改变，未保存整理结果。"
+                );
+                Ok(reply)
+            });
         }
         let mut text = book.run(action, stream)?;
         if reset {

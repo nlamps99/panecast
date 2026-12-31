@@ -494,11 +494,22 @@ print(json.dumps(out))
                 .unwrap()
                 .contains("result-1")
         );
+        // A timer sends only the exact confirmed text to the verified session.
+        let book = crate::memory::Book::open(dir.path(), &scope).unwrap();
+        book.timer("1m timed-test", Some(&target)).unwrap();
+        let due = chrono::Local::now() + chrono::TimeDelta::minutes(2);
+        let mut wake = book.claim(due).unwrap().unwrap();
+        let report = scope
+            .dispatch(wake.agent.as_ref().unwrap(), &wake.note, &cancel)
+            .unwrap();
+        book.dispatched(&mut wake, &report).unwrap();
+        assert!(book.outgoing().unwrap().unwrap().1.contains("result-1"));
+        assert!(book.claim(due).unwrap().is_none());
         fs::write(&state, "moves-during").unwrap();
         assert!(scope.dispatch(&target, "run-2", &cancel).is_err());
         assert_eq!(
             fs::read_to_string(dir.path().join("sends")).unwrap(),
-            "run-1\nrun-2\n"
+            "run-1\ntimed-test\nrun-2\n"
         );
     }
 }

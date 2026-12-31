@@ -5,6 +5,7 @@ mod memory;
 mod model;
 mod provider;
 mod tasks;
+mod turn_price;
 mod workers;
 mod workspace;
 
