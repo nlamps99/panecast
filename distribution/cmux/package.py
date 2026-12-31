@@ -269,6 +269,15 @@ def embed_chief(app, binary):
     shutil.copyfile(binary, host)
     host.chmod(0o755)
     cli.symlink_to(host.name)
+    # The workspace helper links the upstream GPL OptChat memory engine.
+    # Support both a normal checkout and the unpacked DR2 source archive.
+    roots = (HERE.parents[1], HERE.parent / 'panecast')
+    source = next((path for base in roots
+                   if (path := base / 'experiments/chief/vendor/optchat-core').is_dir()), None)
+    if source is None:
+        raise SystemExit('Missing optchat-core license and upstream notice')
+    for name in ('LICENSE', 'UPSTREAM.md'):
+        shutil.copyfile(source / name, folder.parent / ('optchat-core-' + name))
 
 
 def check_chief(app):
@@ -379,7 +388,7 @@ def main():
 右键本机工作区选择「新建车头」，或将鼠标移到工作区名称上，点击皇冠。已有车头标签时会切回它。
 终端里也可以运行 dr2-chief open。在车头中输入「结构」查看分工。
 输入「结构 代码」或「结构 科研」查看预设。输入「编排 会审 甲 + 乙 → 丙」可定义自己的协作顺序。
-每个工作区单独保存任务、成员和验收结论。输入「帮助」查看命令。
+每个工作区单独保存任务、成员和验收结论。输入「记忆帮助」查看如何保存笔记、查找原文和跟进待办。夜间模型整理默认关闭。
 点击车头头像可选择 Codex 或 Claude Code。只读角色在任务确认后会将相关材料发给所选模型。手动交付无需模型。
 已有 Codex 或 Claude 会话保留原有工具和文件权限。
 

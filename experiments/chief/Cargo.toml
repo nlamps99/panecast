@@ -1,6 +1,7 @@
 [package]
 name = "dr2-chief"
-version = "0.3.2"
+version = "0.4.0"
+license = "GPL-3.0-or-later"
 edition = "2024"
 publish = false
 
@@ -17,3 +18,10 @@ sha2 = "0.10"
 tempfile = "3"
 signal-hook = "0.3"
 toml = { version = "1", default-features = false, features = ["std", "parse", "serde", "display"] }
+optchat-core = { path = "vendor/optchat-core" }
+rusqlite = { version = "0.32", features = ["bundled"] }
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+
+[workspace]
+members = ["vendor/optchat-core"]
+resolver = "3"

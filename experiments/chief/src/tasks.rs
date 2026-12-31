@@ -1,7 +1,7 @@
 use crate::{
     digest,
     flow::{Actor, Plan, State, Team},
-    save, workers,
+    memory, save, workers,
     workspace::{Agent, Scope, clean},
 };
 use anyhow::{Context, Result, ensure};
@@ -19,6 +19,7 @@ mod dialog;
 pub use dialog::{PROMPTS, welcome};
 
 pub const HELP: &str = "点聊天顶部头像选择模型，发送「当前模型」查看选择。输入「关闭 AI 对话」停止发送。\n\
+发送「记忆帮助」可查看长期笔记、历史检索和待办。\n\
 先看「结构」或「结构 科研」。同一工作区可保存多套协作方式。\n\
 编排 评审 甲 + 乙 → 丙   独立交付后汇合\n\
 编排 讨论 甲 ↔ 乙 → 丙   互评一轮后汇合\n\
@@ -270,20 +271,33 @@ impl Ledger {
             .context("本工作区没有这个任务。输入「进度」查看编号。")
     }
 
-    fn request(&mut self, s: &Scope, id: &str, flow: &str, args: &str) -> Result<String> {
+    fn request(
+        &mut self,
+        home: &Path,
+        s: &Scope,
+        id: &str,
+        flow: &str,
+        args: &str,
+    ) -> Result<String> {
         self.choice = None;
         let (memory, args) = if let Some(reference) = args.strip_prefix('^') {
             let (key, rest) = split(reference);
-            let prior = &self.tasks[self.position(key)?];
-            ensure!(prior.phase == Phase::Accepted, "只能引用已验收的结论。");
-            (
-                Some(format!(
+            let note = if key.starts_with('m') {
+                memory::Book::open(home, s)?.reference(key)?
+            } else {
+                let prior = &self.tasks[self.position(key)?];
+                ensure!(prior.phase == Phase::Accepted, "只能引用已验收的结论。");
+                ensure!(
+                    prior.scope == scope_id(s)?,
+                    "这条结论来自不同的项目或连接，请核对原任务。"
+                );
+                format!(
                     "#{} · {}",
                     prior.id,
                     prior.accepted.as_deref().context("结论缺失")?
-                )),
-                rest,
-            )
+                )
+            };
+            (Some(note), rest)
         } else {
             (None, args)
         };
@@ -501,4 +515,20 @@ pub fn status(home: &Path, scope: &Scope, key: Option<&str>) -> Result<String> {
         result += "\n还没有任务。"
     }
     Ok(result)
+}
+
+impl Ledger {
+    pub fn review_scope<'a>(
+        &'a self,
+        s: &Scope,
+    ) -> Result<Option<(&'a str, &'a crate::model::Engine)>> {
+        if !self.dialog.allowed || self.dialog.scope != scope_id(s)? {
+            return Ok(None);
+        }
+        Ok(self
+            .dialog
+            .stream
+            .as_deref()
+            .zip(self.dialog.engine.as_ref()))
+    }
 }

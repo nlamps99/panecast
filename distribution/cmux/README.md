@@ -14,7 +14,7 @@ repository `nlamps99/cmux-dr2` (branch `dr2-selfhost`), tracking upstream
   the DR2 Ed25519 key (`~/.cmuxremote/dr2-release/sparkle-ed25519-private.key`).
 - Sidebar profile menu integration for Panecast mobile/web remote gateway
   ("Panecast 手机访问"), alongside Agent chat panes and embedded Chromium.
-- The DR2 workspace assistant 车头 (0.3.2) for macOS. Click a local workspace’s crown to open its native conversation. Click the avatar to choose Codex or Claude Code, a model and a reasoning level for that workspace. The default follows this build’s global settings. The CLI remains available through `dr2-chief open`.
+- The DR2 workspace assistant 车头 (0.4.0) for macOS. Click a local workspace’s crown to open its native conversation. Click the avatar to choose Codex or Claude Code, a model and a reasoning level for that workspace. The default follows this build’s global settings. Use the plus menu for local notes, history search and open tasks. The CLI remains available through `dr2-chief open`.
   See the [assistant README](../../experiments/chief/README.md) for the workflow syntax and agent permissions.
 
 ## Build & Release Steps
@@ -39,6 +39,7 @@ repository `nlamps99/cmux-dr2` (branch `dr2-selfhost`), tracking upstream
 3. Build the committed workspace Chief on Apple Silicon with
    `cargo build --locked --release --manifest-path experiments/chief/Cargo.toml --target-dir build/chief`.
    The extracted archive contains this crate under `selfhost/panecast/experiments/chief/`.
+   The assistant links optchat-core under GPL-3.0-or-later. Keep its license, source, and the matching build scripts with the release.
    Pass the built binary to the packager. It installs the host and the
    `dr2-chief` symlink before signing and records the signed binary digest.
    Package, thin, strip, ad-hoc sign, and EdDSA-sign the Sparkle archive:

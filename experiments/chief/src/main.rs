@@ -1,6 +1,7 @@
 mod engine;
 mod flow;
 mod host;
+mod memory;
 mod model;
 mod provider;
 mod tasks;

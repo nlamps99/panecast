@@ -6,6 +6,7 @@ use std::{
     env,
     fs::{self, OpenOptions},
     io::{BufRead, BufReader, Read, Seek, Write},
+    os::fd::AsRawFd,
     os::unix::{
         fs::{FileTypeExt, PermissionsExt},
         net::{UnixListener, UnixStream},
@@ -26,6 +27,25 @@ struct Link {
 }
 
 impl Link {
+    // Wait before reading a whole JSON line. A read timeout could discard
+    // the first half of a message delivered in two writes.
+    fn readable(&self, ms: i32) -> Result<bool> {
+        if !self.reader.buffer().is_empty() {
+            return Ok(true);
+        }
+        let mut descriptor = libc::pollfd {
+            fd: self.reader.get_ref().as_raw_fd(),
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: we borrow the open socket and one initialized pollfd.
+        let n = unsafe { libc::poll(&mut descriptor, 1, ms) };
+        if n < 0 {
+            return Err(std::io::Error::last_os_error().into());
+        }
+        Ok(n > 0)
+    }
+
     fn recv(&mut self) -> Result<Value> {
         let mut raw = String::new();
         ensure!(
@@ -174,8 +194,26 @@ fn serve(home: &Path, socket: &Path, cancel: &AtomicBool, busy: &AtomicBool) -> 
     let mut first = !path.try_exists()?;
     let mut ledger = Ledger::load(&path, &chat)?;
     link.flush(&mut ledger, &path)?;
+    let workspace = home.join("workspace.json").is_file();
+    let mut next_check = std::time::Instant::now() + Duration::from_secs(60);
+    let mut last_activity = None::<std::time::Instant>;
     loop {
         while !link.changed {
+            if workspace {
+                let wait = next_check.saturating_duration_since(std::time::Instant::now());
+                if wait.is_zero() {
+                    next_check = std::time::Instant::now() + Duration::from_secs(60);
+                    let quiet =
+                        last_activity.is_none_or(|at| at.elapsed() >= Duration::from_secs(1800));
+                    if idle(&mut link, &ledger, home, cancel, busy, quiet).is_err() {
+                        eprintln!("车头本地记忆检查未完成，聊天仍可使用。");
+                    }
+                    continue;
+                }
+                if !link.readable(wait.as_millis().max(1) as i32)? {
+                    continue;
+                }
+            }
             link.recv()?;
         }
         link.changed = false;
@@ -216,6 +254,7 @@ fn serve(home: &Path, socket: &Path, cancel: &AtomicBool, busy: &AtomicBool) -> 
                 .collect::<Vec<_>>()
                 .join("\n");
             let key = format!("dr2:{}", &digest(format!("{chat}:{id}"))[..24]);
+            last_activity = Some(std::time::Instant::now());
             ledger.through = seq;
             // A crash after this point must not execute the same command again.
             ledger.outbox = Some((
@@ -304,4 +343,75 @@ pub fn run(socket: &Path, home: &Path) -> Result<()> {
             }
         }
     }
+}
+
+// Check-ins only post a local list. A night review has no tools. Foreground
+// messages preempt it and an uncommitted result is never applied after a move.
+fn idle(
+    link: &mut Link,
+    ledger: &Ledger,
+    home: &Path,
+    cancel: &AtomicBool,
+    busy: &AtomicBool,
+    quiet: bool,
+) -> Result<()> {
+    use crate::{memory, workspace::Scope};
+    let scope = Scope::load(home)?;
+    if !memory::location(home, &scope)?.try_exists()? {
+        return Ok(());
+    }
+    let mut book = memory::Book::open(home, &scope)?;
+    let time = chrono::Local::now();
+    if let Some(line) = book.reminder(time)? {
+        scope.validate()?;
+        let key = format!("reminder-{}", time.timestamp());
+        link.op(&ledger.conversation,&key,json!({"kind":"message.send","client_msg_id":key,"parts":[{"type":"text","text":line}]}))?;
+        return Ok(());
+    }
+    if !quiet {
+        return Ok(());
+    }
+    let Some((stream, engine)) = ledger.review_scope(&scope)? else {
+        return Ok(());
+    };
+    let Some(review) = book.scheduled_review(stream, time)? else {
+        return Ok(());
+    };
+    scope.validate()?;
+    if &crate::model::for_scope(&scope)? != engine {
+        return Ok(());
+    }
+    cancel.store(false, Ordering::Release);
+    busy.store(true, Ordering::Release);
+    let result = review_while_idle(link, &review, engine, cancel);
+    busy.store(false, Ordering::Release);
+    if cancel.load(Ordering::Acquire) {
+        return Ok(());
+    }
+    let reply = result?;
+    let current = Scope::load(home)?;
+    current.validate()?;
+    if ledger.review_scope(&current)?.is_some() && &crate::model::for_scope(&current)? == engine {
+        book.apply_review(review, &reply)?;
+    }
+    Ok(())
+}
+
+fn review_while_idle(
+    link: &Link,
+    plan: &crate::memory::Review,
+    engine: &crate::model::Engine,
+    cancel: &AtomicBool,
+) -> Result<String> {
+    let prompt = plan.prompt();
+    thread::scope(|scope| {
+        let worker = scope.spawn(|| crate::workers::chat(engine, &prompt, cancel));
+        while !worker.is_finished() {
+            if link.readable(200).unwrap_or(true) {
+                cancel.store(true, Ordering::Release);
+                break;
+            }
+        }
+        worker.join().map_err(|_| anyhow::anyhow!("整理已中断"))?
+    })
 }

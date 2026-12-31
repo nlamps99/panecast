@@ -99,7 +99,12 @@ with tarfile.open(args.output, 'w:gz') as destination:
         directory = 'selfhost/panecast/experiments/chief/'
         revisions['workspaceChief'] = {'path': directory, 'version': chief_version, 'panecastCommit': chief_commit}
         files = ['Cargo.toml', 'Cargo.lock', 'README.md', 'tests/dr2_smoke.py', 'src/templates.json']
-        files.extend('src/' + p.name for p in sorted((chief / 'src').glob('*.rs')))
+        files.extend(str(p.relative_to(chief)) for p in sorted((chief / 'src').rglob('*.rs')))
+        files.append('src/memory/schema.sql')
+        core = chief / 'vendor/optchat-core'
+        files.extend('vendor/optchat-core/' + name for name in ('Cargo.toml', 'UPSTREAM.md', 'LICENSE'))
+        for subtree in ('src', 'tests'):
+            files.extend(str(p.relative_to(chief)) for p in sorted((core / subtree).rglob('*.rs')))
         for name in files:
             path = chief / name
             if path.is_symlink() or not path.resolve().is_relative_to(chief):

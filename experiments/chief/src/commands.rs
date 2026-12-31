@@ -43,6 +43,9 @@ impl Ledger {
         let (verb, args) = split(input);
         let id = &digest(format!("{}:{request}", s.key()))[..10];
         let (first, rest) = split(args);
+        if let Some(action) = memory::parse(input) {
+            return self.memory_command(home, &s, action, cancel);
+        }
         match verb {
             "结构" | "团队" if args.is_empty() => Ok(format!(
                 "工作区 · {}\n{}\n\n+ 同时开工   → 交接   ↔ 互评一轮\n输入「结构 名称」查看分工，「执行 名称 目标」发起任务。",
@@ -117,7 +120,7 @@ impl Ledger {
                 self.choice = None;
                 self.propose(&s, id, draft)
             }
-            "执行" => self.request(&s, id, first, rest),
+            "执行" => self.request(home, &s, id, first, rest),
             "模型" | "当前模型" | "你用的是什么模型" | "你用的是什么模型？" => {
                 Ok(format!(
                     "当前模型 · {}\n点击顶部头像可以修改当前工作区的模型。",
@@ -131,30 +134,13 @@ impl Ledger {
                 self.dialog = dialog::Dialog::default();
                 Ok("已关闭 AI 对话。聊天记录仍在这里，成员和进度可以继续查。".into())
             }
+            "旧版对话授权" => {
+                Ok("车头已升级记忆功能。之前的问题没有发送，请再发一次并查看新的授权说明。".into())
+            }
             "同意对话" => {
                 let question = self.dialog.waiting.take().context("没有待发送的问题。")?;
                 self.dialog.allowed = true;
-                self.converse(&s, id, &question, cancel)
-            }
-            "记忆" => {
-                let accepted = self
-                    .tasks
-                    .iter()
-                    .rev()
-                    .filter_map(|t| {
-                        t.accepted
-                            .as_ref()
-                            .map(|note| format!("#{} · {note}", t.id))
-                    })
-                    .take(12)
-                    .collect::<Vec<_>>();
-                if accepted.is_empty() {
-                    return Ok("还没有验收结论。任何任务都不会自动带入旧对话。".into());
-                }
-                Ok(format!(
-                    "{}\n用「执行 结构名 ^编号 目标」引用一条结论。",
-                    accepted.join("\n")
-                ))
+                self.converse(home, &s, id, &question, cancel)
             }
             "详情" | "成果" | "交付" | "验收" | "确认" | "confirm" | "取消" | "cancel" =>
             {
@@ -233,14 +219,14 @@ impl Ledger {
                 ensure!(pair.len() == 2, "用法示例  科研 复算 0.25 0.22");
                 workers::compare(pair[0], pair[1])
             }
-            "代码" | "code" if first == "检查" => self.request(&s, id, "检查", rest),
-            "代码" | "code" if args.starts_with('@') => self.request(&s, id, "审阅", args),
+            "代码" | "code" if first == "检查" => self.request(home, &s, id, "检查", rest),
+            "代码" | "code" if args.starts_with('@') => self.request(home, &s, id, "审阅", args),
             name if self.team.flows.contains_key(canonical(name)) => {
                 let flow = canonical(name);
                 if args.is_empty() {
                     return Ok(self.team.plan(flow)?.describe());
                 }
-                self.request(&s, id, flow, args)
+                self.request(home, &s, id, flow, args)
             }
             "帮助" | "help" | "?" | "" => Ok(format!(
                 "工作区 · {}\n项目 · {}\n\n{HELP}",
@@ -248,7 +234,76 @@ impl Ledger {
                 s.cwd.display()
             )),
             _ if text.starts_with('/') => Ok("没有这个指令。输入「帮助」查看示例。".into()),
-            _ => self.converse(&s, id, text, cancel),
+            _ => self.converse(home, &s, id, text, cancel),
         }
+    }
+}
+
+impl Ledger {
+    fn memory_command(
+        &mut self,
+        home: &Path,
+        s: &Scope,
+        action: memory::Action<'_>,
+        cancel: &AtomicBool,
+    ) -> Result<String> {
+        use memory::Action;
+        let mut book = memory::Book::open(home, s)?;
+        let show_all = matches!(action, Action::Read("记忆", ""));
+        let reset = matches!(action, Action::Edit("忘记", _) | Action::Clear(true));
+        if self.dialog.allowed {
+            match crate::model::for_scope(s) {
+                Ok(engine) => self.dialog.select(&engine),
+                Err(_) => self.dialog = dialog::Dialog::default(),
+            }
+        }
+        let stream = self
+            .dialog
+            .stream
+            .as_deref()
+            .filter(|_| self.dialog.allowed);
+        if matches!(action, Action::Review) {
+            let id = stream.context("请先在本项目发一条自由提问，并同意开启 AI 对话。")?;
+            let Some(plan) = book.review(id)? else {
+                return Ok("没有新增的 AI 对话需要整理。".into());
+            };
+            let engine = self.dialog.engine.as_ref().context("缺少当前模型。")?;
+            let reply = workers::chat(engine, &plan.prompt(), cancel)?;
+            s.validate()?;
+            ensure!(
+                scope_id(&Scope::load(home)?)? == scope_id(s)?
+                    && &crate::model::for_scope(s)? == engine,
+                "项目或模型已改变，未保存整理结果。"
+            );
+            return book.apply_review(plan, &reply);
+        }
+        let mut text = book.run(action, stream)?;
+        if reset {
+            self.dialog = dialog::Dialog::default();
+            self.choice = None;
+        }
+        if show_all {
+            let stamp = scope_id(s)?;
+            let accepted = self
+                .tasks
+                .iter()
+                .rev()
+                .filter(|t| t.scope == stamp)
+                .filter_map(|t| {
+                    t.accepted
+                        .as_ref()
+                        .map(|note| format!("#{} · {note}", t.id))
+                })
+                .take(12)
+                .collect::<Vec<_>>();
+            if !accepted.is_empty() {
+                text += &format!(
+                    "\n\n验收结论\n{}\n用「执行 结构名 ^编号 目标」引用一条结论。",
+                    accepted.join("\n")
+                );
+            }
+            text += "\n发送「记忆帮助」查看用法。";
+        }
+        Ok(text)
     }
 }
