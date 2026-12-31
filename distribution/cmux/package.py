@@ -376,7 +376,8 @@ def main():
     gateway_help = ('登录后内置网关自动启动。发布新版时自动下载，空闲时切换。已有独立网关的电脑继续沿用原配置。'
                     if args.gateway else '从「Panecast 手机访问」安装或启动网关，手机登录同一账号即可连接。')
     chief_help = '''工作区 Chief
-在目标工作区的项目目录运行 dr2-chief open，切到 Chief 标签，输入「结构」。
+右键本机工作区选择「新建 Chief」，或将鼠标移到工作区名称上，点击皇冠。已有 Chief 标签时会切回它。
+终端里也可以运行 dr2-chief open。在 Chief 中输入「结构」查看分工。
 输入「结构 代码」或「结构 科研」查看预设。输入「编排 会审 甲 + 乙 → 丙」可定义自己的协作顺序。
 每个工作区单独保存任务、成员和验收结论。输入「帮助」查看命令。
 手动交付无需模型。只读角色需登录 Claude Code，确认任务后会将相关材料发送给模型服务。
@@ -405,7 +406,8 @@ def main():
 4. {gateway_help}
 
 {chief_help}升级
-有新版本时 cmux DR2 会在侧栏提示更新（更新源为 {FEED_URL}），点击即可升级；
+从 macOS 菜单栏的「cmux DR2」菜单选择「检查更新」，按提示下载并重启。也可以点击侧栏的更新提示。
+更新源为 {FEED_URL}。
 旧版 cmux DR2（0.65.2 r3–r7）也会自动检测并升级至 2.0.0。
 独立应用标识：{bundle_id}
 此发行版与官方 cmux 完全隔离，不会通过官方更新渠道覆盖自身。
@@ -453,6 +455,7 @@ JSON 必须含 origin、projectID、publishableClientKey、environment 四项（
         # cmux 2.0 (CmuxNextUpdater) requires SUAllowsAutomaticUpdates=False so
         # Sparkle uses the app-owned sidebar update driver instead of silent replacement.
         info['CFBundleVersion'] = bundle_version
+        info['CMUXDR2WorkspaceChief'] = bool(args.chief)
         info['SUEnableAutomaticChecks'] = True
         info['SUAllowsAutomaticUpdates'] = False
         info['SUAutomaticallyUpdate'] = False
