@@ -36,7 +36,10 @@ impl Ledger {
         }
         let s = Scope::load(home)?;
         s.validate()?;
-        let input = text.trim().trim_start_matches('/');
+        let text = text.trim();
+        let plain = text.trim_start_matches('/');
+        let normalized = self.dialog.local(plain, &s)?;
+        let input = normalized.as_deref().unwrap_or(plain);
         let (verb, args) = split(input);
         let id = &digest(format!("{}:{request}", s.key()))[..10];
         let (first, rest) = split(args);
@@ -115,21 +118,17 @@ impl Ledger {
                 self.propose(&s, id, draft)
             }
             "执行" => self.request(&s, id, first, rest),
-            "进度" | "status" | "任务" => {
-                if self.tasks.is_empty() {
-                    return Ok(format!(
-                        "「{}」还没有任务。输入「结构」查看可用的协作方式。",
-                        s.label
-                    ));
-                }
-                Ok(self
-                    .tasks
-                    .iter()
-                    .rev()
-                    .take(15)
-                    .map(Task::summary)
-                    .collect::<Vec<_>>()
-                    .join("\n"))
+            "问候" => Ok(dialog::welcome(&s)),
+            "成员概览" => self.available(&s),
+            "进度" | "status" | "任务" => Ok(self.progress(&s)),
+            "拒绝对话" | "停用对话" => {
+                self.dialog = dialog::Dialog::default();
+                Ok("已关闭 AI 对话。聊天记录仍在这里，成员和进度可以继续查。".into())
+            }
+            "同意对话" => {
+                let question = self.dialog.waiting.take().context("没有待发送的问题。")?;
+                self.dialog.allowed = true;
+                self.converse(&s, id, &question, cancel)
             }
             "记忆" => {
                 let accepted = self
@@ -237,11 +236,13 @@ impl Ledger {
                 }
                 self.request(&s, id, flow, args)
             }
-            _ => Ok(format!(
+            "帮助" | "help" | "?" | "" => Ok(format!(
                 "工作区 · {}\n项目 · {}\n\n{HELP}",
                 s.label,
                 s.cwd.display()
             )),
+            _ if text.starts_with('/') => Ok("没有这个指令。输入「帮助」查看示例。".into()),
+            _ => self.converse(&s, id, text, cancel),
         }
     }
 }

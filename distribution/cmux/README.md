@@ -14,7 +14,7 @@ repository `nlamps99/cmux-dr2` (branch `dr2-selfhost`), tracking upstream
   the DR2 Ed25519 key (`~/.cmuxremote/dr2-release/sparkle-ed25519-private.key`).
 - Sidebar profile menu integration for Panecast mobile/web remote gateway
   ("Panecast 手机访问"), alongside Agent chat panes and embedded Chromium.
-- Workspace Chief 0.2 for macOS. Run `dr2-chief open` in a DR2 terminal.
+- Workspace Chief 0.3 for macOS. Click a local workspace’s crown to open its native conversation. The CLI remains available through `dr2-chief open`.
   See the Chief README for the workflow syntax and agent permissions.
 
 ## Build & Release Steps

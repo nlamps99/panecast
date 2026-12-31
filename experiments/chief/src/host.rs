@@ -183,12 +183,7 @@ fn serve(home: &Path, socket: &Path, cancel: &AtomicBool, busy: &AtomicBool) -> 
                 && scope.interactive
                 && scope.validate().is_ok()
             {
-                let welcome = format!(
-                    "{} · 工作区 Chief\n项目目录  {}\n\n{}",
-                    scope.label,
-                    scope.cwd.display(),
-                    crate::tasks::HELP
-                );
+                let welcome = crate::tasks::welcome(&scope);
                 ledger.outbox = Some(("dr2-welcome".into(), welcome));
             }
             save(&path, &ledger)?;

@@ -76,6 +76,20 @@ impl Scope {
         Ok(s)
     }
     pub fn current() -> Result<Self> {
+        Self::resolve(None)
+    }
+
+    // A native page is attached to a workspace, not a terminal. The Mac's
+    // page provider checks membership and closes the view on a move.
+    pub fn page(workspace: &str, cwd: &str) -> Result<Self> {
+        ensure!(
+            id(workspace, "ws_") && Path::new(cwd).is_absolute(),
+            "工作区标识或目录无效"
+        );
+        Self::resolve(Some((workspace, cwd)))
+    }
+
+    fn resolve(page: Option<(&str, &str)>) -> Result<Self> {
         let required = |k: &str| {
             env::var(k)
                 .ok()
@@ -86,20 +100,34 @@ impl Scope {
             cli: required("CMUX_TUI_CLI")?.into(),
             socket: required("CMUX_TUI_SOCKET")?.into(),
             app_socket: env::var_os("CMUX_SOCKET_PATH").map(PathBuf::from),
-            terminal: required("CMUX_TUI_TERMINAL_ID")?,
+            terminal: if page.is_some() {
+                String::new()
+            } else {
+                required("CMUX_TUI_TERMINAL_ID")?
+            },
             bundle: required("CMUX_BUNDLE_ID")?,
             tag: env::var("CMUX_TAG").unwrap_or_default(),
             session: String::new(),
             workspace: String::new(),
             label: String::new(),
-            interactive: false,
-            cwd: env::current_dir()?.canonicalize()?,
+            interactive: page.is_some(),
+            cwd: match page {
+                Some((_, folder)) => Path::new(folder).canonicalize()?,
+                None => env::current_dir()?.canonicalize()?,
+            },
         };
         ensure!(
-            s.cli.is_absolute() && s.socket.is_absolute() && id(&s.terminal, "term_"),
+            s.cli.is_absolute()
+                && s.socket.is_absolute()
+                && s.cwd.is_dir()
+                && (page.is_some() || id(&s.terminal, "term_")),
             "缺少可核实的 DR2 终端"
         );
-        let ws = s.query(&["workspace", "current", "show"])?;
+        let target = page.map_or("current", |(workspace, _)| workspace);
+        let ws = s.query(&["workspace", target, "show"])?;
+        if page.is_some() {
+            ensure!(field(&ws, "id") == target, "工作区已关闭或重建");
+        }
         s.workspace = field(&ws, "id").into();
         s.session = field(&ws, "session_id").into();
         s.label = clean(field(&ws, "name"), 60);
@@ -119,10 +147,12 @@ impl Scope {
             .env("CMUX_BUNDLED_CLI_PATH", &self.cli)
             .env("CMUX_BIN", &self.cli)
             .env("CMUX_TUI_SOCKET", &self.socket)
-            .env("CMUX_TUI_TERMINAL_ID", &self.terminal)
             .env("CMUX_BUNDLE_ID", &self.bundle)
             .env("CMUX_TAG", &self.tag)
             .env("LC_ALL", "en_US.UTF-8");
+        if !self.terminal.is_empty() {
+            c.env("CMUX_TUI_TERMINAL_ID", &self.terminal);
+        }
         if let Some(a) = &self.app_socket {
             c.env("CMUX_SOCKET_PATH", a);
         }
@@ -164,12 +194,16 @@ impl Scope {
         Ok(())
     }
 
+    pub fn is_page(&self) -> bool {
+        self.interactive && self.terminal.is_empty()
+    }
+
     // No query uses the focused workspace. A missing/moved caller invalidates the binding.
     pub fn validate(&self) -> Result<Vec<Value>> {
         ensure!(
             id(&self.workspace, "ws_")
                 && id(&self.session, "session_")
-                && id(&self.terminal, "term_"),
+                && (self.is_page() || id(&self.terminal, "term_")),
             "工作区标识无效"
         );
         let ws = self.query(&["workspace", &self.workspace, "show"])?;
@@ -180,8 +214,9 @@ impl Scope {
         let tabs = self.query(&["tab", "list", "--workspace", &self.workspace])?;
         let rows = tabs.as_array().context("没有工作区标签")?;
         ensure!(
-            rows.iter().any(|t| field(t, "content_kind") == "terminal"
-                && field(t, "content_id") == self.terminal),
+            self.is_page()
+                || rows.iter().any(|t| field(t, "content_kind") == "terminal"
+                    && field(t, "content_id") == self.terminal),
             "Chief 标签已移出原工作区，请重新打开"
         );
         Ok(rows.clone())
@@ -381,6 +416,10 @@ mod tests {
         let mut a = test_scope(Path::new("/tmp"));
         let first = a.key();
         a.label = "renamed".into();
+        a.terminal.clear();
+        a.interactive = true;
+        assert!(a.is_page());
+        assert_eq!(first, a.key());
         assert_eq!(first, a.key());
         a.workspace = "ws_bbbbbbbb".into();
         assert_ne!(first, a.key());

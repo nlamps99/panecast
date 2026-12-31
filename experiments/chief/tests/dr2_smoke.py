@@ -50,6 +50,20 @@ def run(root):
         (root/"test.json").write_text('{"ok":true}')
         assert "工作区" in ask(a,"帮助")
         assert "-12.00%" in ask(b,"科研 复算 0.25 0.22")
+        assert "本地会话" in ask(a,"现在谁有空？")
+        assert "还没有任务" in ask(a,"任务进展怎么样？")
+        assert "开启这个工作区" in ask(a,"帮我设计一个对照实验")
+        assert "关闭 AI 对话" in ask(a,"取消")
+        prepared=json.loads(exec_cli(chief,"prepare-chat",ids[0],str(root)))
+        assert "现在谁有空？" in prepared["prompts"]
+        folder=user/".cmux/dr2-chiefs"/prepared["key"]
+        assert json.loads((folder/"workspace.json").read_bytes())["workspace"]==ids[0]
+        assert "现在谁有空" in ask(a,"你好")
+        assert json.loads((folder/"workspace.json").read_bytes())["terminal"]==""
+        assert "复算" in ask(a,"科研怎么分工？")
+        assert "待确认" in ask(a,"代码 检查 @test.json")
+        assert "语法通过" in ask(a,"确认")
+        assert "没有这个任务" in ask(a,"确认")
         ticket=re.search(r"#(\w+)",ask(a,"代码 检查 @test.json")).group(1)
         assert "没有这个任务" in ask(b,"确认 "+ticket)
         assert "语法通过" in ask(a,"确认 "+ticket)

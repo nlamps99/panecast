@@ -67,8 +67,12 @@ fn main() -> Result<()> {
     }
 
     let exe = env::current_exe()?;
-    let mut scope = workspace::Scope::current()?;
-    scope.interactive = args.is_empty();
+    let mut scope = match args.as_slice() {
+        [verb, id, cwd] if verb == "prepare-chat" => workspace::Scope::page(id, cwd)?,
+        _ => workspace::Scope::current()?,
+    };
+    let page = scope.is_page();
+    scope.interactive = page || args.is_empty();
     if args.as_slice() == ["open"] {
         return scope.open(&exe);
     }
@@ -84,11 +88,22 @@ fn main() -> Result<()> {
     }
     private_dir(&home)?;
     let binding = home.join("workspace.json");
-    if binding.exists() {
-        let old = workspace::Scope::load(&home)?;
-        ensure!(old.key() == scope.key(), "工作区已变更");
-    }
+    let previous = binding
+        .try_exists()?
+        .then(|| workspace::Scope::load(&home))
+        .transpose()?;
+    // A one-shot question from the CLI must not make a native chat depend on
+    // that terminal staying open. A changed project still invalidates drafts.
+    let preserve_page = previous.as_ref().is_some_and(|old| {
+        old.is_page() && old.cli == scope.cli && old.cwd == scope.cwd && old.socket == scope.socket
+    });
 
+    if page {
+        save(&binding, &scope)?;
+        let prepared = serde_json::json!({"key":scope.key(),"prompts":tasks::PROMPTS});
+        println!("{prepared}");
+        return Ok(());
+    }
     let mut cmd = Command::new(&scope.cli);
     cmd.arg("chief");
     match args.as_slice() {
@@ -104,7 +119,7 @@ fn main() -> Result<()> {
         _ => bail!("用法见 dr2-chief --help"),
     }
     // A control request from another pane must not rebind the active project.
-    if args.is_empty() || args[0] == "-p" {
+    if (args.is_empty() || args[0] == "-p") && !preserve_page {
         save(&binding, &scope)?;
     }
     cmd.arg("--chief-home")

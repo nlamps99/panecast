@@ -14,6 +14,9 @@ use std::{
 
 #[path = "commands.rs"]
 mod commands;
+#[path = "dialog.rs"]
+mod dialog;
+pub use dialog::{PROMPTS, welcome};
 
 pub const HELP: &str = "先看「结构」或「结构 科研」。同一工作区可保存多套协作方式。\n\
 编排 评审 甲 + 乙 → 丙   独立交付后汇合\n\
@@ -74,6 +77,8 @@ pub struct Ledger {
     pub outbox: Option<(String, String)>,
     #[serde(default)]
     team: Team,
+    #[serde(default)]
+    dialog: dialog::Dialog,
     #[serde(default)]
     choice: Option<(Draft, Vec<Agent>)>,
     tasks: Vec<Task>,
@@ -386,6 +391,10 @@ impl Ledger {
             msg += &format!("\n引用 · {memory}");
         }
         msg += &format!("{}\n确认 {id}   或   取消 {id}", plan.permissions());
+        if s.is_page() {
+            msg += "\n也可以直接回复「确认」或「取消」。";
+        }
+        self.dialog.offered = Some(id.into());
         self.tasks.push(Task {
             id: id.into(),
             scope: draft.scope,
