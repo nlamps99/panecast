@@ -1,0 +1,459 @@
+use anyhow::{Context, Result, bail, ensure};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
+};
+
+use crate::{digest, workers::command};
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct Scope {
+    pub cli: PathBuf,
+    pub socket: PathBuf,
+    app_socket: Option<PathBuf>,
+    bundle: String,
+    tag: String,
+    session: String,
+    pub workspace: String,
+    pub label: String,
+    terminal: String,
+    pub cwd: PathBuf,
+    #[serde(default)]
+    pub interactive: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Agent {
+    pub tab: String,
+    pub session: String,
+    pub harness: String,
+    pub label: String,
+    pub idle: bool,
+    pub identity: String,
+}
+
+impl Agent {
+    pub fn handle(&self) -> &str {
+        self.identity.get(..10).unwrap_or("无效")
+    }
+}
+
+fn field<'a>(obj: &'a Value, k: &str) -> &'a str {
+    obj[k].as_str().unwrap_or_default()
+}
+fn id(s: &str, prefix: &str) -> bool {
+    s.strip_prefix(prefix)
+        .is_some_and(|v| (8..=64).contains(&v.len()) && v.bytes().all(|x| x.is_ascii_hexdigit()))
+}
+pub fn clean(s: &str, n: usize) -> String {
+    s.chars()
+        .filter(|c| !c.is_control() && !matches!(c,'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}'))
+        .take(n)
+        .collect()
+}
+fn acp(s: &str) -> &str {
+    s.strip_prefix("acp:").unwrap_or(s)
+}
+
+impl Scope {
+    pub fn key(&self) -> String {
+        digest(
+            serde_json::to_vec(&(&self.bundle, &self.tag, &self.session, &self.workspace))
+                .expect("strings"),
+        )[..24]
+            .to_string()
+    }
+    pub fn load(home: &Path) -> Result<Self> {
+        let s: Self = serde_json::from_slice(&fs::read(home.join("workspace.json"))?)?;
+        ensure!(
+            home.file_name().and_then(|v| v.to_str()) == Some(s.key().as_str()),
+            "工作区标识不一致"
+        );
+        Ok(s)
+    }
+    pub fn current() -> Result<Self> {
+        let required = |k: &str| {
+            env::var(k)
+                .ok()
+                .filter(|v| !v.is_empty())
+                .context("请从 DR2 工作区内的普通终端打开 Chief。")
+        };
+        let mut s = Self {
+            cli: required("CMUX_TUI_CLI")?.into(),
+            socket: required("CMUX_TUI_SOCKET")?.into(),
+            app_socket: env::var_os("CMUX_SOCKET_PATH").map(PathBuf::from),
+            terminal: required("CMUX_TUI_TERMINAL_ID")?,
+            bundle: required("CMUX_BUNDLE_ID")?,
+            tag: env::var("CMUX_TAG").unwrap_or_default(),
+            session: String::new(),
+            workspace: String::new(),
+            label: String::new(),
+            interactive: false,
+            cwd: env::current_dir()?.canonicalize()?,
+        };
+        ensure!(
+            s.cli.is_absolute() && s.socket.is_absolute() && id(&s.terminal, "term_"),
+            "缺少可核实的 DR2 终端"
+        );
+        let ws = s.query(&["workspace", "current", "show"])?;
+        s.workspace = field(&ws, "id").into();
+        s.session = field(&ws, "session_id").into();
+        s.label = clean(field(&ws, "name"), 60);
+        s.validate()?;
+        Ok(s)
+    }
+
+    fn cmux(&self) -> Command {
+        let mut c = Command::new(&self.cli);
+        c.env_clear()
+            .env(
+                "PATH",
+                "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+            )
+            .env("HOME", env::var_os("HOME").unwrap_or_default())
+            .env("CMUX_TUI_CLI", &self.cli)
+            .env("CMUX_BUNDLED_CLI_PATH", &self.cli)
+            .env("CMUX_BIN", &self.cli)
+            .env("CMUX_TUI_SOCKET", &self.socket)
+            .env("CMUX_TUI_TERMINAL_ID", &self.terminal)
+            .env("CMUX_BUNDLE_ID", &self.bundle)
+            .env("CMUX_TAG", &self.tag)
+            .env("LC_ALL", "en_US.UTF-8");
+        if let Some(a) = &self.app_socket {
+            c.env("CMUX_SOCKET_PATH", a);
+        }
+        if !self.workspace.is_empty() {
+            c.env("CMUX_WORKSPACE_ID", &self.workspace);
+        }
+        c.arg("--json");
+        c
+    }
+
+    fn query(&self, args: &[&str]) -> Result<Value> {
+        let output = command(self.cmux().args(args), "", Duration::from_secs(8), None)
+            .context("无法访问当前工作区，请在 DR2 原工作区重新打开 Chief")?;
+        Ok(serde_json::from_slice(&output)?)
+    }
+
+    pub fn open(&self, exe: &Path) -> Result<()> {
+        let output = self
+            .cmux()
+            .args([
+                "tab",
+                "create",
+                "terminal",
+                "--workspace",
+                &self.workspace,
+                "--name",
+                "Chief",
+                "--cwd",
+            ])
+            .arg(&self.cwd)
+            .arg("--")
+            .arg(exe)
+            .output()?;
+        ensure!(
+            output.status.success(),
+            "无法创建 Chief 标签，直接运行 dr2-chief 可在本终端打开"
+        );
+        println!("已在「{}」新建 Chief 标签。", self.label);
+        Ok(())
+    }
+
+    // No query uses the focused workspace. A missing/moved caller invalidates the binding.
+    pub fn validate(&self) -> Result<Vec<Value>> {
+        ensure!(
+            id(&self.workspace, "ws_")
+                && id(&self.session, "session_")
+                && id(&self.terminal, "term_"),
+            "工作区标识无效"
+        );
+        let ws = self.query(&["workspace", &self.workspace, "show"])?;
+        ensure!(
+            field(&ws, "id") == self.workspace && field(&ws, "session_id") == self.session,
+            "工作区已关闭或重建"
+        );
+        let tabs = self.query(&["tab", "list", "--workspace", &self.workspace])?;
+        let rows = tabs.as_array().context("没有工作区标签")?;
+        ensure!(
+            rows.iter().any(|t| field(t, "content_kind") == "terminal"
+                && field(t, "content_id") == self.terminal),
+            "Chief 标签已移出原工作区，请重新打开"
+        );
+        Ok(rows.clone())
+    }
+
+    pub fn roster(&self) -> Result<Vec<Agent>> {
+        // "agent who --workspace" itself obtains a whole-session snapshot on this DR2
+        // build. Only request a small status projection for IDs on the scoped tab list.
+        let tabs = self.validate()?;
+        let mut selected = Vec::new();
+        for tab in &tabs {
+            let Some(agent) = on_tab(&self.workspace, tab) else {
+                continue;
+            };
+            let Ok(info) = self.query(&[
+                "acp",
+                "session",
+                "info",
+                field(agent, "session").trim_start_matches("acp:"),
+                "--fields",
+                "sessionId,agentSessionId,harness,status,createdAt",
+            ]) else {
+                continue;
+            };
+            if let Some(row) = bind(tab, agent, &info) {
+                selected.push(row);
+            }
+        }
+        // Ignore a response if a tab was moved or rebound during the status lookup.
+        if !selected.is_empty() {
+            let current = self.validate()?;
+            selected.retain(|row| {
+                current.iter().any(|tab| {
+                    field(tab, "id") == row.tab
+                        && on_tab(&self.workspace, tab)
+                            .is_some_and(|agent| acp(field(agent, "session")) == row.session)
+                })
+            });
+        }
+        Ok(selected)
+    }
+
+    pub fn dispatch(
+        &self,
+        target: &Agent,
+        prompt: &str,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<String> {
+        let authorized = || -> Result<()> {
+            let roster = self.roster()?;
+            let mut matches = roster.iter().filter(|a| a.session == target.session);
+            let a = matches.next().context("会话已离开本工作区")?;
+            ensure!(
+                a.tab == target.tab && a.identity == target.identity && matches.next().is_none(),
+                "会话已替换或存在重复绑定"
+            );
+            Ok(())
+        };
+        let mut cmd = self.cmux();
+        cmd.args([
+            "chat",
+            "send",
+            &target.session,
+            "--on",
+            "here",
+            "--wait",
+            "--timeout",
+            "8m",
+            "-",
+        ]);
+        let rows = self.roster()?;
+        ensure!(
+            rows.iter().filter(|x| x.session == target.session).count() == 1
+                && rows.iter().any(|x| x.session == target.session
+                    && x.tab == target.tab
+                    && x.identity == target.identity
+                    && x.idle),
+            "目标会话已变化或忙碌，未发送。"
+        );
+        let raw = command(&mut cmd, prompt, Duration::from_secs(490), Some(cancel))?;
+        authorized()?;
+        let data: Value = serde_json::from_slice(&raw)?;
+        ensure!(
+            acp(field(&data, "session_id")) == target.session,
+            "回执来源不一致"
+        );
+        ensure!(
+            data["sent"] == true
+                && data["turn"]["status"] == "completed"
+                && !field(&data, "message_id").is_empty(),
+            "缺少本次投递或完成回执"
+        );
+        if let Some(ws) = data["workspace_id"].as_str() {
+            ensure!(ws == self.workspace, "回执工作区不一致");
+        }
+        let reply = field(&data, "reply");
+        if reply.is_empty() {
+            bail!("未收到结果");
+        }
+        Ok(format!(
+            "{} · {}\n{}",
+            target.harness,
+            field(&data, "message_id"),
+            reply
+        ))
+    }
+}
+
+fn on_tab<'a>(workspace: &str, t: &'a Value) -> Option<&'a Value> {
+    if field(t, "content_kind") != "conversation"
+        || field(&t["extra"]["conversation"], "page") == "home-dock"
+        || t["workspace_id"]
+            .as_str()
+            .is_some_and(|wid| wid != workspace)
+        || !id(field(t, "id"), "tab_")
+    {
+        return None;
+    }
+    let agent = [
+        &t["extra"]["agent"],
+        &t["agent"],
+        &t["extra"]["conversation"]["agent_session"],
+    ]
+    .into_iter()
+    .find(|a| a.is_object())?;
+    let session = acp(field(agent, "session"));
+    if !matches!(field(agent, "harness"), "codex" | "claude")
+        || agent["bound"] == false
+        || !agent["host"].is_null()
+        || session.replace('-', "").len() != 32
+        || session.len() > 36
+        || !session.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+        || session.starts_with('-')
+        || t["agent_session"]
+            .as_str()
+            .is_some_and(|s| acp(s) != session)
+    {
+        return None;
+    }
+    Some(agent)
+}
+
+fn bind(t: &Value, agent: &Value, info: &Value) -> Option<Agent> {
+    let tab = field(t, "id");
+    let session = acp(field(agent, "session"));
+    let harness = field(agent, "harness");
+    if field(info, "sessionId") != session
+        || field(info, "harness") != harness
+        || matches!(field(info, "status"), "closed" | "ended")
+    {
+        return None;
+    }
+    let identity = digest(
+        serde_json::to_vec(&(
+            tab,
+            session,
+            harness,
+            &info["agentSessionId"],
+            &info["createdAt"],
+            &t["content_id"],
+        ))
+        .ok()?,
+    );
+    Some(Agent {
+        tab: tab.into(),
+        session: session.into(),
+        harness: harness.into(),
+        idle: matches!(field(info, "status"), "idle" | "ready"),
+        identity,
+        label: clean(field(t, "name"), 70),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::AtomicBool;
+    fn test_scope(dir: &Path) -> Scope {
+        Scope {
+            cli: dir.join("fake-cmux"),
+            socket: dir.join("d.sock"),
+            app_socket: None,
+            bundle: "dr2".into(),
+            tag: "test".into(),
+            session: "session_aaababab".into(),
+            workspace: "ws_abababab".into(),
+            terminal: "term_aabbccdd".into(),
+            label: "login".into(),
+            interactive: false,
+            cwd: dir.to_owned(),
+        }
+    }
+    #[test]
+    fn names_never_decide_ownership() {
+        let mut a = test_scope(Path::new("/tmp"));
+        let first = a.key();
+        a.label = "renamed".into();
+        assert_eq!(first, a.key());
+        a.workspace = "ws_bbbbbbbb".into();
+        assert_ne!(first, a.key());
+        a.workspace = "ws_abababab".into();
+        a.session = "session_bbbbbbbb".into();
+        assert_ne!(first, a.key());
+    }
+
+    #[test]
+    fn reject_other_workspace_and_remote_or_conflicting_sessions() {
+        let mut t = json!({"workspace_id":"ws_a","id":"tab_ffaabbcc","content_kind":"conversation",
+            "extra":{"agent":{"harness":"codex","session":"acp:00000000-1111-2222-3333-444444444444"}}});
+        assert!(on_tab("ws_a", &t).is_some());
+        assert!(on_tab("ws_b", &t).is_none());
+        t["extra"]["agent"]["host"] = json!("peer");
+        assert!(on_tab("ws_a", &t).is_none());
+        t["extra"]["agent"]["host"] = Value::Null;
+        t["agent_session"] = json!("stale");
+        assert!(on_tab("ws_a", &t).is_none());
+        t["agent_session"] = Value::Null;
+        t["extra"]["agent"]["bound"] = json!(false);
+        assert!(on_tab("ws_a", &t).is_none());
+    }
+
+    #[test]
+    fn scope_checked_before_dispatch_and_before_exposing_receipt() {
+        let dir = tempfile::tempdir().unwrap();
+        let scope = test_scope(dir.path());
+        fs::write(&scope.cli,r#"#!/usr/bin/python3 -I
+import json,sys
+from pathlib import Path
+base=Path(__file__).parent
+args=sys.argv[1:]
+assert args.pop(0)=='--json'
+state=(base/'state').read_text()
+sid='aaaa1111-2222-3333-4444-555555555555'
+if args==['workspace','ws_abababab','show']:
+ out={'id':'ws_abababab','session_id':'session_aaababab'}
+elif args==['tab','list','--workspace','ws_abababab']:
+ out=[{'content_kind':'terminal','content_id':'term_aabbccdd'}]
+ if state!='moved':
+  out+= [{'content_kind':'conversation','id':'tab_aaaabbbb','name':'Login','extra':{'agent':{'session':sid,'harness':'codex'}}}]
+elif args[:4]==['acp','session','info',sid]:
+ out={'sessionId':sid,'agentSessionId':'new' if state=='replaced' else 'original','harness':'codex','status':'running' if state=='busy' else 'ready'}
+elif args[:3]==['chat','send',sid]:
+ with (base/'sends').open('a') as f: f.write(sys.stdin.read()+'\n')
+ if state=='moves-during': (base/'state').write_text('moved')
+ out={'sent':True,'message_id':'msg_1','turn':{'status':'completed'},'reply':'result-1','session_id':sid}
+else: raise AssertionError(args)
+print(json.dumps(out))
+"#).unwrap();
+        fs::set_permissions(&scope.cli, fs::Permissions::from_mode(0o700)).unwrap();
+        let state = dir.path().join("state");
+        fs::write(&state, "ready").unwrap();
+        let target = scope.roster().unwrap().remove(0);
+        let cancel = AtomicBool::new(false);
+        for mode in ["busy", "replaced", "moved"] {
+            fs::write(&state, mode).unwrap();
+            assert!(scope.dispatch(&target, "forbidden", &cancel).is_err());
+        }
+        assert!(!dir.path().join("sends").exists());
+        fs::write(&state, "ready").unwrap();
+        assert!(
+            scope
+                .dispatch(&target, "run-1", &cancel)
+                .unwrap()
+                .contains("result-1")
+        );
+        fs::write(&state, "moves-during").unwrap();
+        assert!(scope.dispatch(&target, "run-2", &cancel).is_err());
+        assert_eq!(
+            fs::read_to_string(dir.path().join("sends")).unwrap(),
+            "run-1\nrun-2\n"
+        );
+    }
+}

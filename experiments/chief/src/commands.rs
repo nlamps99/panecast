@@ -1,0 +1,247 @@
+//! Text interface. Shortcuts resolve to the same workspace-owned plans as 执行.
+use super::*;
+use crate::flow::{Role, canonical, valid_name};
+
+pub(super) fn member_list(rows: &[Agent]) -> String {
+    rows.iter()
+        .enumerate()
+        .map(|(i, a)| {
+            format!(
+                "{} · {}  {}  {}  [{}]",
+                i + 1,
+                a.label,
+                a.harness,
+                if a.idle {
+                    "空闲"
+                } else {
+                    "忙碌或待核实"
+                },
+                a.handle()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+impl Ledger {
+    pub fn handle(
+        &mut self,
+        home: &Path,
+        text: &str,
+        request: &str,
+        cancel: &AtomicBool,
+    ) -> Result<String> {
+        if !home.join("workspace.json").try_exists()? {
+            return Ok(HOME.into());
+        }
+        let s = Scope::load(home)?;
+        s.validate()?;
+        let input = text.trim().trim_start_matches('/');
+        let (verb, args) = split(input);
+        let id = &digest(format!("{}:{request}", s.key()))[..10];
+        let (first, rest) = split(args);
+        match verb {
+            "结构" | "团队" if args.is_empty() => Ok(format!(
+                "工作区 · {}\n{}\n\n+ 同时开工   → 交接   ↔ 互评一轮\n输入「结构 名称」查看分工，「执行 名称 目标」发起任务。",
+                s.label,
+                self.team.list()
+            )),
+            "结构" | "团队" => Ok(self.team.plan(args)?.describe()),
+            "编排" => self.team.define(canonical(first), rest),
+            "角色" if args.is_empty() => Ok(self
+                .team
+                .roles
+                .iter()
+                .map(|(n, r)| format!("{n} ← {}  {}", r.actor.label(), r.duty))
+                .collect::<Vec<_>>()
+                .join("\n")),
+            "角色" => {
+                valid_name(first)?;
+                ensure!(
+                    !rest.is_empty() && rest.chars().count() <= 160,
+                    "用法示例  角色 复核 检查每条结论的证据"
+                );
+                let role = self.team.roles.entry(first.into()).or_insert_with(|| Role {
+                    actor: Actor::Reader,
+                    duty: String::new(),
+                });
+                ensure!(role.actor != Actor::Syntax, "本机检查的范围固定。");
+                role.duty = rest.into();
+                Ok(format!(
+                    "{first} ← {}  {rest}\n只影响新任务。",
+                    role.actor.label()
+                ))
+            }
+            "绑定" => {
+                let actor = match rest {
+                    "手动" => Actor::Manual,
+                    "只读" => Actor::Reader,
+                    "会话" => Actor::Choose,
+                    handle => {
+                        let rows = s.roster()?;
+                        let mut matches = rows.iter().filter(|a| a.handle() == handle);
+                        let a = matches.next().context(
+                            "用「成员」查看本工作区的成员编号，或选择「手动」「只读」「会话」。",
+                        )?;
+                        ensure!(matches.next().is_none(), "成员编号重复，未绑定。");
+                        Actor::Session(a.clone())
+                    }
+                };
+                self.team.bind(first, actor)
+            }
+            "成员" | "会话" => {
+                let rows = s.roster()?;
+                if rows.is_empty() {
+                    return Ok(format!(
+                        "「{}」没有可核实的本地原生会话。可以让角色使用只读模型或手动交付。",
+                        s.label
+                    ));
+                }
+                Ok(format!(
+                    "「{}」的原生会话\n{}\n绑定 角色名 成员编号   使用方括号内的编号。",
+                    s.label,
+                    member_list(&rows)
+                ))
+            }
+            "选择" => {
+                let (draft, rows) = self.choice.as_ref().context("没有正在选择成员的任务。")?;
+                let pos = first
+                    .parse::<usize>()
+                    .context("输入「选择 1」这样的编号。")?;
+                let agent = rows.get(pos.wrapping_sub(1)).context("编号不在候选中。")?;
+                let mut draft = draft.clone();
+                draft.plan.bind_next(agent.clone())?;
+                self.choice = None;
+                self.propose(&s, id, draft)
+            }
+            "执行" => self.request(&s, id, first, rest),
+            "进度" | "status" | "任务" => {
+                if self.tasks.is_empty() {
+                    return Ok(format!(
+                        "「{}」还没有任务。输入「结构」查看可用的协作方式。",
+                        s.label
+                    ));
+                }
+                Ok(self
+                    .tasks
+                    .iter()
+                    .rev()
+                    .take(15)
+                    .map(Task::summary)
+                    .collect::<Vec<_>>()
+                    .join("\n"))
+            }
+            "记忆" => {
+                let accepted = self
+                    .tasks
+                    .iter()
+                    .rev()
+                    .filter_map(|t| {
+                        t.accepted
+                            .as_ref()
+                            .map(|note| format!("#{} · {note}", t.id))
+                    })
+                    .take(12)
+                    .collect::<Vec<_>>();
+                if accepted.is_empty() {
+                    return Ok("还没有验收结论。任何任务都不会自动带入旧对话。".into());
+                }
+                Ok(format!(
+                    "{}\n用「执行 结构名 ^编号 目标」引用一条结论。",
+                    accepted.join("\n")
+                ))
+            }
+            "详情" | "成果" | "交付" | "验收" | "确认" | "confirm" | "取消" | "cancel" =>
+            {
+                let pos = self.position(first)?;
+                let t = &mut self.tasks[pos];
+                match verb {
+                    "详情" => return Ok(t.details()),
+                    "成果" => {
+                        let plan = t.plan.as_ref().context("旧版任务请查看详情。")?;
+                        let idx = rest
+                            .parse::<usize>()
+                            .context("输入「成果 任务编号 步骤号」。")?;
+                        let n = plan
+                            .nodes
+                            .get(idx.wrapping_sub(1))
+                            .context("没有这个步骤。")?;
+                        return Ok(format!("{} · {}\n{}", n.title(), n.state.label(), n.output));
+                    }
+                    "验收" => {
+                        ensure!(t.phase == Phase::Reported, "只有成果收齐后才能验收。");
+                        ensure!(
+                            !rest.is_empty() && rest.chars().count() <= 500,
+                            "请用「验收 编号 结论」写下至多 500 字的结论。"
+                        );
+                        t.accepted = Some(rest.into());
+                        t.phase = Phase::Accepted;
+                        return Ok(format!(
+                            "已记录 #{} 的验收结论。只有显式引用才交给下一项任务。",
+                            t.id
+                        ));
+                    }
+                    "取消" | "cancel" => {
+                        ensure!(
+                            matches!(t.phase, Phase::Pending | Phase::Waiting),
+                            "这项任务已结束。"
+                        );
+                        if let Some(plan) = t.plan.as_mut() {
+                            plan.interrupted();
+                        }
+                        t.phase = Phase::Cancelled;
+                        return Ok(format!("#{} 已取消，未开始的步骤不会执行。", t.id));
+                    }
+                    _ => {}
+                }
+                ensure!(
+                    t.scope == scope_id(&s)?,
+                    "项目目录或连接已改变，请重新创建任务。"
+                );
+                if verb == "交付" {
+                    ensure!(t.phase == Phase::Waiting, "没有等待交付的步骤。");
+                    let (step, output) = split(rest);
+                    let number = step
+                        .parse::<usize>()
+                        .context("用「交付 任务编号 步骤号 成果内容」。")?;
+                    let plan = t.plan.as_mut().context("没有待交付结构。")?;
+                    let node = plan.nodes.get(number.wrapping_sub(1)).context("无此步骤")?;
+                    ensure!(node.state == State::Waiting, "此步骤未等待交付。");
+                    let role = node.name.clone();
+                    plan.deliver(&role, output)?;
+                } else {
+                    ensure!(rest.is_empty(), "请只输入「确认 任务编号」。");
+                    ensure!(
+                        t.phase == Phase::Pending,
+                        "任务已处理，未重复派工。输入「详情 {}」查看。",
+                        t.id
+                    );
+                }
+                self.advance(home, &s, pos, cancel)
+            }
+            // Compatibility shortcuts translate to data; the scheduler has no scenario cases.
+            "科研" | "research" if first == "复算" => {
+                let pair = rest
+                    .split_whitespace()
+                    .map(str::parse::<f64>)
+                    .collect::<Result<Vec<_>, _>>()?;
+                ensure!(pair.len() == 2, "用法示例  科研 复算 0.25 0.22");
+                workers::compare(pair[0], pair[1])
+            }
+            "代码" | "code" if first == "检查" => self.request(&s, id, "检查", rest),
+            "代码" | "code" if args.starts_with('@') => self.request(&s, id, "审阅", args),
+            name if self.team.flows.contains_key(canonical(name)) => {
+                let flow = canonical(name);
+                if args.is_empty() {
+                    return Ok(self.team.plan(flow)?.describe());
+                }
+                self.request(&s, id, flow, args)
+            }
+            _ => Ok(format!(
+                "工作区 · {}\n项目 · {}\n\n{HELP}",
+                s.label,
+                s.cwd.display()
+            )),
+        }
+    }
+}

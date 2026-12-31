@@ -1,0 +1,301 @@
+//! DR2's local-conversations-v1 host. The owner, not this executable, stores the transcript.
+use crate::{digest, private_dir, save, tasks::Ledger};
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value, json};
+use std::{
+    env,
+    fs::{self, OpenOptions},
+    io::{BufRead, BufReader, Read, Seek, Write},
+    os::unix::{
+        fs::{FileTypeExt, PermissionsExt},
+        net::{UnixListener, UnixStream},
+    },
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread,
+    time::Duration,
+};
+
+struct Link {
+    reader: BufReader<UnixStream>,
+    next: u64,
+    changed: bool,
+}
+
+impl Link {
+    fn recv(&mut self) -> Result<Value> {
+        let mut raw = String::new();
+        ensure!(
+            self.reader.by_ref().take(16_777_216).read_line(&mut raw)? > 0,
+            "会话服务断开"
+        );
+        let msg: Value = serde_json::from_str(&raw)?;
+        if msg["event"] == "conversation-changed" && msg["change"]["kind"] == "message" {
+            self.changed = true;
+        }
+        Ok(msg)
+    }
+
+    fn call(&mut self, cmd: &str, mut params: Value) -> Result<Value> {
+        self.next += 1;
+        params["cmd"] = cmd.into();
+        params["id"] = self.next.into();
+        writeln!(self.reader.get_mut(), "{params}")?;
+        loop {
+            let response = self.recv()?;
+            if response["id"] == self.next {
+                if response["ok"] != true {
+                    let code = response["error"]["code"].as_str().unwrap_or("refused");
+                    bail!("DR2 拒绝 {cmd} ({code})")
+                }
+                return Ok(response["data"].clone());
+            }
+        }
+    }
+    fn op(&mut self, chat: &str, key: &str, op: Value) -> Result<()> {
+        let args = json!({"conversation":chat,"idempotency_key":key,"op":op});
+        for round in 0..=6 {
+            match self.call("conversation-op", args.clone()) {
+                Ok(_) => return Ok(()),
+                Err(err) if round < 6 && err.to_string().contains("agent_rate") => {
+                    thread::sleep(Duration::from_millis(500))
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        unreachable!()
+    }
+    fn flush(&mut self, ledger: &mut Ledger, path: &Path) -> Result<()> {
+        if let Some((k, text)) = &ledger.outbox {
+            self.op(&ledger.conversation,k,json!({"kind":"message.send","client_msg_id":k,"parts":[{"type":"text","text":text}]}))?;
+            ledger.outbox = None;
+            save(path, ledger)?;
+        }
+        Ok(())
+    }
+
+    fn chat(&mut self) -> Result<String> {
+        let chats = self.call("conversation-list", json!({}))?;
+        let mut mine = chats["conversations"]
+            .as_array()
+            .context("没有会话列表")?
+            .iter()
+            .filter(|c| {
+                c["participants"].as_array().is_some_and(|p| {
+                    p.len() == 2
+                        && p.iter().any(|x| x["id"] == "agent_mux")
+                        && p.iter().any(|x| x["id"] == "user_local")
+                })
+            });
+        let current = if let Some(c) = mine.next() {
+            ensure!(mine.next().is_none(), "多个默认会话，拒绝猜测");
+            c.clone()
+        } else {
+            self.call("conversation-create",json!({"idempotency_key":"home-chief","actor":"user_local",
+            "title":env::var("MUX_CHIEF_TITLE").unwrap_or_else(|_|"Chief".into()),
+            "participants":[{"id":"user_local","kind":"human","display_name":env::var("MUX_USER_NAME").unwrap_or_else(|_|"You".into())},
+            {"id":"agent_mux","kind":"agent","display_name":"mux","agent_class":"mux"}]}))?["conversation"].clone()
+        };
+        Ok(current["id"].as_str().context("对话缺少编号")?.to_owned())
+    }
+}
+
+// Only the owner can route stop here. Stopping a wait does not terminate a user's agent.
+fn controls(dir: &Path, cancel: Arc<AtomicBool>, busy: Arc<AtomicBool>) -> Result<()> {
+    private_dir(dir)?;
+    let socket = dir.join("tools.sock");
+    if let Ok(meta) = socket.symlink_metadata() {
+        ensure!(meta.file_type().is_socket(), "控制地址被占用");
+        fs::remove_file(&socket)?;
+    }
+    let listener = UnixListener::bind(&socket)?;
+    fs::set_permissions(&socket, fs::Permissions::from_mode(0o600))?;
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
+            let mut conn = BufReader::new(stream);
+            let mut line = String::new();
+            if conn.by_ref().take(4096).read_line(&mut line).is_err() {
+                continue;
+            }
+            let Ok(request) = serde_json::from_str::<Value>(&line) else {
+                continue;
+            };
+            let reply = match request["tool"].as_str() {
+                Some("stop") => {
+                    let active = busy.load(Ordering::Acquire);
+                    if active {
+                        cancel.store(true, Ordering::Release);
+                    }
+                    json!({"stopped":active})
+                }
+                Some("engine") if request["action"] == "show" => {
+                    json!({"engine":{"harness":"claude"},"choice":{},"last_turn":null,"recent":[]})
+                }
+                _ => {
+                    json!({"error":{"code":"unsupported","message":"当前操作未接入工作区 Chief。"}})
+                }
+            };
+            let _ = writeln!(conn.get_mut(), "{reply}");
+        }
+    });
+    Ok(())
+}
+
+fn serve(home: &Path, socket: &Path, cancel: &AtomicBool, busy: &AtomicBool) -> Result<()> {
+    let stream = UnixStream::connect(socket)?;
+    let mut link = Link {
+        reader: BufReader::new(stream),
+        next: 0,
+        changed: true,
+    };
+    let chat = link.chat()?;
+    let token = fs::read_to_string(env::var_os("MUX_AGENT_TOKEN_FILE").context("缺少会话令牌")?)?;
+    link.call(
+        "conversation-bind",
+        json!({"participant":"agent_mux","token":token.trim()}),
+    )?;
+    link.call("subscribe", json!({}))?;
+    let path = home.join("tasks.json");
+    let mut first = !path.try_exists()?;
+    let mut ledger = Ledger::load(&path, &chat)?;
+    link.flush(&mut ledger, &path)?;
+    loop {
+        while !link.changed {
+            link.recv()?;
+        }
+        link.changed = false;
+        let snapshot = link.call(
+            "conversation-snapshot",
+            json!({"conversation":chat,"tail":100}),
+        )?;
+        let messages = snapshot["messages"].as_array().context("对话不可用")?;
+        if first {
+            first = false;
+            // A restored transcript is not an instruction queue. The only pending
+            // first contact can be the incoming message that just launched this host.
+            if let Some(last) = messages.last() {
+                ledger.through = last["seq"].as_u64().unwrap_or_default().saturating_sub(1);
+            } else if let Ok(scope) = crate::workspace::Scope::load(home)
+                && scope.interactive
+                && scope.validate().is_ok()
+            {
+                let welcome = format!(
+                    "{} · 工作区 Chief\n项目目录  {}\n\n{}",
+                    scope.label,
+                    scope.cwd.display(),
+                    crate::tasks::HELP
+                );
+                ledger.outbox = Some(("dr2-welcome".into(), welcome));
+            }
+            save(&path, &ledger)?;
+            link.flush(&mut ledger, &path)?;
+        }
+        for msg in messages {
+            let Some(seq) = msg["seq"].as_u64() else {
+                continue;
+            };
+            if msg["author"] != "user_local" || seq <= ledger.through {
+                continue;
+            }
+            let id = msg["id"].as_str().context("缺少消息编号")?;
+            let body = msg["parts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|p| p["text"].as_str())
+                .collect::<Vec<_>>()
+                .join("\n");
+            let key = format!("dr2:{}", &digest(format!("{chat}:{id}"))[..24]);
+            ledger.through = seq;
+            // A crash after this point must not execute the same command again.
+            ledger.outbox = Some((
+                key.clone(),
+                "处理期间后台中断，已停止跟进。请查看进度并核对原会话。".into(),
+            ));
+            save(&path, &ledger)?;
+            link.op(
+                &chat,
+                &format!("dr2-cursor:{seq}"),
+                json!({"kind":"read_cursor.set","seq":seq}),
+            )?;
+            link.call(
+                "conversation-typing",
+                json!({"conversation":chat,"on":true}),
+            )?;
+            cancel.store(false, Ordering::Release);
+            busy.store(true, Ordering::Release);
+            let reply = ledger
+                .handle(home, &body, id, cancel)
+                .unwrap_or_else(|e| format!("未继续处理 · {e}"));
+            busy.store(false, Ordering::Release);
+            ledger.outbox = Some((key, reply));
+            save(&path, &ledger)?;
+            link.flush(&mut ledger, &path)?;
+            link.call(
+                "conversation-typing",
+                json!({"conversation":chat,"on":false}),
+            )?;
+        }
+    }
+}
+
+pub fn run(socket: &Path, home: &Path) -> Result<()> {
+    ensure!(socket.is_absolute() && home.is_absolute(), "需要绝对路径");
+    let state = home.join("state");
+    private_dir(&state)?;
+    let mut lock = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(state.join("host.lock"))?;
+    match lock.try_lock() {
+        Ok(()) => {}
+        Err(std::fs::TryLockError::WouldBlock) => return Ok(()),
+        Err(e) => return Err(e.into()),
+    }
+    lock.set_len(0)?;
+    lock.rewind()?;
+    writeln!(lock, "{}\n1\nflock", std::process::id())?;
+    lock.flush()?;
+    let cancel = Arc::new(AtomicBool::new(false));
+    let busy = Arc::new(AtomicBool::new(false));
+    controls(&home.join("optchat"), cancel.clone(), busy.clone())?;
+    let mut signals = signal_hook::iterator::Signals::new([libc::SIGTERM, libc::SIGINT])?;
+    let closing = cancel.clone();
+    let active = busy.clone();
+    thread::spawn(move || {
+        if signals.forever().next().is_some() {
+            closing.store(true, Ordering::Release);
+            for _ in 0..60 {
+                if !active.load(Ordering::Acquire) {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(45));
+            }
+            std::process::exit(0);
+        }
+    });
+    let mut failures = 0;
+    loop {
+        let before = std::time::Instant::now();
+        match serve(home, socket, &cancel, &busy) {
+            Ok(()) => return Ok(()),
+            Err(e) => {
+                busy.store(false, Ordering::Release);
+                if before.elapsed() > Duration::from_secs(30) {
+                    failures = 0;
+                }
+                failures += 1;
+                if failures >= 5 {
+                    return Err(e);
+                }
+                thread::sleep(Duration::from_millis(500));
+            }
+        }
+    }
+}
