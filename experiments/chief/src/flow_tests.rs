@@ -23,12 +23,15 @@ fn templates_are_data_and_plans_are_immutable() {
     assert_eq!(team.plan("科研").unwrap().ready(), [0]);
     assert_eq!(first.nodes[0].role.actor, Actor::Reader);
     assert_eq!(first.ready(), [0, 1]);
+    assert!(first.describe().contains("车头派工"));
+    assert!(first.trace().contains("车头 → 原文"));
     for expr in [
         "甲+",
         "甲++乙",
         "甲->甲",
         "甲↔乙+丙",
         "Chief",
+        "车头",
         "甲->乙->甲",
         "甲+乙+丙+丁+戊+己+庚",
     ] {

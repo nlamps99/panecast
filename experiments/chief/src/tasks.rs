@@ -30,7 +30,7 @@ pub const HELP: &str = "点聊天顶部头像选择模型，发送「当前模�
 进度 · 详情 编号 · 成果 编号 步骤号 · 记忆\n\
 本机可试「代码 检查 @test.py」和「科研 复算 0.25 0.22」。";
 
-pub const HOME: &str = "DR2 · 工作区 Chief\n点击左侧工作区名称旁的皇冠，打开对话后点顶部头像选择模型。每个工作区有自己的成员、角色、协作结构和记忆。全局 Home 不调取项目内容。";
+pub const HOME: &str = "DR2 · 车头\n点击左侧工作区名称旁的皇冠，打开对话后点顶部头像选择模型。每个工作区有自己的成员、角色、协作结构和记忆。全局 Home 不调取项目内容。";
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
 enum Phase {

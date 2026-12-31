@@ -18,6 +18,9 @@ use std::{
     process::Command,
 };
 
+// The application name is independent of the CLI, protocol and on-disk keys.
+const DEFAULT_NAME: &str = "车头";
+
 fn digest(bytes: impl AsRef<[u8]>) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
@@ -57,12 +60,12 @@ fn main() -> Result<()> {
     }
     if args.first().is_some_and(|s| s == "--help" || s == "-h") {
         println!(
-            "dr2-chief open  在本工作区新建 Chief 标签\n\
+            "dr2-chief open  在本工作区新建{DEFAULT_NAME}标签\n\
             dr2-chief       在当前终端对话\n\
             dr2-chief -p '帮助' 发送单条请求\n\
             dr2-chief status [编号]  查看此工作区最新进度\n\
             dr2-chief stop  停止等待当前任务\n\
-            dr2-chief shutdown  仅结束此工作区的 Chief\n\n{}",
+            dr2-chief shutdown  仅结束此工作区的{DEFAULT_NAME}\n\n{}",
             tasks::HELP
         );
         return Ok(());
@@ -110,7 +113,10 @@ fn main() -> Result<()> {
     cmd.arg("chief");
     match args.as_slice() {
         [] => {
-            eprintln!("Chief · {}  输入「帮助」查看角色与协作结构。", scope.label);
+            eprintln!(
+                "{DEFAULT_NAME} · {}  输入「帮助」查看角色与协作结构。",
+                scope.label
+            );
         }
         [flag, text] if flag == "-p" => {
             cmd.args(["-p", text]);

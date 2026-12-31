@@ -77,7 +77,7 @@ impl Link {
         Ok(())
     }
 
-    fn chat(&mut self) -> Result<String> {
+    fn chat(&mut self, workspace: bool) -> Result<String> {
         let chats = self.call("conversation-list", json!({}))?;
         let mut mine = chats["conversations"]
             .as_array()
@@ -94,10 +94,20 @@ impl Link {
             ensure!(mine.next().is_none(), "多个默认会话，拒绝猜测");
             c.clone()
         } else {
+            let title = if workspace {
+                crate::DEFAULT_NAME.into()
+            } else {
+                env::var("MUX_CHIEF_TITLE").unwrap_or_else(|_| "Chief".into())
+            };
+            let display = if workspace {
+                crate::DEFAULT_NAME
+            } else {
+                "mux"
+            };
             self.call("conversation-create",json!({"idempotency_key":"home-chief","actor":"user_local",
-            "title":env::var("MUX_CHIEF_TITLE").unwrap_or_else(|_|"Chief".into()),
+            "title":title,
             "participants":[{"id":"user_local","kind":"human","display_name":env::var("MUX_USER_NAME").unwrap_or_else(|_|"You".into())},
-            {"id":"agent_mux","kind":"agent","display_name":"mux","agent_class":"mux"}]}))?["conversation"].clone()
+            {"id":"agent_mux","kind":"agent","display_name":display,"agent_class":"mux"}]}))?["conversation"].clone()
         };
         Ok(current["id"].as_str().context("对话缺少编号")?.to_owned())
     }
@@ -107,7 +117,7 @@ impl Link {
 fn controls(dir: &Path, cancel: Arc<AtomicBool>, busy: Arc<AtomicBool>) -> Result<()> {
     private_dir(dir)?;
     let socket = dir.join("tools.sock");
-    let root = dir.parent().context("没有 Chief 目录")?.to_owned();
+    let root = dir.parent().context("没有助手目录")?.to_owned();
     if let Ok(meta) = socket.symlink_metadata() {
         ensure!(meta.file_type().is_socket(), "控制地址被占用");
         fs::remove_file(&socket)?;
@@ -137,7 +147,7 @@ fn controls(dir: &Path, cancel: Arc<AtomicBool>, busy: Arc<AtomicBool>) -> Resul
                     |err| json!({"error":{"code":"invalid_engine","message":err.to_string()}}),
                 ),
                 _ => {
-                    json!({"error":{"code":"unsupported","message":"当前操作未接入工作区 Chief。"}})
+                    json!({"error":{"code":"unsupported","message":"当前工作区的车头不支持这项操作。"}})
                 }
             };
             let _ = writeln!(conn.get_mut(), "{reply}");
@@ -153,7 +163,7 @@ fn serve(home: &Path, socket: &Path, cancel: &AtomicBool, busy: &AtomicBool) -> 
         next: 0,
         changed: true,
     };
-    let chat = link.chat()?;
+    let chat = link.chat(home.join("workspace.json").try_exists()?)?;
     let token = fs::read_to_string(env::var_os("MUX_AGENT_TOKEN_FILE").context("缺少会话令牌")?)?;
     link.call(
         "conversation-bind",

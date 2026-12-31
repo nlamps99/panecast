@@ -1,5 +1,6 @@
 //! A workspace owns a team. An approved plan owns frozen roles and member IDs.
 //! Only predecessor artifacts travel between nodes, never an entire transcript.
+use crate::DEFAULT_NAME;
 use crate::workspace::{Agent, clean};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
@@ -59,8 +60,9 @@ pub fn valid_name(s: &str) -> Result<()> {
             && s.chars().count() <= 20
             && s.chars()
                 .all(|c| c.is_alphanumeric() || c == '_' || c == '-')
+            && s != DEFAULT_NAME
             && !s.eq_ignore_ascii_case("chief"),
-        "名称用 1 到 20 个中文、字母、数字、下划线或短横线。Chief 是协调者。"
+        "名称用 1 到 20 个中文、字母、数字、下划线或短横线。{DEFAULT_NAME}是协调者。"
     );
     Ok(())
 }
@@ -225,7 +227,7 @@ impl Team {
 impl Plan {
     pub fn describe(&self) -> String {
         let mut out = format!(
-            "{} · Chief 派工并收回最终成果\n{}\n",
+            "{} · {DEFAULT_NAME}派工并收回最终成果\n{}\n",
             self.name, self.expression
         );
         for n in self.nodes.iter().filter(|n| !n.round) {
@@ -337,7 +339,7 @@ impl Plan {
             .enumerate()
             .map(|(i, n)| {
                 let sources = if n.needs.is_empty() {
-                    "Chief".to_string()
+                    DEFAULT_NAME.to_owned()
                 } else {
                     n.needs
                         .iter()

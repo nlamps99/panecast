@@ -75,7 +75,8 @@ def run(root):
         assert "开启这个工作区" in ask(a,"你好")
         assert "关闭 AI 对话" in ask(a,"取消")
         assert "当前模型" in ask(a,"你用的是什么模型？")
-        assert "现在谁有空" in ask(a,"怎么用")
+        hello = ask(a,"怎么用")
+        assert "现在谁有空" in hello and "我是车头" in hello, hello
         assert json.loads((folder/"workspace.json").read_bytes())["terminal"]==""
         assert "复算" in ask(a,"科研怎么分工？")
         assert "待确认" in ask(a,"代码 检查 @test.json")
@@ -111,7 +112,8 @@ def run(root):
         first=ready_screen(fresh["workspace_id"],fresh["terminal_id"],["科研","代码"])
         assert ticket not in first and rt not in first, first
         # Exercise the actual scheduler with local, manually fulfilled roles.
-        assert "原文 + 复算 → 综合" in ask(b,"结构 科研")
+        plan = ask(b,"结构 科研")
+        assert "车头派工" in plan and "原文 + 复算 → 综合" in plan, plan
         assert "实现 → 审查 + 验证 → 综合" in ask(a,"结构 代码")
         assert "甲 + 乙 → 丙" in ask(a,"编排 会审 甲+乙->丙")
         assert "没有这个结构" in ask(b,"结构 会审")

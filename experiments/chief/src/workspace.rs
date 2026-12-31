@@ -96,7 +96,7 @@ impl Scope {
             env::var(k)
                 .ok()
                 .filter(|v| !v.is_empty())
-                .context("请从 DR2 工作区内的普通终端打开 Chief。")
+                .context("请从 DR2 工作区内的普通终端打开车头。")
         };
         let mut s = Self {
             cli: required("CMUX_TUI_CLI")?.into(),
@@ -170,7 +170,7 @@ impl Scope {
 
     fn query(&self, args: &[&str]) -> Result<Value> {
         let output = command(self.cmux().args(args), "", Duration::from_secs(8), None)
-            .context("无法访问当前工作区，请在 DR2 原工作区重新打开 Chief")?;
+            .context("无法访问当前工作区，请在 DR2 原工作区重新打开车头")?;
         Ok(serde_json::from_slice(&output)?)
     }
 
@@ -184,7 +184,7 @@ impl Scope {
                 "--workspace",
                 &self.workspace,
                 "--name",
-                "Chief",
+                crate::DEFAULT_NAME,
                 "--cwd",
             ])
             .arg(&self.cwd)
@@ -193,9 +193,9 @@ impl Scope {
             .output()?;
         ensure!(
             output.status.success(),
-            "无法创建 Chief 标签，直接运行 dr2-chief 可在本终端打开"
+            "无法创建车头标签，直接运行 dr2-chief 可在本终端打开"
         );
-        println!("已在「{}」新建 Chief 标签。", self.label);
+        println!("已在「{}」新建车头标签。", self.label);
         Ok(())
     }
 
@@ -222,7 +222,7 @@ impl Scope {
             self.is_page()
                 || rows.iter().any(|t| field(t, "content_kind") == "terminal"
                     && field(t, "content_id") == self.terminal),
-            "Chief 标签已移出原工作区，请重新打开"
+            "车头标签已移出原工作区，请重新打开"
         );
         Ok(rows.clone())
     }
