@@ -1,14 +1,14 @@
 {
   "upstreamVersion": "2.0.0",
   "appVersion": "2.0.0",
-  "revision": "r4",
+  "revision": "r5",
   "sourceCommit": "821ca7fd3a36ac9a799df80e0de44a0fa101c009",
   "nativeBuild": {
     "commit": "821ca7fd3a36ac9a799df80e0de44a0fa101c009",
     "dirty": false
   },
   "upstreamCommit": "2e047c0d4dadee6596b5e2ea27b4fce985d8f8da",
-  "publishedAt": "2026-12-30T02:37:47+00:00",
+  "publishedAt": "2026-12-31T06:04:22+00:00",
   "architecture": "arm64",
   "minimumMacOS": "14.0",
   "bundleIdentifier": "com.cmuxterm.app.debug.dr2.selfhost",
@@ -16,24 +16,24 @@
   "signing": "ad-hoc",
   "notarized": false,
   "dmg": {
-    "file": "cmux-dr2-2.0.0-r4-macos-arm64.dmg",
-    "size": 518775917,
-    "sha256": "0ccbf11aecc94d9576400470cc48ac4df3a841b204847c5d80ef0402de6d06c4"
+    "file": "cmux-dr2-2.0.0-r5-macos-arm64.dmg",
+    "size": 516693652,
+    "sha256": "acadd0d3d1d9d2ebb3c53722d094daed315db4372c50594234cfebc778b96454"
   },
   "archive": {
-    "file": "cmux-dr2-2.0.0-r4-macos-arm64.zip",
-    "size": 481397965,
-    "sha256": "e8ba6e2529b24b9686bd21b497939ff3986c3b59653307558e257759c7d1f472"
+    "file": "cmux-dr2-2.0.0-r5-macos-arm64.zip",
+    "size": 481896722,
+    "sha256": "c30ab21678a5b2e86c635049965c7a933dec487698f13f7ea59efac1c1af5c3e"
   },
   "source": {
-    "file": "cmux-dr2-2.0.0-r4-source.tar.gz",
-    "size": 870374042,
-    "sha256": "3a52109be7e42da0a12362e4c2b2ddfe02518157f1ae4e468ebaad6de8f1caa6"
+    "file": "cmux-dr2-2.0.0-r5-source.tar.gz",
+    "size": 870413381,
+    "sha256": "fb55e93355e9d4de7dedc17761318fc4b224f7627458d4b6999630546d741d6d"
   },
   "installer": {
-    "file": "install-cmux-dr2-2.0.0-r4-macos-arm64.sh",
+    "file": "install-cmux-dr2-2.0.0-r5-macos-arm64.sh",
     "size": 5643,
-    "sha256": "935d284a156bdce0e0a0e480e5ff3405302ff674565bba0c15e5310f9e061e8f"
+    "sha256": "cc367fb0e2d63b4d52b9c6dc5e82b75bff4ee1bc65b4e1de82d304c3c4e29788"
   },
   "bundledTerminalHelperCommit": "0e5ca05061dcfd78da8efafa70d9b6e46f5eebad",
   "bundledTerminalHelper": {
@@ -63,7 +63,11 @@
       "commit": "2e047c0"
     }
   },
-  "bundleVersion": "117.4",
+  "bundleVersion": "117.5",
+  "workspaceChief": {
+    "version": "0.2.0",
+    "sha256": "bb6a595c749be42a1ab480066766c36bef9d2255fb81dd276d72d54a1bb8fd98"
+  },
   "gateway": {
     "version": "0.1.29",
     "sha256": "afca70f38514e68d8d288ef933ec961d66f8c928ebf71f93df8290d844110ed2",
@@ -72,11 +76,11 @@
   "downloadBase": "https://drink-1304262565.cos.ap-guangzhou.myqcloud.com/panecast/cmux",
   "update": {
     "feed": "https://ningzx.cn/panecast/cmux/appcast.xml",
-    "edSignature": "FkH4VsNCs9sxse2Hjwpu/sb8G0gHnJxvEelZuYmNcM+UsAiFfUttTdxSkP1HCbV8mkH+Ku5gziQ7aXJfg7FxCQ==",
+    "edSignature": "AjB/DJFLYCX+dwlRFAc5KSTYsazOjNcDc+5WbrSrdjmffNrNdD89fiAEtPu9QJ/wCeANOZGYAFOZswHSBkwlAg==",
     "notes": [
-      "登录 DR2 后，内置 Panecast 网关会随应用启动。手机登录同一账号即可连接，退出 DR2 时内置网关停止。",
-      "服务端发布新版后，网关自动下载并验证签名。等手机和桌面端断开后再切换，启动失败自动回退。",
-      "已配置独立网关的电脑继续沿用原配置。官网脚本安装的旧网关请在「Panecast 手机访问」升级一次。Homebrew 和 npm 用户继续使用原包管理器。"
+      "Mac 版新增工作区 Chief 0.2。在项目终端运行 dr2-chief open，切到新开的 Chief 标签，输入「结构」查看分工。每个工作区单独保存成员、任务和验收结论。",
+      "输入「结构 代码」或「结构 科研」查看预设。用「编排 会审 甲 + 乙 → 丙」安排两人独立交付、第三人汇总，也可以用 ↔ 加入一轮互评。",
+      "手动交付无需模型。只读角色使用已登录的 Claude Code，确认任务后会把相关材料发送给模型服务。已有 Codex 和 Claude 会话保留各自的权限。"
     ]
   }
 }
