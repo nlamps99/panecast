@@ -32,6 +32,20 @@ def run(root):
         reply=exec_cli(chief,"-p",text,extra={'CMUX_TUI_TERMINAL_ID':t})
         print(text[:32],reply[:112],flush=True)
         return reply
+    def ready_screen(workspace, original, expected):
+        # Opening a terminal returns before its owner has replayed the page.
+        end = time.monotonic() + 12
+        last = ""
+        while time.monotonic() < end:
+            tabs = cm("tab", "list", "--workspace", workspace)
+            assert len(tabs) <= 2, tabs
+            new = next((t for t in tabs if t["content_id"] != original), None)
+            if new:
+                last = cm("terminal", new["content_id"], "screen", "read")["text"]
+                if all(text in last for text in expected):
+                    return last
+            time.sleep(.15)
+        raise AssertionError(("Chief did not render", expected, last))
     def binding(workspace):
         row=cm("tab","list","--workspace",workspace)[0]
         assert row['content_kind']=='terminal'
@@ -58,7 +72,10 @@ def run(root):
         assert "现在谁有空？" in prepared["prompts"]
         folder=user/".cmux/dr2-chiefs"/prepared["key"]
         assert json.loads((folder/"workspace.json").read_bytes())["workspace"]==ids[0]
-        assert "现在谁有空" in ask(a,"你好")
+        assert "开启这个工作区" in ask(a,"你好")
+        assert "关闭 AI 对话" in ask(a,"取消")
+        assert "当前模型" in ask(a,"你用的是什么模型？")
+        assert "现在谁有空" in ask(a,"怎么用")
         assert json.loads((folder/"workspace.json").read_bytes())["terminal"]==""
         assert "复算" in ask(a,"科研怎么分工？")
         assert "待确认" in ask(a,"代码 检查 @test.json")
@@ -86,21 +103,13 @@ def run(root):
         exec_cli(chief,"shutdown",extra={'CMUX_TUI_TERMINAL_ID':a})
         assert "语法通过" in ask(a,"详情 "+ticket)
         print(exec_cli(chief,"open",extra={"CMUX_TUI_TERMINAL_ID":a}))
-        time.sleep(1.4)
-        tabs=cm("tab","list","--workspace",ids[0])
-        print([(t["id"],t.get("name")) for t in tabs])
-        assert len(tabs)==2, tabs
-        new=next(t for t in tabs if t["content_id"]!=a)
-        view=cm("terminal",new["content_id"],"screen","read")
-        assert ticket in view["text"] and rt not in view["text"] and "语法通过" in view["text"],view
+        view=ready_screen(ids[0], a, [ticket, "语法通过"])
+        assert rt not in view,view
         assert len(cm("tab","list","--workspace",ids[1]))==1
         fresh=cm("workspace","create","--name","empty-project","--","/bin/sleep","120")["value"]
         exec_cli(chief,"open",extra={"CMUX_TUI_TERMINAL_ID":fresh["terminal_id"]})
-        time.sleep(1.75)
-        tabs=cm("tab","list","--workspace",fresh["workspace_id"])
-        new=next(t for t in tabs if t["content_id"]!=fresh["terminal_id"])
-        first=cm("terminal",new["content_id"],"screen","read")["text"]
-        assert "科研" in first and "代码" in first and ticket not in first and rt not in first,first
+        first=ready_screen(fresh["workspace_id"],fresh["terminal_id"],["科研","代码"])
+        assert ticket not in first and rt not in first, first
         # Exercise the actual scheduler with local, manually fulfilled roles.
         assert "原文 + 复算 → 综合" in ask(b,"结构 科研")
         assert "实现 → 审查 + 验证 → 综合" in ask(a,"结构 代码")

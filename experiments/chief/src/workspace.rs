@@ -20,6 +20,8 @@ pub struct Scope {
     session: String,
     pub workspace: String,
     pub label: String,
+    #[serde(default)]
+    pub defaults: Option<PathBuf>,
     terminal: String,
     pub cwd: PathBuf,
     #[serde(default)]
@@ -99,6 +101,9 @@ impl Scope {
         let mut s = Self {
             cli: required("CMUX_TUI_CLI")?.into(),
             socket: required("CMUX_TUI_SOCKET")?.into(),
+            defaults: env::var_os("CMUX_CHIEF_HOME")
+                .map(PathBuf::from)
+                .filter(|p| p.is_absolute()),
             app_socket: env::var_os("CMUX_SOCKET_PATH").map(PathBuf::from),
             terminal: if page.is_some() {
                 String::new()
@@ -400,6 +405,7 @@ mod tests {
         Scope {
             cli: dir.join("fake-cmux"),
             socket: dir.join("d.sock"),
+            defaults: None,
             app_socket: None,
             bundle: "dr2".into(),
             tag: "test".into(),

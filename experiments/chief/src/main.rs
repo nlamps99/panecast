@@ -1,6 +1,8 @@
 mod engine;
 mod flow;
 mod host;
+mod model;
+mod provider;
 mod tasks;
 mod workers;
 mod workspace;

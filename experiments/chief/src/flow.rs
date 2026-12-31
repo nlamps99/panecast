@@ -18,7 +18,7 @@ pub enum Actor {
 impl Actor {
     pub fn label(&self) -> String {
         match self {
-            Self::Reader => "只读 Claude".into(),
+            Self::Reader => "只读模型".into(),
             Self::Manual => "手动交付".into(),
             Self::Choose => "待选工作区会话".into(),
             Self::Syntax => "本机".into(),
@@ -288,7 +288,7 @@ impl Plan {
         let mut out = String::new();
         if calls > 0 {
             out += &format!(
-                "\n只读模型调用 {calls} 次。Claude 服务会收到目标、指定材料及该步的上游成果，不开放工具。"
+                "\n只读模型调用 {calls} 次。所选模型会收到目标、指定材料及该步的上游成果，不开放工具。"
             );
         }
         if sends > 0 {

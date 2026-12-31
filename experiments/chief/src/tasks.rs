@@ -18,7 +18,8 @@ mod commands;
 mod dialog;
 pub use dialog::{PROMPTS, welcome};
 
-pub const HELP: &str = "先看「结构」或「结构 科研」。同一工作区可保存多套协作方式。\n\
+pub const HELP: &str = "点聊天顶部头像选择模型，发送「当前模型」查看选择。输入「关闭 AI 对话」停止发送。\n\
+先看「结构」或「结构 科研」。同一工作区可保存多套协作方式。\n\
 编排 评审 甲 + 乙 → 丙   独立交付后汇合\n\
 编排 讨论 甲 ↔ 乙 → 丙   互评一轮后汇合\n\
 角色 甲 检查前提和反例   定义职责\n\
@@ -29,7 +30,7 @@ pub const HELP: &str = "先看「结构」或「结构 科研」。同一工作�
 进度 · 详情 编号 · 成果 编号 步骤号 · 记忆\n\
 本机可试「代码 检查 @test.py」和「科研 复算 0.25 0.22」。";
 
-pub const HOME: &str = "DR2 · 工作区 Chief\n在目标工作区的项目终端运行 dr2-chief open。每个工作区有自己的成员、角色、协作结构和记忆。全局 Home 不调取项目内容。";
+pub const HOME: &str = "DR2 · 工作区 Chief\n点击左侧工作区名称旁的皇冠，打开对话后点顶部头像选择模型。每个工作区有自己的成员、角色、协作结构和记忆。全局 Home 不调取项目内容。";
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq)]
 enum Phase {
@@ -45,6 +46,8 @@ enum Phase {
 
 #[derive(Serialize, Deserialize)]
 struct Task {
+    #[serde(default)]
+    engine: Option<crate::model::Engine>,
     id: String,
     goal: String,
     file: Option<String>,
@@ -390,12 +393,22 @@ impl Ledger {
         if let Some(memory) = &draft.memory {
             msg += &format!("\n引用 · {memory}");
         }
+        let engine = plan
+            .nodes
+            .iter()
+            .any(|node| node.role.actor == Actor::Reader)
+            .then(|| crate::model::for_scope(s))
+            .transpose()?;
+        if let Some(ref selected) = engine {
+            msg += &format!("\n只读模型 · {}", selected.label());
+        }
         msg += &format!("{}\n确认 {id}   或   取消 {id}", plan.permissions());
         if s.is_page() {
             msg += "\n也可以直接回复「确认」或「取消」。";
         }
         self.dialog.offered = Some(id.into());
         self.tasks.push(Task {
+            engine,
             id: id.into(),
             scope: draft.scope,
             goal: draft.goal,
@@ -437,7 +450,9 @@ impl Ledger {
             t.file.clone(),
             t.memory.clone(),
         );
+        let engine = t.engine.clone();
         let inputs = workers::Inputs {
+            engine: engine.as_ref(),
             task: &id,
             goal: &goal,
             file: file.as_deref(),

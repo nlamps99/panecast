@@ -118,6 +118,12 @@ impl Ledger {
                 self.propose(&s, id, draft)
             }
             "执行" => self.request(&s, id, first, rest),
+            "模型" | "当前模型" | "你用的是什么模型" | "你用的是什么模型？" => {
+                Ok(format!(
+                    "当前模型 · {}\n点击顶部头像可以修改当前工作区的模型。",
+                    crate::model::for_scope(&s)?.label()
+                ))
+            }
             "问候" => Ok(dialog::welcome(&s)),
             "成员概览" => self.available(&s),
             "进度" | "status" | "任务" => Ok(self.progress(&s)),

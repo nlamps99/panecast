@@ -12,8 +12,8 @@ pub const PROMPTS: [&str; 6] = [
     "帮助",
 ];
 
-const WELCOME: &str = "想先做什么？\n\n可以问我「现在谁有空？」，也可以直接说「帮我检查登录逻辑」或「帮我核对论文里的数据」。我会先给你看分工，等你确认再派工。";
-const CONSENT: &str = "这条消息需要用你已登录的 Claude Code 来回答。要开启这个工作区的 AI 对话吗？\n\n开启后，只把你的自由提问和最近 4 轮 AI 对话发给模型。不会自动读取文件或其他标签页的聊天。派工仍需另外确认。\n\n回复「同意」继续，或回复「取消」。随时可以说「关闭 AI 对话」。";
+const WELCOME: &str = "点上方头像可以选模型，直接在下面发消息就能开始。\n\n第一次聊天时，回复「同意」再把问题发给模型。也可以问我「现在谁有空？」或「任务进展怎么样？」，这两项在本机查询。";
+const CONSENT: &str = "要开启这个工作区的 AI 对话吗？\n\n回复「同意」就会发出刚才的问题。后续只附带最近 4 轮 AI 对话，不自动附加文件或其他标签页的聊天。派工另行确认。\n\n也可以回复「取消」，或点头像切换模型。";
 
 pub fn welcome(scope: &Scope) -> String {
     if scope.is_page() {
@@ -32,6 +32,8 @@ pub fn welcome(scope: &Scope) -> String {
 pub(super) struct Dialog {
     scope: String,
     pub(super) allowed: bool,
+    #[serde(default)]
+    engine: Option<crate::model::Engine>,
     pub(super) waiting: Option<String>,
     turns: Vec<(String, String)>,
     pub(super) offered: Option<String>,
@@ -45,8 +47,7 @@ fn phrase(s: &str) -> &str {
 // decides who is idle or whether a task actually ran.
 fn shortcut(s: &str) -> Option<&'static str> {
     match phrase(s) {
-        "你好" | "嗨" | "在吗" | "你是谁" | "你好，Chief" | "怎么用" | "你能做什么" | "hello"
-        | "hi" => Some("问候"),
+        "怎么用" | "你能做什么" => Some("问候"),
         "进展"
         | "现在进度怎么样"
         | "进度怎么样"
@@ -113,6 +114,15 @@ impl Dialog {
             }
         }
         Ok(shortcut(input).map(str::to_owned))
+    }
+
+    fn select(&mut self, engine: &crate::model::Engine) {
+        if self.engine.as_ref() != Some(engine) {
+            self.turns.clear();
+            self.waiting = None;
+            self.allowed = false;
+            self.engine = Some(engine.clone());
+        }
     }
 
     fn ask(&mut self, question: &str, send: impl FnOnce(&str) -> Result<String>) -> Result<Answer> {
@@ -211,14 +221,16 @@ impl Ledger {
             "请发送文字，或用 @文件名 指定文本材料。"
         );
         ensure!(message.len() <= 48000, "这条消息太长，请分段发送。");
+        let selected = crate::model::for_scope(s)?;
+        self.dialog.select(&selected);
         if !self.dialog.allowed {
             self.dialog.waiting = Some(message.to_owned());
-            return Ok(CONSENT.into());
+            return Ok(format!("当前模型 · {}\n{CONSENT}", selected.label()));
         }
         let result = self
             .dialog
-            .ask(message, |prompt| workers::chat(prompt, cancel))
-            .context("暂时无法对话，请检查 Claude Code 的安装和登录状态。本地查询仍可用。")?;
+            .ask(message, |prompt| workers::chat(&selected, prompt, cancel))
+            .map_err(|err| anyhow::anyhow!("{}\n{err}", selected.label()))?;
         s.validate()?;
         self.respond(s, id, message, result)
     }
@@ -290,6 +302,29 @@ mod tests {
             Some("拒绝对话")
         );
         assert!(ledger.dialog.local("确认", &s).unwrap().is_none());
+    }
+
+    #[test]
+    fn changed_engine_cannot_reuse_consent_or_prior_turns() {
+        let engine = |h, m| serde_json::from_value(json!({"harness":h,"model":m})).unwrap();
+        let first = engine("codex", "gpt-a");
+        let mut chat = Dialog::default();
+        assert!(chat.local("你好", &workspace()).unwrap().is_none());
+        chat.select(&first);
+        chat.allowed = true;
+        chat.ask("private", |_| Ok("private reply".into())).unwrap();
+        chat.select(&first);
+        assert!(chat.allowed && chat.turns.len() == 1);
+        chat.select(&engine("codex", "gpt-b"));
+        assert!(!chat.allowed && chat.turns.is_empty());
+        chat.allowed = true;
+        chat.waiting = Some("pending".into());
+        chat.select(&engine("claude", "sonnet"));
+        assert!(!chat.allowed && chat.waiting.is_none());
+        assert!(
+            chat.ask("next", |_| panic!("previous consent was reused"))
+                .is_err()
+        );
     }
 
     #[test]

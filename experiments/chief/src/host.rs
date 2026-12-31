@@ -107,6 +107,7 @@ impl Link {
 fn controls(dir: &Path, cancel: Arc<AtomicBool>, busy: Arc<AtomicBool>) -> Result<()> {
     private_dir(dir)?;
     let socket = dir.join("tools.sock");
+    let root = dir.parent().context("没有 Chief 目录")?.to_owned();
     if let Ok(meta) = socket.symlink_metadata() {
         ensure!(meta.file_type().is_socket(), "控制地址被占用");
         fs::remove_file(&socket)?;
@@ -132,9 +133,9 @@ fn controls(dir: &Path, cancel: Arc<AtomicBool>, busy: Arc<AtomicBool>) -> Resul
                     }
                     json!({"stopped":active})
                 }
-                Some("engine") if request["action"] == "show" => {
-                    json!({"engine":{"harness":"claude"},"choice":{},"last_turn":null,"recent":[]})
-                }
+                Some("engine") => crate::model::control(&root, &request).unwrap_or_else(
+                    |err| json!({"error":{"code":"invalid_engine","message":err.to_string()}}),
+                ),
                 _ => {
                     json!({"error":{"code":"unsupported","message":"当前操作未接入工作区 Chief。"}})
                 }
