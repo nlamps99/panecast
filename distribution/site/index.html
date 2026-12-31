@@ -28,7 +28,7 @@
       </div>
       <div class="terminal-art" aria-hidden="true">
         <div class="terminal-title"><span class="window-dots"><i></i><i></i><i></i></span><span>my-mac / workspace</span><span class="terminal-live">● LIVE</span></div>
-        <div class="terminal-body"><p><span class="prompt">~</span> panecast start</p><p class="muted">后台服务已启动</p><p><span class="prompt">~</span> panecast pair</p><div class="terminal-pair"><div class="connection-symbol"><span>⌘</span><i></i><span>↗</span></div><div><strong>电脑 → 手机</strong><small>扫描二维码，继续工作</small></div></div><p class="terminal-status"><span class="prompt">›</span> 随时查看，随手回应<span class="cursor"></span></p></div>
+        <div class="terminal-body"><p><span class="prompt">~</span> panecast start</p><p class="muted">后台服务已启动</p><p><span class="prompt">~</span> panecast status</p><div class="terminal-pair"><div class="connection-symbol"><span>⌘</span><i></i><span>↗</span></div><div><strong>电脑 → 手机</strong><small>同一账号，电脑自动出现</small></div></div><p class="terminal-status"><span class="prompt">›</span> 随时查看，随手回应<span class="cursor"></span></p></div>
         <div class="floating-note"><span class="dot green"></span>你的工作，留在自己的电脑上</div>
       </div>
     </section>
@@ -40,10 +40,13 @@
           <div class="card-top"><span class="tag">桌面客户端 · 预览版</span></div>
           <h3>Mac 桌面版</h3><p class="card-description">和手机使用相同的终端、Codex、工作区与收件箱功能。在这台 Mac 上连接另一台电脑。</p>
           <div class="version-row"><strong id="desktop-version"></strong><span id="desktop-size"></span></div>
-          <a class="download-button" id="desktop-download" download><span>下载 Mac 安装包 · DMG</span><span aria-hidden="true">↓</span></a>
-          <p class="requirement">macOS 13 及以上 · Apple Silicon（M 系列芯片）</p>
+          <div class="desktop-downloads">
+            <a class="download-button" id="desktop-download" download><span>下载 Apple Silicon 版 · DMG</span><span aria-hidden="true">↓</span></a>
+            <a class="download-button secondary" id="desktop-intel-download" hidden download><span>下载 Intel（x64）版 · DMG</span><span aria-hidden="true">↓</span></a>
+          </div>
+          <p class="requirement" id="desktop-requirement">macOS 13 及以上 · 支持 Apple Silicon（M 系列芯片）与 Intel（x64）</p>
           <p class="small-note">打开 DMG，将 Panecast 拖入「应用程序」。预览版尚未经过 Apple 公证；如果提示「已损坏」或「移到废纸篓」，请按安装说明处理。</p>
-          <div class="fine-links"><a href="./mac-install.html">安装与打开说明 ↗</a><a id="desktop-checksum">SHA-256 ↗</a><a id="desktop-archive" hidden download>ZIP 下载 ↗</a></div>
+          <div class="fine-links"><a href="./mac-install.html">安装与打开说明 ↗</a><a id="desktop-checksum">SHA-256 ↗</a><a id="desktop-archive" hidden download>ZIP 下载 ↗</a><a id="desktop-intel-checksum" hidden>Intel SHA-256 ↗</a><a id="desktop-intel-archive" hidden download>Intel ZIP ↗</a></div>
           <div class="card-divider"></div>
           <div class="install-panel" id="desktop-install-panel" hidden>
             <div class="code-top"><span>也可在终端安装桌面版</span><button class="copy-button" id="copy-desktop-install" aria-label="复制桌面版安装命令">复制 <span aria-hidden="true">⧉</span></button></div>
@@ -93,7 +96,7 @@
         </article>
         <article class="download-card wide-card">
           <div class="card-top"><span class="tag">原生终端 · 自建服务</span></div>
-          <h3>cmux DR2</h3><p class="card-description">基于 cmux 稳定版，使用自己的 dr2 账号服务。在熟悉的原生终端里连接其他 Mac。</p>
+          <h3>cmux DR2</h3><p class="card-description">Mac 版新增工作区 Chief。运行 <code>dr2-chief open</code>，为当前项目安排分工、交接成果。每个工作区单独保存任务和结论。</p>
           <div id="dr2-summary">
             <div id="dr2-mac" hidden><strong></strong><time hidden></time></div>
             <div id="dr2-windows" hidden><strong></strong><time hidden></time></div>
@@ -101,6 +104,14 @@
           <a class="download-button" href="./cmux/"><span>下载 cmux 自建版</span><span aria-hidden="true">↗</span></a>
           <p class="requirement">macOS 14 及以上 · Apple Silicon（M 系列芯片）<br>Windows 10 / 11 · 64 位（终端界面版，预览）</p>
           <p class="small-note">Mac 版独立安装为 cmux DR2；Windows 版用 PowerShell 一条命令安装，附带网关，手机可直接控制。下载页提供安装说明、校验值和对应源代码。</p>
+        </article>
+        <article class="download-card wide-card" id="lampdesk">
+          <div class="card-top"><span class="tag">远程桌面 · macOS</span></div>
+          <h3>LampDesk</h3>
+          <p class="card-description">两端登录同一 Panecast 账号，在 Mac 上完成系统授权。之后用 iPhone、iPad 或另一台 Mac 点选在线电脑，就能直接操作桌面。</p>
+          <a class="download-button" href="./lampdesk/"><span>下载 LampDesk Mac 版</span><span aria-hidden="true">↗</span></a>
+          <p class="requirement">macOS 14 及以上 · Apple Silicon（M 系列芯片）</p>
+          <p class="small-note">Mac 应用已使用 Developer ID 签名并通过 Apple 公证。提供 DMG、ZIP、校验值和升级说明。</p>
         </article>
       </div>
       <p id="load-error" class="load-error" hidden>暂时无法读取版本信息，请刷新页面。Android 下载链接仍可使用。</p>
@@ -112,7 +123,7 @@
       <div class="steps">
         <article><span class="step-number">01</span><h3>配置这台电脑</h3><code>panecast setup</code><p>登录 Panecast 账号，服务器自动为这台电脑分配连接凭据，无需填写 ID 或密钥。tmux、cmux 和 Codex 自动接入，无需授权。</p></article>
         <article><span class="step-number">02</span><h3>启动后台网关</h3><code>panecast start</code><p>后台运行，登录后自动启动。tmux 任务在 <code>tmux new -s work</code> 中开始。</p></article>
-        <article><span class="step-number">03</span><h3>手机登录同一账号</h3><code>panecast pair</code><p>手机 App 登录同一账号即可看到这台电脑。未登录账号的手机可以运行 <code>panecast pair</code> 直接扫码，无需输入配对码。</p></article>
+        <article><span class="step-number">03</span><h3>手机登录同一账号</h3><p>在 iPhone 或 iPad 上登录与电脑网关相同的 Panecast 账号，电脑会自动出现。打开「工作区 → 网页」即可操作 cmux 内置网页，无需扫码或授权录屏。</p></article>
       </div>
       <div class="connection-note"><span aria-hidden="true">↳</span><p>每台电脑自动获得独立凭据。自建中转若关闭了自动分配，可用 <code>panecast setup --relay-id ID --token-file PATH</code> 填写管理员分配的凭据。安装器方式在当前终端可使用 <code>~/.local/bin/panecast</code>；新终端中直接运行 <code>panecast</code>。</p></div>
       <div class="connection-note" id="desktop-connect"><span aria-hidden="true">↳</span><p>桌面版打开「账号登录与电脑管理」，注册或登录账号，再粘贴目标电脑的配对链接。之后在另一台设备登录同一账号，即可取回电脑列表。账号属于所填写的服务器；不同服务器分别管理账号。目标电脑需保持网关运行。已发布的 Android build 13 仍使用扫码配对，账号入口将在新手机构建中提供。</p></div>

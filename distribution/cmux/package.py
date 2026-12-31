@@ -259,6 +259,28 @@ def embed_gateway(app, directory, runtime, node):
     return {'version': version, 'sha256': release['sha256'], 'node': node['version']}
 
 
+def embed_chief(app, binary):
+    """Install the workspace command and DR2 host together, before bundle signing."""
+    folder = app / 'Contents/Resources/bin'
+    host, cli = folder / 'optchat-chief', folder / 'dr2-chief'
+    if any(path.exists() or path.is_symlink() for path in (host, cli)):
+        raise SystemExit('The input app already contains a Chief host or command')
+    run('/usr/bin/lipo', '-verify_arch', 'arm64', binary)
+    shutil.copyfile(binary, host)
+    host.chmod(0o755)
+    cli.symlink_to(host.name)
+
+
+def check_chief(app):
+    cli = app / 'Contents/Resources/bin/dr2-chief'
+    run('/usr/bin/codesign', '--verify', '--strict', cli.resolve())
+    result = subprocess.check_output([cli, '--version'], text=True).strip()
+    match = re.fullmatch(r'DR2 Workspace Chief (\d+\.\d+\.\d+)', result)
+    if not match:
+        raise SystemExit('Unexpected workspace Chief version')
+    return {'version': match[1], 'sha256': sha256(cli)}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--app', type=Path, required=True)
@@ -267,6 +289,7 @@ def main():
     parser.add_argument('--source-commit', required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--revision', default='r1')
+    parser.add_argument('--chief', type=Path, help='Release optchat-chief executable built from experiments/chief')
     parser.add_argument('--gateway', type=Path, help='Verified gateway-public directory for a DR2 build with embedded gateway support')
     parser.add_argument('--upstream-version', help='Upstream release version (default: CFBundleShortVersionString)')
     parser.add_argument('--upstream-commit', default=DEFAULT_UPSTREAM_COMMIT)
@@ -352,6 +375,14 @@ def main():
     base = 'https://ningzx.cn/panecast/cmux'
     gateway_help = ('登录后内置网关自动启动。发布新版时自动下载，空闲时切换。已有独立网关的电脑继续沿用原配置。'
                     if args.gateway else '从「Panecast 手机访问」安装或启动网关，手机登录同一账号即可连接。')
+    chief_help = '''工作区 Chief
+在目标工作区的项目目录运行 dr2-chief open，切到 Chief 标签，输入「结构」。
+输入「结构 代码」或「结构 科研」查看预设。输入「编排 会审 甲 + 乙 → 丙」可定义自己的协作顺序。
+每个工作区单独保存任务、成员和验收结论。输入「帮助」查看命令。
+手动交付无需模型。只读角色需登录 Claude Code，确认任务后会将相关材料发送给模型服务。
+已有 Codex 或 Claude 会话保留原有工具和文件权限。
+
+''' if args.chief else ''
     readme = f'''cmux DR2 {upstream_version} / {args.revision}
 
 适用于 macOS 14 或更新版本，Apple Silicon（M 系列芯片）。
@@ -359,7 +390,7 @@ def main():
 账号服务已指向 https://cmux.drinklake.com，与 Panecast 共用同一套用户名与密码。
 
 主要特性
-- 完整保留 cmux 2.0 官方本地体验：多工作区终端、Chief 与子代理协作、Agent 对话面板、内置 Chromium 浏览器。
+- 多工作区终端、Agent 对话面板、内置 Chromium 浏览器。
 - 与 Panecast 共用一套用户名和密码（无需单独注册第二套账号）。
 - 在左下角头像菜单的「Panecast 手机访问」中查看网关状态。
 
@@ -373,7 +404,7 @@ def main():
 3. 打开 cmux DR2，点击左下角登录，直接输入你的 Panecast 用户名和密码即可。
 4. {gateway_help}
 
-升级
+{chief_help}升级
 有新版本时 cmux DR2 会在侧栏提示更新（更新源为 {FEED_URL}），点击即可升级；
 旧版 cmux DR2（0.65.2 r3–r7）也会自动检测并升级至 2.0.0。
 独立应用标识：{bundle_id}
@@ -438,6 +469,8 @@ JSON 必须含 origin、projectID、publishableClientKey、environment 四项（
             node = json.loads((HERE.parent / 'release.json').read_text())['node']
             runtime = HERE.parents[1] / 'build/distribution/cache' / ('node-v' + node['version'] + '-darwin-arm64.tar.gz')
             gateway = embed_gateway(app, args.gateway.resolve(), runtime, node)
+        if args.chief:
+            embed_chief(app, args.chief.resolve())
         entitlements = plistlib.loads((repo / 'cmux.entitlements').read_bytes())
         for key in ['keychain-access-groups', 'com.apple.developer.web-browser.public-key-credential']:
             entitlements.pop(key, None)
@@ -456,6 +489,7 @@ JSON 必须含 origin、projectID、publishableClientKey、environment 四项（
         run('/bin/bash', repo / 'scripts/cmux-next/check-cef-credits.sh', app)
         run('/bin/bash', repo / 'scripts/cmux-next/check-cef-helper-jit.sh', app)
         run(app / 'Contents/Resources/bin/cmux', '--version')
+        chief = check_chief(app) if args.chief else None
         if gateway:
             resources = app / 'Contents/Resources'
             run(resources / 'bin/panecast-node', resources / 'panecast/bin/panecast.mjs', '--version')
@@ -551,6 +585,8 @@ JSON 必须含 origin、projectID、publishableClientKey、environment 四项（
     if donor:
         manifest['chromium']['donor'] = donor
     manifest['bundleVersion'] = bundle_version
+    if chief:
+        manifest['workspaceChief'] = chief
     if gateway:
         manifest['gateway'] = gateway
     manifest['downloadBase'] = DOWNLOAD_BASE

@@ -13,8 +13,9 @@ repository `nlamps99/cmux-dr2` (branch `dr2-selfhost`), tracking upstream
   auto-update feed `https://ningzx.cn/panecast/cmux/appcast.xml` signed with
   the DR2 Ed25519 key (`~/.cmuxremote/dr2-release/sparkle-ed25519-private.key`).
 - Sidebar profile menu integration for Panecast mobile/web remote gateway
-  ("Panecast 手机访问"), while preserving official cmux 2.0 local features
-  (Chief, sub-agents, Agent chat panes, and embedded Chromium browser).
+  ("Panecast 手机访问"), alongside Agent chat panes and embedded Chromium.
+- Workspace Chief 0.2 for macOS. Run `dr2-chief open` in a DR2 terminal.
+  See the Chief README for the workflow syntax and agent permissions.
 
 ## Build & Release Steps
 
@@ -27,12 +28,21 @@ repository `nlamps99/cmux-dr2` (branch `dr2-selfhost`), tracking upstream
    (`git@github.com:nlamps99/cmux-dr2.git`). Never push custom changes to
    `upstream`.
 2. Archive committed source and native submodules (`ghostty`, `ghostty-next`):
-   `python3 distribution/cmux/source.py --repo /Users/nzx/code/cmux-2-dev --gateway build/distribution/gateway-public --output SOURCE.tar.gz`.
+   `python3 distribution/cmux/source.py --repo /Users/nzx/code/cmux-2-dev --gateway build/distribution/gateway-public --workspace-chief --output SOURCE.tar.gz`.
    From 2.0.0 r4 onward, the source archive also includes the complete published
    gateway package (readable JS and licenses) and native helper sources in
    `selfhost/panecast/`. Use the same gateway directory for the application.
-3. Package, thin, strip, ad-hoc sign, and EdDSA-sign the Sparkle archive:
-   `python3 distribution/cmux/package.py --app TAGGED_APP --repo /Users/nzx/code/cmux-2-dev --source SOURCE.tar.gz --source-commit SHA --revision r4 --gateway build/distribution/gateway-public --output EMPTY_DIRECTORY --notes "..."`.
+   When reusing a published gateway from its verified source archive, use
+   `--gateway-source-root PREVIOUS/selfhost/panecast` with
+   `--gateway PREVIOUS/selfhost/panecast/gateway-public`. This preserves the
+   native helper sources from the same release.
+3. Build the committed workspace Chief on Apple Silicon with
+   `cargo build --locked --release --manifest-path experiments/chief/Cargo.toml --target-dir build/chief`.
+   The extracted archive contains this crate under `selfhost/panecast/experiments/chief/`.
+   Pass the built binary to the packager. It installs the host and the
+   `dr2-chief` symlink before signing and records the signed binary digest.
+   Package, thin, strip, ad-hoc sign, and EdDSA-sign the Sparkle archive:
+   `python3 distribution/cmux/package.py --app TAGGED_APP --repo /Users/nzx/code/cmux-2-dev --source SOURCE.tar.gz --source-commit SHA --revision r5 --chief build/chief/release/optchat-chief --gateway build/distribution/gateway-public --output EMPTY_DIRECTORY --notes "..."`.
    To repackage from an extracted source archive, the packaging scripts live in
    `selfhost/distribution/`. Set `--gateway selfhost/panecast/gateway-public`
    and place the stock Node arm64 archive named in `selfhost/release.json`

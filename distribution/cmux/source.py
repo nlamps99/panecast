@@ -15,6 +15,8 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--repo', type=Path, required=True)
 parser.add_argument('--output', type=Path, required=True)
 parser.add_argument('--gateway', type=Path, help='Same verified gateway-public directory passed to package.py')
+parser.add_argument('--gateway-source-root', type=Path, help='Reuse selfhost/panecast from the matching source release')
+parser.add_argument('--workspace-chief', action='store_true', help='Include the committed DR2 workspace Chief')
 parser.add_argument('--base-ref', default='v2.0.0-upstream-base')
 parser.add_argument('--upstream-version', default='2.0.0')
 parser.add_argument('--upstream-commit', default='2e047c0d4dadee6596b5e2ea27b4fce985d8f8da')
@@ -39,6 +41,19 @@ if gitmodules.is_file():
 prefix = 'cmux-dr2-source/'
 distribution = Path(__file__).resolve().parent
 root = distribution.parents[1]
+chief = None
+if args.workspace_chief:
+    def git(*args):
+        return subprocess.check_output(['git', '-C', str(root), *args], text=True).strip()
+    if git('status', '--porcelain', '--', 'experiments/chief'):
+        raise SystemExit('Commit the reviewed Chief sources first')
+    chief = root / 'experiments/chief'
+    chief_commit = git('rev-parse', 'HEAD')
+    chief_version = re.search(r'^version = "([0-9.]+)"$', (chief / 'Cargo.toml').read_text(), re.M).group(1)
+if args.gateway_source_root:
+    root = args.gateway_source_root.resolve()
+    if not args.gateway or args.gateway.resolve() != root / 'gateway-public':
+        raise SystemExit('Pass the gateway-public directory from the same source release')
 gateway = None
 if args.gateway:
     gateway = json.loads((args.gateway / 'releases.json').read_text())['mac']
@@ -80,6 +95,16 @@ with tarfile.open(args.output, 'w:gz') as destination:
         'upstreamCommit': args.upstream_commit,
         'components': components,
     }
+    if chief:
+        directory = 'selfhost/panecast/experiments/chief/'
+        revisions['workspaceChief'] = {'path': directory, 'version': chief_version, 'panecastCommit': chief_commit}
+        files = ['Cargo.toml', 'Cargo.lock', 'README.md', 'tests/dr2_smoke.py', 'src/templates.json']
+        files.extend('src/' + p.name for p in sorted((chief / 'src').glob('*.rs')))
+        for name in files:
+            path = chief / name
+            if path.is_symlink() or not path.resolve().is_relative_to(chief):
+                raise SystemExit('Unexpected symlink in Chief source: ' + name)
+            destination.add(path, arcname=prefix + directory + name, recursive=False)
     if gateway:
         # This is the exact npm archive with readable JS, dependency licenses
         # and vendor executables. Include the native helper sources separately.
@@ -99,7 +124,8 @@ with tarfile.open(args.output, 'w:gz') as destination:
             if path.is_symlink() or not path.resolve().is_relative_to(root):
                 raise SystemExit('Unexpected symlink in gateway source: ' + name)
             destination.add(path, arcname=directory + name, recursive=False)
-        destination.add(distribution.parent / 'release.json', arcname=prefix + 'selfhost/release.json')
+        config = root.parent / 'release.json' if args.gateway_source_root else distribution.parent / 'release.json'
+        destination.add(config, arcname=prefix + 'selfhost/release.json')
     data = (json.dumps(revisions, indent=2) + '\n').encode()
     info = tarfile.TarInfo(prefix + 'SOURCE-REVISIONS.json')
     info.size = len(data)

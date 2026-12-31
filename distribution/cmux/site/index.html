@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#131722">
-  <meta name="description" content="下载 cmux DR2 2.0 自建版。完整保留 cmux 2.0 原生工作区与 Agent 体验，与 Panecast 共用一套账号密码。">
+  <meta name="description" content="下载 cmux DR2 2.0 自建版。Mac 版内置工作区 Chief、Agent 对话和 Chromium 浏览器，与 Panecast 共用账号。">
   <title>cmux DR2 2.0 · 自建原生终端，直连 Panecast</title>
   <link rel="stylesheet" href="./style.css">
   <script type="module" src="./app.js"></script>
@@ -13,7 +13,7 @@
   <header class="wrap"><a class="brand" href="./"><span class="mark">›_</span>cmux <b>DR2</b></a><a class="back" href="../">Panecast 下载中心 ↗</a></header>
   <main class="wrap">
     <section class="hero">
-      <div><p class="eyebrow">CMUX 2.0 NATIVE / PANECAST SELF-HOSTED</p><h1>cmux 2.0 原生终端，<br>共用 <em>Panecast</em> 账号。</h1><p class="lead">完整保留 cmux 2.0 的多工作区终端、Chief / Agent 对话与内置 Chromium 浏览器体验；账号体系直接接入自建服务，与 Panecast 共用同一套用户名与密码，随时在手机与远程网页查看和操控你的 Mac。</p><div class="badges"><span>cmux 2.0 原生架构</span><span>Panecast 同号登录</span><span>Apple Silicon</span></div></div>
+      <div><p class="eyebrow">CMUX 2.0 NATIVE / PANECAST SELF-HOSTED</p><h1>cmux 2.0 原生终端，<br>共用 <em>Panecast</em> 账号。</h1><p class="lead">在 Mac 上用工作区 Chief 安排多个 Agent 分工，边写代码边用内置 Chromium 浏览器验证。手机登录同一个 Panecast 账号，就能查看和操作这台 Mac 上的终端。</p><div class="badges"><a href="#chief">工作区 Chief 0.2 ↓</a><span>Panecast 同号登录</span><span>Apple Silicon</span></div></div>
       <div class="connection" aria-label="设备连接示意">
         <div class="connection-head"><span class="lights">● ● ●</span><span>PANECAST + DR2</span><span class="online">● ONLINE</span></div>
         <div class="device"><span class="device-icon">⌘</span><div><strong>这台 Mac（cmux DR2 2.0）</strong><small>终端 · Agent 对话 · 内置浏览器</small></div><span class="status">本机</span></div>
@@ -45,6 +45,16 @@
       </div>
       <p class="muted">已有独立网关的电脑会保留原配置。官网脚本安装的旧网关可在左下角头像菜单的「Panecast 手机访问」升级一次，之后自动更新。Homebrew 和 npm 用户仍通过原包管理器升级。</p>
       <div class="installer"><div class="code-title"><span>终端安装器</span><button id="copy" type="button">复制命令</button></div><pre><code id="install-command">curl -fsSL https://ningzx.cn/panecast/cmux/install.sh | bash</code></pre><p>按 ⌘ + 空格，输入「终端」并回车，粘贴以上命令。安装器会校验固定 SHA-256 和应用签名完整性，再处理这份应用的下载隔离标记。升级时保留旧应用备份。</p></div>
+    </section>
+    <section class="setup" id="chief">
+      <div><p class="eyebrow">WORKSPACE CHIEF 0.2 · MACOS</p><h2>每个工作区都有自己的 Chief</h2></div>
+      <p class="muted">在项目目录运行 <code>dr2-chief open</code>，切到新开的 Chief 标签，输入「结构」。成员、任务和验收结论按工作区分开保存，同名项目也各自独立。</p>
+      <div class="steps">
+        <article><span>01</span><h3>查看代码协作流程</h3><p>输入「结构 代码」。实现完成后，审查和验证可以同时开始。两份结果都交回来，再由综合角色整理。</p></article>
+        <article><span>02</span><h3>查看科研协作流程</h3><p>输入「结构 科研」。一个角色核对原文，另一个独立复算，最后把数字与出处放在一起比较。</p></article>
+        <article><span>03</span><h3>自己安排分工</h3><p>输入「编排 会审 甲 + 乙 → 丙」，让甲乙各自交付，丙接手汇总。把 + 换成 ↔，两人就会先互评一轮。</p></article>
+      </div>
+      <p class="muted">查看和编排结构、手动交付都无需模型。只读角色使用已登录的 Claude Code，确认任务后会把相关材料交给模型服务。已有 Codex 和 Claude 会话沿用各自的工具与文件权限。</p>
     </section>
     <section class="download windows" id="windows" hidden>
       <div class="download-info">
