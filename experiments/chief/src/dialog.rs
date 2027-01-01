@@ -250,21 +250,38 @@ impl Ledger {
             .join("\n")
     }
 
-    pub(super) fn available(&self, scope: &Scope) -> Result<String> {
-        let rows = scope.roster()?;
-        if rows.is_empty() {
-            return Ok(format!(
-                "「{}」里还没有能接收任务的本地会话。可打开 Codex、Claude 或 Antigravity 聊天，也可在本项目终端运行已接入 cmux 钩子的 agy。",
-                scope.label
-            ));
+    pub(super) fn members(&self, scope: &Scope, overview: bool) -> Result<String> {
+        let (rows, hints) = scope.roster_with_hints()?;
+        let mut list = if rows.is_empty() {
+            let kind = if overview {
+                "本地会话"
+            } else {
+                "本地成员"
+            };
+            let mut text = format!("「{}」没有可核实的{kind}。", scope.label);
+            if hints.is_empty() {
+                text += "请打开 Codex、Claude 或 Antigravity 聊天，或在本项目终端运行 agy 并启用 cmux 的 Antigravity 钩子。";
+            }
+            text
+        } else if overview {
+            let active = rows.iter().filter(|a| a.idle).count();
+            format!(
+                "这里有 {} 个本地会话，其中 {active} 个空闲。我只能看到会话状态和交给我的任务。\n\n{}\n\n{}",
+                rows.len(),
+                commands::member_list(&rows),
+                self.progress(scope)
+            )
+        } else {
+            format!(
+                "「{}」的成员\n{}\n绑定 角色名 成员编号   使用方括号内的编号。\n派给 agy 任务内容   只选本区空闲的 Antigravity。",
+                scope.label,
+                commands::member_list(&rows)
+            )
+        };
+        if !hints.is_empty() {
+            list += &format!("\n{hints}");
         }
-        let active = rows.iter().filter(|a| a.idle).count();
-        Ok(format!(
-            "这里有 {} 个本地会话，其中 {active} 个空闲。我只能看到会话状态和交给我的任务。\n\n{}\n\n{}",
-            rows.len(),
-            commands::member_list(&rows),
-            self.progress(scope)
-        ))
+        Ok(list)
     }
 
     pub(super) fn converse(
@@ -380,7 +397,7 @@ impl Ledger {
         rules: Option<String>,
     ) -> Result<String> {
         match result.action.as_str() {
-            "members" => return self.available(s),
+            "members" => return self.members(s, true),
             "progress" => return Ok(self.progress(s)),
             _ => {}
         }

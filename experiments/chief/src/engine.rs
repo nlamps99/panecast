@@ -101,6 +101,9 @@ impl Plan {
                     let stopped = cancel.load(Ordering::Acquire);
                     let (state, output) = match result {
                         Ok(text) if !stopped && !text.trim().is_empty() => (State::Returned, text),
+                        Err(reason) if reason.is::<crate::workspace::NotSent>() => {
+                            (State::Failed, reason.to_string())
+                        }
                         other => {
                             let uncertain = matches!(n.role.actor, Actor::Session(_));
                             let state = if uncertain {

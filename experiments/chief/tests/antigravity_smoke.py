@@ -86,13 +86,16 @@ def run(root):
             return sp.check_output([CLI, "chief", "-p", text, "--chief-home", directory],
                                    env=ctx, cwd=project, timeout=45, text=True)
 
-        def check(workspace, label):
+        def ready(workspace, label):
             for _ in range(6):
                 roster = ask(workspace, "成员")
                 if label in roster and "空闲" in roster:
-                    break
+                    return roster
                 time.sleep(.4)
-            assert label in roster and "空闲" in roster, roster
+            raise AssertionError(roster)
+
+        def check(workspace, label):
+            ready(workspace, label)
             preview = ask(workspace, "派给 agy 仅返回测试编号与合成结果")
             assert "待确认" in preview and "Antigravity" in preview, preview
             code = re.search(r"#([0-9a-f]+)", preview).group(1)
@@ -105,6 +108,14 @@ def run(root):
             other = create(cm, "/bin/sleep", "180")
             direct = create(cm, agy, CLI, sock)
             check(direct, "本地终端")
+            for bad in ["QUOTE-ONLY", "EMPTY-RESULT"]:
+                preview = ask(direct, "派给 agy " + bad)
+                code = re.search(r"#([0-9a-f]+)", preview).group(1)
+                reply = ask(direct, "确认 " + code)
+                assert "回执不明" in reply and "已收齐" not in reply, reply
+                assert "UNRELATED" not in reply and "任务编号" in reply, reply
+                assert "未重复" in ask(direct, "确认 " + code)
+            print("PASS quoted ticket and empty answer both rejected")
             assert "没有可核实" in ask(other, "成员")
             assert "未改派" in ask(other, "派给 agy 不允许改派")
             print("PASS same-name workspace separation")
@@ -117,9 +128,44 @@ def run(root):
                    check=True, timeout=10)
             time.sleep(.3)
             assert "忙碌" in ask(direct, "成员")
-            assert "TEST-RESULT" not in ask(direct, "确认 " + ticket)
+            refused = ask(direct, "确认 " + ticket)
+            assert "未发送" in refused and "回执不明" not in refused, refused
             assert cm("agent", "list", "--terminal", terminal)[0]["state"] == "working"
             print("PASS busy at confirmation was not sent")
+
+            # One interactive shell runs agy twice with the same hook session.
+            # The process owning the PTY and the hook's Agent ID both persist.
+            gate = root / "exit-first"
+            line = shlex.join([str(agy), str(CLI), str(sock)])
+            shell = create(cm, "/bin/zsh", "-fic",
+                           f"export TEST_CLASSIC=1\nTEST_EXIT_FILE={shlex.quote(str(gate))} {line}\n{line}\n:")
+            first = ready(shell, "本地终端")
+            ticket = re.search(r"#([0-9a-f]+)", ask(shell, "派给 agy 仅限第一次进程")).group(1)
+            gate.touch()
+            for _ in range(8):
+                second = ask(shell, "成员")
+                if "空闲" in second and second != first:
+                    break
+                time.sleep(.25)
+            assert "空闲" in second and second != first, second
+            refused = ask(shell, "确认 " + ticket)
+            assert "未发送" in refused and "重新选择" in refused, refused
+            row = cm("agent", "list", "--terminal", shell["terminal_id"])[0]
+            assert not row["extra"].get("last_reply_text"), row
+            check(shell, "本地终端")
+            print("PASS zsh restart rejected the old ticket, fresh classic hooks work")
+            no_hook = create(cm, "/usr/bin/env", "TEST_NO_HOOK=1", agy, CLI, sock)
+            empty = ask(no_hook, "成员")
+            assert "尚未核实会话编号" in empty and "hook status antigravity" in empty, empty
+            blocked = ask(no_hook, "派给 agy 不要投递")
+            assert "未改派" in blocked and "待确认" not in blocked, blocked
+            sub = project / "unrelated-folder"
+            sub.mkdir()
+            moved = create(cm, "/bin/sh", "-c", 'cd "$1" && shift && exec "$@"',
+                           "sh", sub, agy, CLI, sock)
+            hint = ask(moved, "现在谁有空？")
+            assert "目录与本工作区不一致" in hint and sub.name not in hint, hint
+            print("PASS missing hook and directory mismatch give scoped hints")
             if PEER.exists():
                 with daemon(root, PEER, "rc", project) as (source, peer, _):
                     original = create(peer, agy, PEER, source)

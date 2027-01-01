@@ -98,20 +98,7 @@ impl Ledger {
                 };
                 self.team.bind(first, actor)
             }
-            "成员" | "会话" => {
-                let rows = s.roster()?;
-                if rows.is_empty() {
-                    return Ok(format!(
-                        "「{}」没有可核实的本地成员。请打开 Codex、Claude 或 Antigravity 聊天，或在本项目终端运行 agy 并启用 cmux 的 Antigravity 钩子。",
-                        s.label
-                    ));
-                }
-                Ok(format!(
-                    "「{}」的成员\n{}\n绑定 角色名 成员编号   使用方括号内的编号。\n派给 agy 任务内容   只选本区空闲的 Antigravity。",
-                    s.label,
-                    member_list(&rows)
-                ))
-            }
+            "成员" | "会话" => self.members(&s, false),
             "选择" => {
                 let (draft, rows) = self.choice.as_ref().context("没有正在选择成员的任务。")?;
                 let pos = first
@@ -137,7 +124,7 @@ impl Ledger {
                 ))
             }
             "问候" => Ok(dialog::welcome(&s)),
-            "成员概览" => self.available(&s),
+            "成员概览" => self.members(&s, true),
             "进度" | "status" | "任务" => Ok(self.progress(&s)),
             "拒绝对话" | "停用对话" => {
                 if verb == "停用对话" {

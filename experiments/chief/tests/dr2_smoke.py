@@ -189,6 +189,9 @@ def run(root):
                 except subprocess.SubprocessError as err:
                     errors.append(err)
         finally:
+            if owner.poll() is None and sock.is_socket() and sock.parent == root:
+                subprocess.run([cli, "daemon", "stop", "--socket", sock, "--end-terminals"],
+                               env=env, cwd=root, timeout=15, capture_output=True)
             if owner.poll() is None:
                 owner.terminate()
                 owner.wait(7)

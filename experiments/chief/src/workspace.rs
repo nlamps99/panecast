@@ -58,6 +58,41 @@ impl Agent {
     }
 }
 
+// Validate the agent's text before adding any local attribution. A quote
+// of the task further down, or a bare ticket with no result, is not a reply.
+struct Receipt {
+    source: String,
+    body: String,
+}
+
+/// Only use for a rejected preflight, never after starting a send.
+#[derive(Debug)]
+pub struct NotSent(anyhow::Error);
+
+impl std::fmt::Display for NotSent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "未发送。{}", self.0)
+    }
+}
+
+impl std::error::Error for NotSent {}
+
+impl Receipt {
+    fn report(self, marker: Option<&str>) -> Result<String> {
+        let body = self.body.trim();
+        if let Some(marker) = marker {
+            ensure!(
+                body.strip_prefix(marker).is_some_and(
+                    |tail| tail.starts_with(char::is_whitespace) && !tail.trim().is_empty()
+                ),
+                "回执须以本次任务编号开头并附上结果。请在原会话核对，未自动重发。"
+            );
+        }
+        ensure!(!body.is_empty(), "未收到结果");
+        Ok(format!("{}\n{}", self.source, body))
+    }
+}
+
 fn field<'a>(obj: &'a Value, k: &str) -> &'a str {
     obj[k].as_str().unwrap_or_default()
 }
@@ -242,16 +277,26 @@ impl Scope {
     }
 
     pub fn roster(&self) -> Result<Vec<Agent>> {
+        self.roster_with_hints().map(|(rows, _)| rows)
+    }
+
+    pub fn roster_with_hints(&self) -> Result<(Vec<Agent>, String)> {
         // "agent who --workspace" itself obtains a whole-session snapshot on this DR2
         // build. Only request a small status projection for IDs on the scoped tab list.
         let tabs = self.validate()?;
         let mut selected = Vec::new();
+        let mut hints = Vec::new();
         for tab in &tabs {
             if field(tab, "content_kind") == "terminal" {
                 // An unsupported shell or an unavailable hook cannot prevent
                 // discovery of other members of the workspace.
-                if let Ok(row) = self.terminal_agent(tab) {
-                    selected.push(row.member);
+                match self.terminal_agent(tab) {
+                    Ok(row) => selected.push(row.member),
+                    Err(e) => {
+                        if let Some(hint) = e.downcast_ref::<antigravity::RosterHint>() {
+                            hints.push((tab, hint.0));
+                        }
+                    }
                 }
                 continue;
             }
@@ -273,8 +318,20 @@ impl Scope {
             }
         }
         // Ignore a response if a tab was moved or rebound during the status lookup.
-        if !selected.is_empty() {
+        let mut notes = Vec::new();
+        if !selected.is_empty() || !hints.is_empty() {
             let current = self.validate()?;
+            for (old, hint) in hints {
+                if !notes.contains(&hint)
+                    && current.iter().any(|tab| {
+                        tab["id"] == old["id"]
+                            && tab["content_kind"] == "terminal"
+                            && tab["content_id"] == old["content_id"]
+                    })
+                {
+                    notes.push(hint);
+                }
+            }
             selected.retain(|row| {
                 current.iter().any(|tab| {
                     field(tab, "id") == row.tab
@@ -289,15 +346,43 @@ impl Scope {
                 })
             });
         }
-        Ok(selected)
+        Ok((selected, notes.join("\n")))
     }
 
-    pub fn dispatch(
+    pub fn dispatch_step(
+        &self,
+        target: &Agent,
+        marker: &str,
+        prompt: &str,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<String> {
+        let numbered =
+            format!("{marker} 回复请以 {marker} 开头，空一格或换行后写出结果。\n{prompt}");
+        self.dispatch(target, &numbered, cancel)?
+            .report(Some(marker))
+    }
+
+    pub fn dispatch_timer(
+        &self,
+        target: &Agent,
+        id: &str,
+        note: &str,
+        cancel: &std::sync::atomic::AtomicBool,
+    ) -> Result<String> {
+        // Native chat gives us a per-message receipt for the exact note.
+        // A terminal hook reports only the most recent turn on that terminal.
+        if target.terminal.is_some() {
+            return self.dispatch_step(target, &format!("[DR2-timer-{id}]"), note, cancel);
+        }
+        self.dispatch(target, note, cancel)?.report(None)
+    }
+
+    fn dispatch(
         &self,
         target: &Agent,
         prompt: &str,
         cancel: &std::sync::atomic::AtomicBool,
-    ) -> Result<String> {
+    ) -> Result<Receipt> {
         if target.terminal.is_some() {
             return self.dispatch_terminal(target, prompt, cancel);
         }
@@ -348,16 +433,10 @@ impl Scope {
         if let Some(ws) = data["workspace_id"].as_str() {
             ensure!(ws == self.workspace, "回执工作区不一致");
         }
-        let reply = field(&data, "reply");
-        if reply.is_empty() {
-            bail!("未收到结果");
-        }
-        Ok(format!(
-            "{} · {}\n{}",
-            target.harness,
-            field(&data, "message_id"),
-            reply
-        ))
+        Ok(Receipt {
+            source: format!("{} · {}", target.harness, field(&data, "message_id")),
+            body: field(&data, "reply").into(),
+        })
     }
 }
 
@@ -487,6 +566,32 @@ mod tests {
     }
 
     #[test]
+    fn receipts_require_a_leading_ticket_with_a_result() {
+        let marker = "[DR2-123-1]";
+        let check = |text: &str| {
+            Receipt {
+                source: marker.into(),
+                body: text.into(),
+            }
+            .report(Some(marker))
+        };
+        for text in ["[DR2-123-1] 正文", "  [DR2-123-1]\r\n正文"] {
+            assert!(check(text).is_ok());
+        }
+        for text in [
+            "",
+            "只有正文",
+            "[DR2-123-1]",
+            "[DR2-123-1] \n ",
+            "[DR2-123-1]suffix",
+            "[DR2-other-1] 另一份结果\n引用 [DR2-123-1]",
+            "上次任务 [DR2-123-1] 完成",
+        ] {
+            assert!(check(text).is_err(), "{text:?}");
+        }
+    }
+
+    #[test]
     fn reject_other_workspace_and_remote_or_conflicting_sessions() {
         let mut t = json!({"workspace_id":"ws_a","id":"tab_ffaabbcc","content_kind":"conversation",
             "extra":{"agent":{"harness":"codex","session":"acp:00000000-1111-2222-3333-444444444444"}}});
@@ -544,6 +649,7 @@ print(json.dumps(out))
             scope
                 .dispatch(&target, "run-1", &cancel)
                 .unwrap()
+                .body
                 .contains("result-1")
         );
         // A timer sends only the exact confirmed text to the verified session.
@@ -552,7 +658,7 @@ print(json.dumps(out))
         let due = chrono::Local::now() + chrono::TimeDelta::minutes(2);
         let mut wake = book.claim(due).unwrap().unwrap();
         let report = scope
-            .dispatch(wake.agent.as_ref().unwrap(), &wake.note, &cancel)
+            .dispatch_timer(wake.agent.as_ref().unwrap(), wake.id(), &wake.note, &cancel)
             .unwrap();
         book.dispatched(&mut wake, &report).unwrap();
         assert!(book.outgoing().unwrap().unwrap().1.contains("result-1"));

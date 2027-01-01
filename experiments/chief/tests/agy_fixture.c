@@ -1,3 +1,4 @@
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -15,14 +16,21 @@ static void emit(char *event, const char *message) {
     close(p[1]);
     dup2(p[0], 0);
     close(p[0]);
-    execl(getenv("TEST_CLI"), "cmux", "__agent-hook", "antigravity", event,
-          (char *)0);
+    if (getenv("TEST_CLASSIC")) {
+      const char *action = !strcmp(event, "SessionStart") ? "session-start"
+                           : !strcmp(event, "PreInvocation") ? "prompt-submit"
+                                                             : "stop";
+      execl(getenv("TEST_CLI"), "cmux", "--socket", getenv("CMUX_TUI_SOCKET"),
+            "hooks", "enqueue", "antigravity", action, (char *)0);
+    } else {
+      execl(getenv("TEST_CLI"), "cmux", "__agent-hook", "antigravity", event,
+            (char *)0);
+    }
     _exit(81);
   }
   close(p[0]);
   dprintf(p[1],
           "{\"conversationId\":\"165fc52a-c979-4121-846f-0646008be6b6\","
-          "\"conversation_id\":\"165fc52a-c979-4121-846f-0646008be6b6\","
           "\"terminationReason\":\"NO_TOOL_CALL\",\"fullyIdle\":true,"
           "\"message\":\"%s\"}\n",
           message);
@@ -40,16 +48,25 @@ int main(int n, char **argv) {
   tcgetattr(0, &a);
   cfmakeraw(&a);
   tcsetattr(0, TCSANOW, &a);
-  printf("\033[?2004h");
+  printf("\033[?2004h\033]7501;state=idle:app=antigravity\007");
   fflush(stdout);
-  emit("SessionStart", "");
-  emit("Stop", "READY");
+  if (!getenv("TEST_NO_HOOK"))
+    emit("SessionStart", "");
+  // A new session has not yet completed a turn.
   printf("READY\r\n");
   fflush(stdout);
   char arr[120000];
   size_t off = 0;
   int paste = 0;
+  const char *gate = getenv("TEST_EXIT_FILE");
   for (;;) {
+    if (gate) {
+      if (!access(gate, F_OK))
+        return 0;
+      struct pollfd input = {.fd = 0, .events = POLLIN};
+      if (poll(&input, 1, 50) == 0)
+        continue;
+    }
     unsigned char b;
     if (read(0, &b, 1) != 1)
       return 0;
@@ -81,6 +98,11 @@ int main(int n, char **argv) {
       k = 0;
     snprintf(answer, sizeof answer, "%.*s TEST-RESULT", k,
              marker ? marker : "");
+    if (strstr(arr, "QUOTE-ONLY"))
+      snprintf(answer, sizeof answer, "[DR2-other-1] UNRELATED\\nQuote %.*s",
+               k, marker ? marker : "");
+    if (strstr(arr, "EMPTY-RESULT"))
+      snprintf(answer, sizeof answer, "%.*s", k, marker ? marker : "");
     printf("Printed text, not the result.\r\n");
     fflush(stdout);
     emit("Stop", answer);

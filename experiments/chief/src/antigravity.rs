@@ -9,12 +9,73 @@ use std::{
 
 const HARNESS: &str = "antigravity";
 
+/// Only these static hints may appear in the roster. Never show stderr,
+/// hook text, a peer's title or the actual path of a different project.
+#[derive(Debug)]
+pub(super) struct RosterHint(pub &'static str);
+
+impl std::fmt::Display for RosterHint {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+const WRONG_DIR: RosterHint =
+    RosterHint("有一个 agy 的目录与本工作区不一致。请从本项目根目录启动 agy。");
+const NO_SESSION: RosterHint = RosterHint(
+    "检测到 agy，尚未核实会话编号。请在 agy 中完成登录和首次对话，再发「成员」。若仍未出现，可在普通终端运行 cmux agent hook status antigravity 检查钩子。",
+);
+
 pub(super) struct Live {
     pub member: Agent,
     socket: PathBuf,
     terminal: String,
+    job: Job,
+    hook_id: String,
     last_at: u64,
     last_reply: String,
+}
+
+// The CLI's process.show pid belongs to the PTY owner (often zsh or
+// login), which survives an agy restart. Ask only about that process
+// and its foreground group leader. Never list other terminals or argv.
+#[derive(Debug, PartialEq, Eq, Serialize)]
+struct Job {
+    owner: u32,
+    leader: u32,
+    started: String,
+}
+
+fn foreground_job(process: &Value) -> Result<Job> {
+    fn ps(pid: u32, fields: &str) -> Result<String> {
+        let out = Command::new("/bin/ps")
+            .env_clear()
+            .env("LC_ALL", "C")
+            .args(["-p", &pid.to_string(), "-o", fields])
+            .output()?;
+        ensure!(out.status.success(), "前台进程已退出");
+        Ok(String::from_utf8(out.stdout)?.trim().into())
+    }
+    let owner = process["pid"]
+        .as_u64()
+        .and_then(|n| u32::try_from(n).ok())
+        .filter(|&n| n > 1)
+        .context("无有效终端进程")?;
+    let leader = ps(owner, "tpgid=")?.parse::<u32>()?;
+    ensure!(leader > 1, "终端没有前台进程");
+    let row = ps(leader, "tpgid=,lstart=")?;
+    let (group, start) = row
+        .split_once(char::is_whitespace)
+        .context("前台进程已退出")?;
+    ensure!(
+        group.parse::<u32>()? == leader && !start.trim().is_empty(),
+        "前台进程已切换"
+    );
+    Ok(Job {
+        owner,
+        leader,
+        started: start.trim().into(),
+    })
 }
 
 fn socket_id(path: &Path) -> Result<(u64, u64)> {
@@ -220,14 +281,13 @@ impl Scope {
             (self.socket.clone(), local.into(), process, 0)
         };
         ensure!(
-            trusted_agy(field(&agent_proc, "foreground_executable"))
-                && matches_dir(field(&agent_proc, "foreground_cwd"), &self.cwd),
-            "前台不是本项目的 agy"
+            trusted_agy(field(&agent_proc, "foreground_executable")),
+            "前台不是 agy"
         );
-        let pid = agent_proc["pid"]
-            .as_u64()
-            .filter(|p| *p > 0)
-            .context("无有效终端进程")?;
+        matches_dir(field(&agent_proc, "foreground_cwd"), &self.cwd)
+            .then_some(())
+            .context(WRONG_DIR)?;
+        let job = foreground_job(&agent_proc)?;
         let state = self.read_terminal(&socket, &["terminal", &term, "show"])?;
         let origin_tab = field(&state, "tab_id");
         ensure!(
@@ -236,10 +296,12 @@ impl Scope {
                 && id(origin_tab, "tab_")
                 && state["tab_ids"]
                     .as_array()
-                    .is_some_and(|a| a.len() == 1 && a[0] == origin_tab)
-                && matches_dir(field(&state, "cwd"), &self.cwd),
-            "终端已关闭、目录改变或存在多重投影"
+                    .is_some_and(|a| a.len() == 1 && a[0] == origin_tab),
+            "终端已关闭或存在多重投影"
         );
+        matches_dir(field(&state, "cwd"), &self.cwd)
+            .then_some(())
+            .context(WRONG_DIR)?;
         let origin = if attached {
             self.source_workspace(&socket, &term, origin_tab)?
         } else {
@@ -247,7 +309,7 @@ impl Scope {
             self.workspace.clone()
         };
         let data = self.read_terminal(&socket, &["agent", "list", "--terminal", &term])?;
-        let r = hook(&data, &term)?;
+        let r = hook(&data, &term).context(NO_SESSION)?;
         ensure!(
             (attached || r["session_id"] == self.session)
                 && r["cwd"].as_str().is_none_or(|p| matches_dir(p, &self.cwd)),
@@ -265,7 +327,7 @@ impl Scope {
             origin,
             origin_tab,
             &term,
-            pid,
+            &job,
             &r["id"],
             &session,
         ))?);
@@ -292,6 +354,8 @@ impl Scope {
             },
             socket,
             terminal: term,
+            job,
+            hook_id: field(r, "id").to_owned(),
             last_at: timestamp(&r["extra"]["last_reply_at_ms"]),
             last_reply: field(&r["extra"], "last_reply_text").to_owned(),
         })
@@ -325,13 +389,47 @@ impl Scope {
         Ok(route)
     }
 
+    fn before_send(&self, target: &Agent) -> Result<Live> {
+        let before = self.confirmed_route(target)?;
+        // The workspace probes can outlast a turn or a process restart.
+        // Recheck the exact hook and foreground job before the paste.
+        let state = self.read_terminal(&before.socket, &["terminal", &before.terminal, "show"])?;
+        let data = self.read_terminal(
+            &before.socket,
+            &["agent", "list", "--terminal", &before.terminal],
+        )?;
+        let current = hook(&data, &before.terminal)?;
+        ensure!(
+            state["id"] == before.terminal
+                && state["running"] == true
+                && current["id"] == before.hook_id
+                && target.session.strip_prefix("agy:")
+                    == current["extra"]["agent_session_id"].as_str()
+                && timestamp(&current["extra"]["last_reply_at_ms"]) == before.last_at
+                && idle(current, &state),
+            "Antigravity 对话已变化或正在工作。"
+        );
+        let process = self.read_terminal(
+            &before.socket,
+            &["terminal", &before.terminal, "process", "show"],
+        )?;
+        ensure!(
+            trusted_agy(field(&process, "foreground_executable"))
+                && matches_dir(field(&process, "foreground_cwd"), &self.cwd)
+                && foreground_job(&process)? == before.job,
+            "Antigravity 已重启、退出或切换项目，请重新选择。"
+        );
+        Ok(before)
+    }
+
     pub(super) fn dispatch_terminal(
         &self,
         target: &Agent,
         prompt: &str,
         cancel: &AtomicBool,
-    ) -> Result<String> {
-        let before = self.confirmed_route(target)?;
+    ) -> Result<Receipt> {
+        let text = terminal_prompt(prompt).map_err(NotSent)?;
+        let before = self.before_send(target).map_err(NotSent)?;
         let key = format!(
             "dr2-agy-{}",
             &digest(serde_json::to_vec(&(
@@ -354,17 +452,6 @@ impl Scope {
             "--timeout",
             "8m",
         ]);
-        let text = terminal_prompt(prompt)?;
-        // Last foreground check after the slower workspace and hook probes.
-        let process = self.read_terminal(
-            &before.socket,
-            &["terminal", &before.terminal, "process", "show"],
-        )?;
-        ensure!(
-            trusted_agy(field(&process, "foreground_executable"))
-                && matches_dir(field(&process, "foreground_cwd"), &self.cwd),
-            "Antigravity 已退出或切换项目。"
-        );
         let raw = command(&mut cmd, &text, Duration::from_secs(490), Some(cancel))
             .context("未取得 Antigravity 的完成回执，请核对原终端，不自动重发。")?;
         ensure!(!cancel.load(Ordering::Acquire), "已停止等待");
@@ -391,7 +478,7 @@ fn terminal_prompt(prompt: &str) -> Result<String> {
     ))
 }
 
-fn verified_reply(receipt: &Value, key: &str, before: &Live, after: &Live) -> Result<String> {
+fn verified_reply(receipt: &Value, key: &str, before: &Live, after: &Live) -> Result<Receipt> {
     let reply = field(receipt, "reply").trim();
     ensure!(
         receipt["terminal"] == before.terminal
@@ -410,7 +497,10 @@ fn verified_reply(receipt: &Value, key: &str, before: &Live, after: &Live) -> Re
             && reply == after.last_reply.trim(),
         "没有核实到本次 Antigravity 的新回复，请查看原终端，未自动重发。"
     );
-    Ok(format!("Antigravity · {}\n{reply}", before.member.handle()))
+    Ok(Receipt {
+        source: format!("Antigravity · {}", before.member.handle()),
+        body: reply.into(),
+    })
 }
 
 #[cfg(test)]
@@ -433,6 +523,12 @@ mod tests {
             },
             socket: PathBuf::from("/test/cmux-app-rc.sock"),
             terminal: TERM.into(),
+            job: Job {
+                owner: 101,
+                leader: 102,
+                started: "test".into(),
+            },
+            hook_id: "agent_deadbeef".into(),
             last_at: at,
             last_reply: "verified".into(),
         }
@@ -445,7 +541,7 @@ mod tests {
         let r = json!({"terminal":TERM,"harness":HARNESS,"idempotency_key":"test-1","sent":true,
             "timed_out":false,"state":"idle","status":"done","reply_source":"hook","reply":"verified","output":"screen"});
         let check = |r: &Value, end: &Live| verified_reply(r, "test-1", &before, end);
-        assert!(check(&r, &after).unwrap().ends_with("verified"));
+        assert_eq!(check(&r, &after).unwrap().body, "verified");
         for (key, bad) in [
             ("terminal", json!("term_1999abce")),
             ("harness", json!("claude")),

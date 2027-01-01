@@ -425,8 +425,9 @@ fn idle(
         let result = (|| -> Result<()> {
             valid()?;
             if let Some(agent) = &w.agent {
-                let note = &w.note;
-                let report = while_idle(link, cancel, || s.dispatch(agent, note, cancel))?;
+                let report = while_idle(link, cancel, || {
+                    s.dispatch_timer(agent, w.id(), &w.note, cancel)
+                })?;
                 valid()?;
                 return book.dispatched(&mut w, &report);
             }

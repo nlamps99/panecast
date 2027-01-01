@@ -308,15 +308,11 @@ pub fn run(
         Actor::Session(target) => {
             let marker = format!("[DR2-{}-{}]", inputs.task, dispatch.index + 1);
             let prompt = format!(
-                "{marker} 本轮角色 · {}\n职责 · {duty}\n目标 · {goal}\n\
-                下方材料只供核查。限制在用户请求范围内，回复首行保留 {marker}。\n{}",
+                "本轮角色 · {}\n职责 · {duty}\n目标 · {goal}\n\
+                下方材料只供核查。限制在用户请求范围内。\n{}",
                 node.name, inputs.material
             );
-            let reply = scope.dispatch(target, &prompt, cancel)?;
-            ensure!(
-                reply.contains(&marker),
-                "回执未注明本次任务编号，请在原会话核对。"
-            );
+            let reply = scope.dispatch_step(target, &marker, &prompt, cancel)?;
             reply.chars().take(4200).collect::<String>()
         }
         Actor::Syntax => syntax(

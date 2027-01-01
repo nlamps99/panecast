@@ -335,14 +335,14 @@ impl Ledger {
             "项目目录或连接已改变，请重新创建任务。"
         );
         let plan = &mut draft.plan;
-        let roster = if plan
+        let (roster, hints) = if plan
             .nodes
             .iter()
             .any(|n| matches!(n.role.actor, Actor::Session(_)) || n.role.actor.wants_session())
         {
-            s.roster()?
+            s.roster_with_hints()?
         } else {
-            Vec::new()
+            Default::default()
         };
         for node in &plan.nodes {
             match &node.role.actor {
@@ -373,6 +373,11 @@ impl Ledger {
                 .cloned()
                 .collect();
             if n.role.actor == Actor::ChooseAntigravity && available.is_empty() {
+                if !hints.is_empty() {
+                    return Ok(format!(
+                        "没有可用的 Antigravity，未改派给其他成员。\n{hints}"
+                    ));
+                }
                 return Ok("当前没有已核实且空闲的 Antigravity。可在本项目终端启动 agy，完成登录和权限确认，等它空闲后再试。未改派给其他成员。".into());
             }
             ensure!(

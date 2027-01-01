@@ -88,7 +88,7 @@ impl Book {
             Action::Save(kind,body) => self.write(kind,body),
             Action::Edit(verb,rest) => self.edit(verb,rest),
             Action::Read(verb,args) => match verb {
-                "定时派工"=>Ok("先发「成员」核对会话。发送「确认定时派工 30m 成员编号 任务原文」会授权车头到点向这一个会话发送一次原文，并回传结果。已有会话保留工具和文件权限，费用另计。".into()),
+                "定时派工"=>Ok("先发「成员」核对会话。发送「确认定时派工 30m 成员编号 任务原文」会授权车头到点向这个会话发送一次任务。原生聊天接收原文，Antigravity 终端会附上任务编号和回执要求。已有会话保留工具和文件权限，费用另计。".into()),
                 "整理记录"=>self.dream_log(),
                 "记忆帮助" => Ok(HELP.into()),
                 "记忆状态" => self.status(stream),
