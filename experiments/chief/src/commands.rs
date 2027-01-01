@@ -10,7 +10,7 @@ pub(super) fn member_list(rows: &[Agent]) -> String {
                 "{} · {}  {}  {}  [{}]",
                 i + 1,
                 a.label,
-                a.harness,
+                a.display_harness(),
                 if a.idle {
                     "空闲"
                 } else {
@@ -83,6 +83,9 @@ impl Ledger {
                     "手动" => Actor::Manual,
                     "只读" => Actor::Reader,
                     "会话" => Actor::Choose,
+                    s if s.eq_ignore_ascii_case("agy") || s.eq_ignore_ascii_case("antigravity") => {
+                        Actor::ChooseAntigravity
+                    }
                     handle => {
                         let rows = s.roster()?;
                         let mut matches = rows.iter().filter(|a| a.handle() == handle);
@@ -99,12 +102,12 @@ impl Ledger {
                 let rows = s.roster()?;
                 if rows.is_empty() {
                     return Ok(format!(
-                        "「{}」没有可核实的本地原生会话。可以让角色使用只读模型或手动交付。",
+                        "「{}」没有可核实的本地成员。请打开 Codex、Claude 或 Antigravity 聊天，或在本项目终端运行 agy 并启用 cmux 的 Antigravity 钩子。",
                         s.label
                     ));
                 }
                 Ok(format!(
-                    "「{}」的原生会话\n{}\n绑定 角色名 成员编号   使用方括号内的编号。",
+                    "「{}」的成员\n{}\n绑定 角色名 成员编号   使用方括号内的编号。\n派给 agy 任务内容   只选本区空闲的 Antigravity。",
                     s.label,
                     member_list(&rows)
                 ))
@@ -119,6 +122,12 @@ impl Ledger {
                 draft.plan.bind_next(agent.clone())?;
                 self.choice = None;
                 self.propose(&s, id, draft)
+            }
+            "派给"
+                if first.eq_ignore_ascii_case("agy")
+                    || first.eq_ignore_ascii_case("antigravity") =>
+            {
+                self.request(home, &s, id, "@agy", rest)
             }
             "执行" => self.request(home, &s, id, first, rest),
             "模型" | "当前模型" | "你用的是什么模型" | "你用的是什么模型？" => {

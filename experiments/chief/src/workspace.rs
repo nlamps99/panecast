@@ -9,6 +9,8 @@ use std::{
 };
 
 use crate::{digest, workers::command};
+#[path = "antigravity.rs"]
+mod antigravity;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Scope {
@@ -31,6 +33,10 @@ pub struct Scope {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct Agent {
     pub tab: String,
+    /// A terminal route names only the placement inside this workspace.
+    /// Never deserialize an executable, CLI arguments or a peer socket.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub terminal: Option<String>,
     pub session: String,
     pub harness: String,
     pub label: String,
@@ -39,6 +45,14 @@ pub struct Agent {
 }
 
 impl Agent {
+    pub fn display_harness(&self) -> &str {
+        if self.harness == "antigravity" {
+            "Antigravity"
+        } else {
+            &self.harness
+        }
+    }
+
     pub fn handle(&self) -> &str {
         self.identity.get(..10).unwrap_or("无效")
     }
@@ -233,6 +247,14 @@ impl Scope {
         let tabs = self.validate()?;
         let mut selected = Vec::new();
         for tab in &tabs {
+            if field(tab, "content_kind") == "terminal" {
+                // An unsupported shell or an unavailable hook cannot prevent
+                // discovery of other members of the workspace.
+                if let Ok(row) = self.terminal_agent(tab) {
+                    selected.push(row.member);
+                }
+                continue;
+            }
             let Some(agent) = on_tab(&self.workspace, tab) else {
                 continue;
             };
@@ -256,8 +278,14 @@ impl Scope {
             selected.retain(|row| {
                 current.iter().any(|tab| {
                     field(tab, "id") == row.tab
-                        && on_tab(&self.workspace, tab)
-                            .is_some_and(|agent| acp(field(agent, "session")) == row.session)
+                        && match &row.terminal {
+                            Some(id) => {
+                                field(tab, "content_kind") == "terminal"
+                                    && field(tab, "content_id") == id
+                            }
+                            None => on_tab(&self.workspace, tab)
+                                .is_some_and(|agent| acp(field(agent, "session")) == row.session),
+                        }
                 })
             });
         }
@@ -270,6 +298,9 @@ impl Scope {
         prompt: &str,
         cancel: &std::sync::atomic::AtomicBool,
     ) -> Result<String> {
+        if target.terminal.is_some() {
+            return self.dispatch_terminal(target, prompt, cancel);
+        }
         let authorized = || -> Result<()> {
             let roster = self.roster()?;
             let mut matches = roster.iter().filter(|a| a.session == target.session);
@@ -348,7 +379,7 @@ fn on_tab<'a>(workspace: &str, t: &'a Value) -> Option<&'a Value> {
     .into_iter()
     .find(|a| a.is_object())?;
     let session = acp(field(agent, "session"));
-    if !matches!(field(agent, "harness"), "codex" | "claude")
+    if !matches!(field(agent, "harness"), "codex" | "claude" | "antigravity")
         || agent["bound"] == false
         || !agent["host"].is_null()
         || session.replace('-', "").len() != 32
@@ -386,6 +417,7 @@ fn bind(t: &Value, agent: &Value, info: &Value) -> Option<Agent> {
         .ok()?,
     );
     Some(Agent {
+        terminal: None,
         tab: tab.into(),
         session: session.into(),
         harness: harness.into(),
@@ -393,6 +425,26 @@ fn bind(t: &Value, agent: &Value, info: &Value) -> Option<Agent> {
         identity,
         label: clean(field(t, "name"), 70),
     })
+}
+
+#[cfg(test)]
+#[test]
+fn antigravity_native_chat_keeps_standard_dispatch_and_legacy_members_decode() {
+    let tab = serde_json::json!({"workspace_id":"ws_a","id":"tab_12341234","content_kind":"conversation",
+        "extra":{"agent":{"harness":"antigravity","session":"acp:00000000-1111-2222-3333-444444444444"}}});
+    let a = on_tab("ws_a", &tab).unwrap();
+    let info = serde_json::json!({"sessionId":"00000000-1111-2222-3333-444444444444","status":"ready","harness":"antigravity"});
+    let member = bind(&tab, a, &info).unwrap();
+    assert!(member.terminal.is_none() && member.idle);
+    let mut old = serde_json::to_value(&member).unwrap();
+    assert!(old.get("terminal").is_none());
+    old["harness"] = "codex".into();
+    assert!(
+        serde_json::from_value::<Agent>(old)
+            .unwrap()
+            .terminal
+            .is_none()
+    );
 }
 
 #[cfg(test)]

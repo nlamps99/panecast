@@ -98,7 +98,7 @@ with tarfile.open(args.output, 'w:gz') as destination:
     if chief:
         directory = 'selfhost/panecast/experiments/chief/'
         revisions['workspaceChief'] = {'path': directory, 'version': chief_version, 'panecastCommit': chief_commit}
-        files = ['Cargo.toml', 'Cargo.lock', 'README.md', 'tests/dr2_smoke.py', 'src/templates.json', 'src/prices.json']
+        files = ['Cargo.toml', 'Cargo.lock', 'README.md', 'tests/dr2_smoke.py', 'tests/antigravity_smoke.py', 'tests/agy_fixture.c', 'src/templates.json', 'src/prices.json']
         files.extend(str(p.relative_to(chief)) for p in sorted((chief / 'src').rglob('*.rs')))
         files.extend(str(p.relative_to(chief)) for p in sorted((chief / 'src/memory').glob('*.sql')))
         core = chief / 'vendor/optchat-core'

@@ -174,6 +174,7 @@ fn manual_handoffs_resume_without_replaying_completed_steps() {
 fn a_single_native_session_cannot_impersonate_two_independent_reviewers() {
     let mut team = Team::default();
     let actor = Actor::Session(Agent {
+        terminal: None,
         session: "one".into(),
         tab: "t".into(),
         label: "foo".into(),
@@ -184,4 +185,31 @@ fn a_single_native_session_cannot_impersonate_two_independent_reviewers() {
     team.bind("原文", actor.clone()).unwrap();
     team.bind("复算", actor).unwrap();
     assert!(team.plan("科研").unwrap().session_ids().is_err());
+}
+
+#[test]
+fn explicit_antigravity_does_not_rebind_the_team_or_pick_another_harness() {
+    let mut team = Team::default();
+    team.bind("实现", Actor::Manual).unwrap();
+    let mut plan = team.plan("@agy").unwrap();
+    let mut agent = Agent {
+        terminal: None,
+        session: "one".into(),
+        tab: "t".into(),
+        label: "foo".into(),
+        harness: "codex".into(),
+        identity: "1234567890".into(),
+        idle: true,
+    };
+    assert!(plan.bind_next(agent.clone()).is_err());
+    agent.harness = "antigravity".into();
+    agent.idle = false;
+    assert!(plan.bind_next(agent.clone()).is_err());
+    agent.idle = true;
+    plan.bind_next(agent).unwrap();
+    assert!(plan.describe().contains("Antigravity"));
+    assert_eq!(
+        team.plan("单派").unwrap().nodes[0].role.actor,
+        Actor::Manual
+    );
 }

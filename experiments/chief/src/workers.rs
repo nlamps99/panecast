@@ -324,7 +324,9 @@ pub fn run(
             inputs.material,
             cancel,
         )?,
-        Actor::Choose | Actor::Manual => anyhow::bail!("没有可用的自动执行者"),
+        Actor::Choose | Actor::ChooseAntigravity | Actor::Manual => {
+            anyhow::bail!("没有可用的自动执行者")
+        }
     };
     scope.validate()?;
     Ok(answer)

@@ -601,6 +601,7 @@ fn task_planner_can_only_select_live_project_rules() {
 fn failed_dispatch_never_repeats_and_scheduled_text_is_exact() {
     let dir = tempfile::tempdir().unwrap();
     let agent = crate::workspace::Agent {
+        terminal: None,
         tab: "t".into(),
         session: "sid".into(),
         harness: "codex".into(),

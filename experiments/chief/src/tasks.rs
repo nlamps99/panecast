@@ -24,7 +24,8 @@ pub const HELP: &str = "点聊天顶部头像选择模型，发送「当前模�
 编排 评审 甲 + 乙 → 丙   独立交付后汇合\n\
 编排 讨论 甲 ↔ 乙 → 丙   互评一轮后汇合\n\
 角色 甲 检查前提和反例   定义职责\n\
-成员   查看本区可选的原生会话\n\
+派给 agy 核对表格   先选中本区 Antigravity，再确认\n\
+成员   查看本区聊天和 Antigravity 终端\n\
 绑定 甲 手动   也可选「只读」或成员编号\n\
 执行 评审 @note.md 核对主张   先预览，再确认\n\
 代码 修复登录  ·  科研 @paper.md 核查表 2\n\
@@ -337,7 +338,7 @@ impl Ledger {
         let roster = if plan
             .nodes
             .iter()
-            .any(|n| matches!(n.role.actor, Actor::Session(_) | Actor::Choose))
+            .any(|n| matches!(n.role.actor, Actor::Session(_)) || n.role.actor.wants_session())
         {
             s.roster()?
         } else {
@@ -359,7 +360,7 @@ impl Ledger {
                 _ => {}
             }
         }
-        while let Some(n) = plan.nodes.iter().find(|n| n.role.actor == Actor::Choose) {
+        while let Some(n) = plan.nodes.iter().find(|n| n.role.actor.wants_session()) {
             let available: Vec<_> = roster
                 .iter()
                 .filter(|a| {
@@ -367,13 +368,16 @@ impl Ledger {
                         Actor::Session(bound) => bound.session == a.session,
                         _ => false,
                     });
-                    a.idle && !in_use
+                    n.role.actor.accepts(a) && !in_use
                 })
                 .cloned()
                 .collect();
+            if n.role.actor == Actor::ChooseAntigravity && available.is_empty() {
+                return Ok("当前没有已核实且空闲的 Antigravity。可在本项目终端启动 agy，完成登录和权限确认，等它空闲后再试。未改派给其他成员。".into());
+            }
             ensure!(
                 !available.is_empty(),
-                "「{}」没有可核实的空闲原生会话。可先打开 Codex 或 Claude 聊天，或用「绑定 {} 手动」替代。",
+                "「{}」没有可核实的空闲会话。可先打开 Codex、Claude、Antigravity 聊天或在本项目启动 agy，或用「绑定 {} 手动」替代。",
                 s.label,
                 n.name
             );

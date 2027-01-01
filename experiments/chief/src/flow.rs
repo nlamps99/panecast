@@ -12,18 +12,30 @@ pub enum Actor {
     Reader,
     Manual,
     Choose,
+    ChooseAntigravity,
     Session(Agent),
     Syntax,
 }
 
 impl Actor {
+    pub fn wants_session(&self) -> bool {
+        matches!(self, Self::Choose | Self::ChooseAntigravity)
+    }
+
+    pub fn accepts(&self, agent: &Agent) -> bool {
+        self.wants_session()
+            && agent.idle
+            && (*self != Self::ChooseAntigravity || agent.harness == "antigravity")
+    }
+
     pub fn label(&self) -> String {
         match self {
             Self::Reader => "只读模型".into(),
             Self::Manual => "手动交付".into(),
+            Self::ChooseAntigravity => "待选 Antigravity".into(),
             Self::Choose => "待选工作区会话".into(),
             Self::Syntax => "本机".into(),
-            Self::Session(a) => format!("{} · {} [{}]", a.harness, a.label, a.handle()),
+            Self::Session(a) => format!("{} · {} [{}]", a.display_harness(), a.label, a.handle()),
         }
     }
 }
@@ -172,6 +184,13 @@ impl Team {
     }
 
     pub fn plan(&self, name: &str) -> Result<Plan> {
+        // A one-off request must not change existing bindings or silently
+        // fall back to a different provider. @ is not a user flow name.
+        if name == "@agy" {
+            let mut plan = Team::default().plan("单派")?;
+            plan.nodes[0].role.actor = Actor::ChooseAntigravity;
+            return Ok(plan);
+        }
         let name = canonical(name);
         let expression = self
             .flows
@@ -245,13 +264,16 @@ impl Plan {
     }
 
     pub fn bind_next(&mut self, agent: Agent) -> Result<()> {
-        let name = self
+        let node = self
             .nodes
             .iter()
-            .find(|n| n.role.actor == Actor::Choose)
-            .context("此结构没有待选角色")?
-            .name
-            .clone();
+            .find(|n| n.role.actor.wants_session())
+            .context("此结构没有待选角色")?;
+        ensure!(
+            node.role.actor.accepts(&agent),
+            "该成员不可用或不符合指定的类型。"
+        );
+        let name = node.name.clone();
         for n in &mut self.nodes {
             if n.name == name {
                 n.role.actor = Actor::Session(agent.clone());
@@ -264,7 +286,7 @@ impl Plan {
         let mut unique = BTreeSet::new();
         for n in self.nodes.iter().filter(|n| !n.round) {
             match &n.role.actor {
-                Actor::Choose => bail!("请先为「{}」选择会话", n.name),
+                Actor::Choose | Actor::ChooseAntigravity => bail!("请先为「{}」选择会话", n.name),
                 Actor::Session(a) => ensure!(
                     unique.insert(a.session.as_str()),
                     "同一会话不能兼任不同角色，请调整绑定。"
@@ -295,8 +317,15 @@ impl Plan {
         }
         if sends > 0 {
             out += &format!(
-                "\n原生会话派工 {sends} 次。沿用原会话权限，可能运行命令或写文件。跨角色转发的内容也会发给相应会话。"
+                "\n已有会话派工 {sends} 次。沿用原会话权限，可能运行命令或写文件。跨角色转发的内容也会发给相应会话。"
             );
+        }
+        if self
+            .nodes
+            .iter()
+            .any(|n| matches!(&n.role.actor,Actor::Session(a) if a.terminal.is_some()))
+        {
+            out += "\nAntigravity 终端会收到任务文本。若是已接入的终端，原窗口也会同步显示。仅在核实会话空闲时发送，不自动回答权限弹窗。";
         }
         if manual > 0 {
             out += &format!("\n手动交付 {manual} 次。确认后按提示输入成果。");
