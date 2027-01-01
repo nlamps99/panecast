@@ -48,7 +48,7 @@ int main(int n, char **argv) {
   tcgetattr(0, &a);
   cfmakeraw(&a);
   tcsetattr(0, TCSANOW, &a);
-  printf("\033[?2004h\033]7501;state=idle:app=antigravity\007");
+  printf("\033]2;agy\007\033[?2004h\033]7501;state=idle:app=antigravity\007");
   fflush(stdout);
   if (!getenv("TEST_NO_HOOK"))
     emit("SessionStart", "");

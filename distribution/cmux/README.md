@@ -14,7 +14,8 @@ repository `nlamps99/cmux-dr2` (branch `dr2-selfhost`), tracking upstream
   the DR2 Ed25519 key (`~/.cmuxremote/dr2-release/sparkle-ed25519-private.key`).
 - Sidebar profile menu integration for Panecast mobile/web remote gateway
   ("Panecast 手机访问"), alongside Agent chat panes and embedded Chromium.
-- The DR2 workspace assistant 车头 (0.5.0) for macOS. Click a local workspace’s crown to open its native conversation. Click the avatar to choose Codex or Claude Code, a model and a reasoning level for that workspace. The default follows this build’s global settings. After user consent, the selected model can learn preferences, review project notes overnight and follow up on open tasks. These calls can incur charges. The plus menu includes project memory, review records and check-in settings. History stays with the workspace and project across model changes. Changing providers requires renewed consent. The CLI remains available through `dr2-chief open`.
+- The DR2 workspace assistant 车头 (0.5.2) for macOS. Click a local workspace’s crown to open its native conversation. Click the avatar to choose Codex or Claude Code, a model and a reasoning level for that workspace. The default follows this build’s global settings. After user consent, the selected model can learn preferences, review project notes overnight and follow up on open tasks. These calls can incur charges. The plus menu includes project memory, review records and check-in settings. History stays with the workspace and project across model changes. Changing providers requires renewed consent. The CLI remains available through `dr2-chief open`.
+  A local Antigravity terminal can receive a confirmed task via `派给 agy`. The tab and roster use the current session’s title when available and preserve manual names.
   See the [assistant README](../../experiments/chief/README.md) for the workflow syntax and agent permissions.
 
 ## Build & Release Steps

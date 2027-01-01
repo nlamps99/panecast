@@ -1,3 +1,4 @@
+mod agy_title;
 mod engine;
 mod flow;
 mod host;
@@ -47,6 +48,12 @@ fn save(path: &Path, data: &impl Serialize) -> Result<()> {
 
 fn main() -> Result<()> {
     let args: Vec<_> = env::args().skip(1).collect();
+    if let [command, id, cwd] = args.as_slice()
+        && command == "agy-title"
+    {
+        println!("{}", agy_title::title(id, Path::new(cwd)));
+        return Ok(());
+    }
     if args.first().is_some_and(|s| s == "host") {
         let flag = |name: &str| {
             args.windows(2)

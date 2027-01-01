@@ -331,17 +331,20 @@ impl Scope {
             &r["id"],
             &session,
         ))?);
-        let name = clean(field(tab, "name"), 48);
+        let name = clean(field(tab, "name"), 64);
+        let name = if !name.is_empty() {
+            name
+        } else if !crate::agy_title::generic(field(&state, "title")) {
+            clean(field(&state, "title"), 64)
+        } else {
+            crate::agy_title::title(field(&r["extra"], "agent_session_id"), &self.cwd)
+        };
         let via = if attached {
             "接入终端"
         } else {
             "本地终端"
         };
-        let label = if name.is_empty() {
-            format!("{via} · agy")
-        } else {
-            format!("{via} · {name}")
-        };
+        let label = format!("{via} · {name}");
         Ok(Live {
             member: Agent {
                 tab: field(tab, "id").into(),

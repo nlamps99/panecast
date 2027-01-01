@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 import re
 import shlex
+import sqlite3
 import subprocess as sp
 import sys
 import tempfile
@@ -107,6 +108,21 @@ def run(root):
         try:
             other = create(cm, "/bin/sleep", "180")
             direct = create(cm, agy, CLI, sock)
+            session = "165fc52a-c979-4121-846f-0646008be6b6"
+            folder = Path(env["HOME"]) / ".gemini/antigravity-cli"
+            folder.mkdir(exist_ok=True, parents=True)
+            def current_title():
+                return sp.check_output([CHIEF, "agy-title", session, project], text=True, env=env, cwd=project).strip()
+            fallback = current_title()
+            assert fallback.startswith("agy · ") and fallback in ready(direct, "本地终端")
+            db = sqlite3.connect(folder / "conversation_summaries.db")
+            db.execute("CREATE TABLE conversation_summaries(conversation_id TEXT PRIMARY KEY, title TEXT, workspace_uris TEXT, nesting_depth INTEGER)")
+            for title in ("检查蓝色图例", "复核图例颜色"):
+                db.execute("INSERT OR REPLACE INTO conversation_summaries VALUES(?,?,?,0)", (session, title, json.dumps([project.as_uri()])))
+                db.commit()
+                assert current_title() == title and title in ask(direct, "成员")
+            db.close()
+            print("PASS agy title fallback and renamed conversation in member list")
             check(direct, "本地终端")
             for bad in ["QUOTE-ONLY", "EMPTY-RESULT"]:
                 preview = ask(direct, "派给 agy " + bad)

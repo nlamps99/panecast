@@ -121,7 +121,7 @@ dependencies = [
 
 [[package]]
 name = "dr2-chief"
-version = "0.5.2-dev"
+version = "0.5.2"
 dependencies = [
  "anyhow",
  "chrono",
