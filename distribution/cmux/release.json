@@ -1,14 +1,14 @@
 {
   "upstreamVersion": "2.0.0",
   "appVersion": "2.0.0",
-  "revision": "r6",
-  "sourceCommit": "c7f38688d7db70cd149cdb293a1be7f21f331b2b",
+  "revision": "r7",
+  "sourceCommit": "f9cb006dee99f2eb3c1d52ca7eabf0607b27b472",
   "nativeBuild": {
-    "commit": "c7f38688d7db70cd149cdb293a1be7f21f331b2b",
+    "commit": "f9cb006dee99f2eb3c1d52ca7eabf0607b27b472",
     "dirty": false
   },
   "upstreamCommit": "2e047c0d4dadee6596b5e2ea27b4fce985d8f8da",
-  "publishedAt": "2026-12-31T08:21:56+00:00",
+  "publishedAt": "2027-01-01T06:08:47+00:00",
   "architecture": "arm64",
   "minimumMacOS": "14.0",
   "bundleIdentifier": "com.cmuxterm.app.debug.dr2.selfhost",
@@ -16,24 +16,24 @@
   "signing": "ad-hoc",
   "notarized": false,
   "dmg": {
-    "file": "cmux-dr2-2.0.0-r6-macos-arm64.dmg",
-    "size": 513154015,
-    "sha256": "e5e8b3b6b7999e296caf839dd9a14b360df072d71ce92fa492b92e6668645671"
+    "file": "cmux-dr2-2.0.0-r7-macos-arm64.dmg",
+    "size": 512097383,
+    "sha256": "a376623c313ab8fee1b0a72b2791e2a3ca210e424699b62044b63636001ecabc"
   },
   "archive": {
-    "file": "cmux-dr2-2.0.0-r6-macos-arm64.zip",
-    "size": 481917030,
-    "sha256": "ef88fbae6438367dab1d44fc3b805985384b8b6b4ac590911579419f3b6b2488"
+    "file": "cmux-dr2-2.0.0-r7-macos-arm64.zip",
+    "size": 477890525,
+    "sha256": "b10a71c85a0debf735c96e1c61329e98c47e38dc3b6880fe1a852185b95c1847"
   },
   "source": {
-    "file": "cmux-dr2-2.0.0-r6-source.tar.gz",
-    "size": 870452399,
-    "sha256": "d65039a8ef9b0983e310434aea15bd5f62960e9d690959f93342aef7394a43d1"
+    "file": "cmux-dr2-2.0.0-r7-source.tar.gz",
+    "size": 870603717,
+    "sha256": "d987babdaf43c12ef4ab32dcf8aa32fa5c34e2a8a353dbd2a22627cb48e8081d"
   },
   "installer": {
-    "file": "install-cmux-dr2-2.0.0-r6-macos-arm64.sh",
+    "file": "install-cmux-dr2-2.0.0-r7-macos-arm64.sh",
     "size": 5643,
-    "sha256": "afd9cea02662966e6eb6c2f7862867cdaa3e696558ce3fde08256e09ee6316f3"
+    "sha256": "1ec5e5df94af5bdcfe347ed0e32a6b4e11545abc004cfbe01b19f0f3b4208dbb"
   },
   "bundledTerminalHelperCommit": "0e5ca05061dcfd78da8efafa70d9b6e46f5eebad",
   "bundledTerminalHelper": {
@@ -63,10 +63,10 @@
       "commit": "2e047c0"
     }
   },
-  "bundleVersion": "117.6",
+  "bundleVersion": "117.7",
   "workspaceChief": {
-    "version": "0.2.0",
-    "sha256": "bb6a595c749be42a1ab480066766c36bef9d2255fb81dd276d72d54a1bb8fd98"
+    "version": "0.5.0",
+    "sha256": "bf228d814527573685af660f47557845b50a16e406135cd114447468dee9b6c2"
   },
   "gateway": {
     "version": "0.1.29",
@@ -76,11 +76,11 @@
   "downloadBase": "https://drink-1304262565.cos.ap-guangzhou.myqcloud.com/panecast/cmux",
   "update": {
     "feed": "https://ningzx.cn/panecast/cmux/appcast.xml",
-    "edSignature": "zQrh8Z4mNt9ThMPmp5HLYbECpYFtP9BiS2IWQPYMZ4ZE1yW0xDG3PkNFg1vx8eH1WFn1j+eraOIlG6MG9kThAQ==",
+    "edSignature": "jdWpMZrjubO5BVHnVTgWzI3GR6G2Lt2LY34m9NRRzFKHH/aRxLoSoJIIKd7Gl3Dpnu28YJ9XHe5RcjC6VnEoBg==",
     "notes": [
-      "在左侧栏右键本机工作区，选「新建 Chief」。也可以将鼠标移到工作区名称上，点击图钉左侧的皇冠。",
-      "再次点击可回到已打开的 Chief 标签。每个工作区保留自己的成员、任务和验收结论。",
-      "在 Chief 中输入「结构」查看协作方式。原有的 dr2-chief open 终端命令仍可用。"
+      "Mac 版新增工作区助手「车头」0.5。点工作区旁的皇冠，或右键选择「新建车头」即可对话。点顶部头像选择 Codex 或 Claude Code。",
+      "车头会记住偏好、决定和待办，换模型可继续对话。记忆按工作区和项目隔离，切换服务时会重新征求同意。",
+      "同意 AI 对话后默认自动整理和跟进，可能产生额外模型费用。输入「关闭夜间整理」「关闭跟进」可分别停用。"
     ]
   }
 }
