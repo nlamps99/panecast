@@ -13,7 +13,7 @@
   <header class="wrap"><a class="brand" href="./"><span class="mark">›_</span>cmux <b>DR2</b></a><a class="back" href="../">Panecast 下载中心 ↗</a></header>
   <main class="wrap">
     <section class="hero">
-      <div><p class="eyebrow">CMUX 2.0 NATIVE / PANECAST SELF-HOSTED</p><h1>cmux 2.0 原生终端，<br>共用 <em>Panecast</em> 账号。</h1><p class="lead">在 Mac 上用工作区助手「车头」安排多个 Agent 分工，边写代码边用内置 Chromium 浏览器验证。手机登录同一个 Panecast 账号，就能查看和操作这台 Mac 上的终端。</p><div class="badges"><a href="#chief">工作区助手「车头」 0.2 ↓</a><span>Panecast 同号登录</span><span>Apple Silicon</span></div></div>
+      <div><p class="eyebrow">CMUX 2.0 NATIVE / PANECAST SELF-HOSTED</p><h1>cmux 2.0 原生终端，<br>共用 <em>Panecast</em> 账号。</h1><p class="lead">在 Mac 上用工作区助手「车头」安排多个 Agent 分工，边写代码边用内置 Chromium 浏览器验证。手机登录同一个 Panecast 账号，就能查看和操作这台 Mac 上的终端。</p><div class="badges"><a href="#chief">车头 0.5 ↓</a><span>Panecast 同号登录</span><span>Apple Silicon</span></div></div>
       <div class="connection" aria-label="设备连接示意">
         <div class="connection-head"><span class="lights">● ● ●</span><span>PANECAST + DR2</span><span class="online">● ONLINE</span></div>
         <div class="device"><span class="device-icon">⌘</span><div><strong>这台 Mac（cmux DR2 2.0）</strong><small>终端 · Agent 对话 · 内置浏览器</small></div><span class="status">本机</span></div>
@@ -47,14 +47,16 @@
       <div class="installer"><div class="code-title"><span>终端安装器</span><button id="copy" type="button">复制命令</button></div><pre><code id="install-command">curl -fsSL https://ningzx.cn/panecast/cmux/install.sh | bash</code></pre><p>按 ⌘ + 空格，输入「终端」并回车，粘贴以上命令。安装器会校验固定 SHA-256 和应用签名完整性，再处理这份应用的下载隔离标记。升级时保留旧应用备份。</p></div>
     </section>
     <section class="setup" id="chief">
-      <div><p class="eyebrow">工作区助手 · MACOS</p><h2>每个工作区都有自己的车头</h2></div>
-      <p class="muted">在左侧栏右键本机工作区，选「新建车头」。也可以悬停在工作区名称上，点击图钉左侧的皇冠。再点一次会切回已有对话。点车头头像可选择 Codex 或 Claude Code。终端命令 <code>dr2-chief open</code> 仍可用。输入「结构」查看分工，点「＋」查看记忆和待办。成员、任务和验收结论按工作区分开保存，同名项目也各自独立。</p>
+      <div><p class="eyebrow">车头 0.5 · MACOS</p><h2>每个工作区都有自己的车头</h2></div>
+      <p class="muted">点击工作区名称旁的皇冠，或右键选择「新建车头」，就能在对话里提问。点头像选择 Codex 或 Claude Code，点「＋」查看记忆和待办。也可在终端输入 <code>dr2-chief open</code>。</p>
+      <p class="muted">车头会记住偏好和项目决定，换模型也能接着聊。不同工作区和项目的记忆彼此隔离。首次开启 AI 对话或切换模型服务时，会先征求你的同意。</p>
       <div class="steps">
         <article><span>01</span><h3>查看代码协作流程</h3><p>输入「结构 代码」。实现完成后，审查和验证可以同时开始。两份结果都交回来，再由综合角色整理。</p></article>
         <article><span>02</span><h3>查看科研协作流程</h3><p>输入「结构 科研」。一个角色核对原文，另一个独立复算，最后把数字与出处放在一起比较。</p></article>
         <article><span>03</span><h3>自己安排分工</h3><p>输入「编排 会审 甲 + 乙 → 丙」，让甲乙各自交付，丙接手汇总。把 + 换成 ↔，两人就会先互评一轮。</p></article>
       </div>
-      <p class="muted">查看和编排结构、手动交付都无需模型。只读角色使用已登录的 Claude Code，确认任务后会把相关材料交给模型服务。已有 Codex 和 Claude 会话沿用各自的工具与文件权限。</p>
+      <p class="muted">同意开启 AI 对话后，自动整理记忆和主动跟进默认开启，可能额外调用模型并产生费用。发送「关闭夜间整理」或「关闭跟进」可分别停用。发送「记忆帮助」查看用法。</p>
+      <p class="muted">查看分工、编排结构和手动交付都无需模型。确认派工后，只读角色会把任务材料交给所选模型。已有会话沿用各自的工具和文件权限。</p>
     </section>
     <section class="download windows" id="windows" hidden>
       <div class="download-info">
