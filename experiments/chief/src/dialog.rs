@@ -300,6 +300,11 @@ impl Ledger {
         let selected = crate::model::for_scope(s)?;
         self.dialog.select(&selected);
         if !self.dialog.allowed {
+            // Don't collect a question or ask for consent if this Mac cannot
+            // run the selected Codex. The probe has no access to the message.
+            if selected.provider() == "codex" {
+                crate::codex_cli::resolve()?;
+            }
             self.dialog.auto_memory = true;
             self.dialog.waiting = Some(message.to_owned());
             return Ok(format!("当前模型 · {}\n{CONSENT}", selected.label()));

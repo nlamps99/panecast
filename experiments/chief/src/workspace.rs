@@ -14,6 +14,10 @@ mod antigravity;
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Scope {
+    // Derived exclusively from the verified --mux-home argument. Never
+    // accept an alternate model directory from a workspace record.
+    #[serde(skip)]
+    pub(crate) bound_home: Option<PathBuf>,
     pub cli: PathBuf,
     pub socket: PathBuf,
     app_socket: Option<PathBuf>,
@@ -119,11 +123,12 @@ impl Scope {
             .to_string()
     }
     pub fn load(home: &Path) -> Result<Self> {
-        let s: Self = serde_json::from_slice(&fs::read(home.join("workspace.json"))?)?;
+        let mut s: Self = serde_json::from_slice(&fs::read(home.join("workspace.json"))?)?;
         ensure!(
             home.file_name().and_then(|v| v.to_str()) == Some(s.key().as_str()),
             "工作区标识不一致"
         );
+        s.bound_home = Some(home.to_path_buf());
         Ok(s)
     }
     pub fn current() -> Result<Self> {
@@ -148,6 +153,7 @@ impl Scope {
                 .context("请从 DR2 工作区内的普通终端打开车头。")
         };
         let mut s = Self {
+            bound_home: None,
             cli: required("CMUX_TUI_CLI")?.into(),
             socket: required("CMUX_TUI_SOCKET")?.into(),
             defaults: env::var_os("CMUX_CHIEF_HOME")
@@ -534,6 +540,7 @@ mod tests {
     use std::sync::atomic::AtomicBool;
     fn test_scope(dir: &Path) -> Scope {
         Scope {
+            bound_home: None,
             cli: dir.join("fake-cmux"),
             socket: dir.join("d.sock"),
             defaults: None,
@@ -548,6 +555,29 @@ mod tests {
             cwd: dir.to_owned(),
         }
     }
+    #[test]
+    fn model_control_and_chat_read_the_same_verified_workspace_directory() {
+        let fixture = tempfile::tempdir().unwrap();
+        let scope = test_scope(fixture.path());
+        let home = fixture.path().join(scope.key());
+        fs::create_dir_all(home.join("optchat")).unwrap();
+        let mut record = serde_json::to_value(&scope).unwrap();
+        record["bound_home"] = json!(fixture.path().join("other"));
+        fs::write(home.join("workspace.json"), record.to_string()).unwrap();
+        let active = Scope::load(&home).unwrap();
+        assert_eq!(active.bound_home.as_deref(), Some(home.as_path()));
+        assert!(
+            serde_json::to_value(&active)
+                .unwrap()
+                .get("bound_home")
+                .is_none()
+        );
+        let choice = json!({"harness":"codex","model":"fixture-workspace-only","effort":"high"});
+        fs::write(home.join("optchat/engine.json"), choice.to_string()).unwrap();
+        let engine = crate::model::for_scope(&active).unwrap();
+        assert_eq!(serde_json::to_value(engine).unwrap(), choice);
+    }
+
     #[test]
     fn names_never_decide_ownership() {
         let mut a = test_scope(Path::new("/tmp"));

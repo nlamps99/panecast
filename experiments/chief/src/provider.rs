@@ -52,8 +52,8 @@ fn configure_output(
     Ok(())
 }
 
-fn codex(cmd: &mut Command, engine: &Engine) -> Result<()> {
-    forward(cmd, &["CODEX_HOME", "OPENAI_API_KEY", "OPENAI_BASE_URL"]);
+/// The discovery probe must exercise the same restrictions as a real turn.
+pub(crate) fn codex_base(cmd: &mut Command) {
     cmd.args([
         "--ask-for-approval",
         "never",
@@ -73,6 +73,11 @@ fn codex(cmd: &mut Command, engine: &Engine) -> Result<()> {
     for feature in ["hooks", "plugins", "apps", "shell_tool", "unified_exec"] {
         cmd.args(["--disable", feature]);
     }
+}
+
+fn codex(cmd: &mut Command, engine: &Engine) -> Result<()> {
+    forward(cmd, &["CODEX_HOME", "OPENAI_API_KEY", "OPENAI_BASE_URL"]);
+    codex_base(cmd);
     // The CLI owns login. Keep the configured endpoint without copying auth,
     // trusting a project or importing the user's plugins and execution hooks.
     codex_connection(cmd, &model::codex_settings()?)?;

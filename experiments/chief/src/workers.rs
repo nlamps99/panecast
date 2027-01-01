@@ -87,6 +87,9 @@ fn run_command(
 }
 
 pub(crate) fn program(name: &str) -> Result<PathBuf> {
+    if name == "codex" {
+        return crate::codex_cli::resolve();
+    }
     ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"]
         .iter()
         .map(|d| Path::new(d).join(name))
@@ -152,7 +155,7 @@ pub(crate) fn confined(program: &Path, dir: &Path) -> Command {
     let mut cmd = Command::new(program);
     cmd.current_dir(dir)
         .env_clear()
-        .env("PATH", "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
+        .env("PATH", crate::codex_cli::runtime_path(program))
         .env("HOME", env::var_os("HOME").unwrap_or_default())
         .env("LC_ALL", "en_US.UTF-8")
         .env("NO_COLOR", "1");
@@ -177,12 +180,12 @@ fn review(
 }
 
 pub fn chat(engine: &crate::model::Engine, prompt: &str, cancel: &AtomicBool) -> Result<String> {
-    let binary = program(engine.provider()).map_err(|_| {
-        anyhow::anyhow!(
-            "找不到 {}。请先安装，或点击头像切换服务。",
-            engine.provider()
-        )
-    })?;
+    let binary = match engine.provider() {
+        "claude" => {
+            program("claude").context("这台 Mac 上找不到 Claude Code。请先安装，或切换服务。")?
+        }
+        name => program(name)?,
+    };
     ask_text(&binary, engine, prompt, cancel)
 }
 

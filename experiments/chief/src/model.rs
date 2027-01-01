@@ -136,9 +136,12 @@ fn configured(home: &Path) -> Result<Engine> {
 }
 
 pub fn for_scope(scope: &Scope) -> Result<Engine> {
-    let dir = PathBuf::from(env::var_os("HOME").context("缺少用户目录")?)
-        .join(".cmux/dr2-chiefs")
-        .join(scope.key());
+    let dir = match &scope.bound_home {
+        Some(dir) => dir.clone(),
+        None => PathBuf::from(env::var_os("HOME").context("缺少用户目录")?)
+            .join(".cmux/dr2-chiefs")
+            .join(scope.key()),
+    };
     resolve(configured(&dir)?, scope.defaults.as_deref())
 }
 
@@ -334,13 +337,19 @@ fn catalog_models(catalog: &Value) -> Vec<Value> {
         .collect()
 }
 
-// Discover once per host, on the first menu request. No model call is needed.
+// Cache the catalog only after finding a compatible CLI. An installation
+// while this host is running must be visible the next time the menu opens.
 // Older CLIs still allow typing an id and using the configured model.
 fn codex_models() -> &'static [Value] {
     static MODELS: std::sync::OnceLock<Vec<Value>> = std::sync::OnceLock::new();
+    if let Some(models) = MODELS.get() {
+        return models;
+    }
+    let Ok(binary) = crate::codex_cli::resolve() else {
+        return &[];
+    };
     let read = || -> Result<Vec<Value>> {
         let dir = tempfile::tempdir()?;
-        let binary = crate::workers::program("codex")?;
         let mut cmd = crate::workers::confined(&binary, dir.path());
         let data = crate::workers::command(
             cmd.args(["debug", "models"]),

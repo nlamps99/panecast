@@ -1,4 +1,5 @@
 mod agy_title;
+mod codex_cli;
 mod engine;
 mod flow;
 mod host;
