@@ -142,7 +142,9 @@ fn select(paths: Vec<PathBuf>) -> Result<PathBuf> {
         modified: (i64, i64),
     }
     static LAST: Mutex<Option<Verified>> = Mutex::new(None);
-    let deadline = Instant::now() + Duration::from_secs(6);
+    // A freshly installed CLI can take several seconds on the first macOS
+    // launch. Leave room for the 2s catalog read within the 12s gateway RPC.
+    let deadline = Instant::now() + Duration::from_secs(9);
     let mut found = false;
     for binary in paths {
         if !executable(&binary) {
@@ -165,7 +167,7 @@ fn select(paths: Vec<PathBuf>) -> Result<PathBuf> {
         if budget.is_zero() {
             break;
         }
-        if supports_chat(&binary, budget.min(Duration::from_secs(2))) {
+        if supports_chat(&binary, budget.min(Duration::from_secs(7))) {
             if let Ok(mut last) = LAST.lock() {
                 *last = Some(key);
             }
@@ -223,6 +225,14 @@ mod tests {
         fs::remove_file(&brew).unwrap();
         script(&brew, "exit 1");
         assert_eq!(lookup().unwrap(), bundled);
+    }
+
+    #[test]
+    fn cold_first_launch_is_not_mistaken_for_an_incompatible_cli() {
+        let dir = tempfile::tempdir().unwrap();
+        let binary = dir.path().join("bin/codex");
+        script(&binary, &format!("/bin/sleep 2.3\n{HELP}"));
+        assert_eq!(select(vec![binary.clone()]).unwrap(), binary);
     }
 
     #[test]
