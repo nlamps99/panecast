@@ -1,14 +1,14 @@
 {
   "upstreamVersion": "2.0.0",
   "appVersion": "2.0.0",
-  "revision": "r8",
+  "revision": "r9",
   "sourceCommit": "658325190f5d55476b5cc7cc7a092dbf463fe24c",
   "nativeBuild": {
     "commit": "658325190f5d55476b5cc7cc7a092dbf463fe24c",
     "dirty": false
   },
   "upstreamCommit": "2e047c0d4dadee6596b5e2ea27b4fce985d8f8da",
-  "publishedAt": "2027-01-01T08:04:11+00:00",
+  "publishedAt": "2027-01-01T14:12:20+00:00",
   "architecture": "arm64",
   "minimumMacOS": "14.0",
   "bundleIdentifier": "com.cmuxterm.app.debug.dr2.selfhost",
@@ -16,24 +16,24 @@
   "signing": "ad-hoc",
   "notarized": false,
   "dmg": {
-    "file": "cmux-dr2-2.0.0-r8-macos-arm64.dmg",
-    "size": 516522926,
-    "sha256": "a0c014857ef31ffd337231acea9c34661d8bbbe1d1d404333e24f385c7b3e029"
+    "file": "cmux-dr2-2.0.0-r9-macos-arm64.dmg",
+    "size": 519174004,
+    "sha256": "1e2c14d62c50bbb97f70b6824f619a35aba8be982f29e91517f36fd33558d203"
   },
   "archive": {
-    "file": "cmux-dr2-2.0.0-r8-macos-arm64.zip",
-    "size": 480714624,
-    "sha256": "31eb8fd146dc4710392136d5bcd9bece680913dd1a613a967d5cdfbc7feeb533"
+    "file": "cmux-dr2-2.0.0-r9-macos-arm64.zip",
+    "size": 480742850,
+    "sha256": "a24bca42e10f9e8e1f13bb6c438d036d7672c78258c8331e6affa0467bfa2eda"
   },
   "source": {
-    "file": "cmux-dr2-2.0.0-r8-source.tar.gz",
-    "size": 870621631,
-    "sha256": "15aa096d2c3932b23e313df1538c688f88491dab50840bb78363b03c684ce009"
+    "file": "cmux-dr2-2.0.0-r9-source.tar.gz",
+    "size": 871082282,
+    "sha256": "cd8028a3666e49c02daf59d6af5d9b6d1d9010a6d9ab6fc9fca73b938c70162b"
   },
   "installer": {
-    "file": "install-cmux-dr2-2.0.0-r8-macos-arm64.sh",
+    "file": "install-cmux-dr2-2.0.0-r9-macos-arm64.sh",
     "size": 5643,
-    "sha256": "ebfbaaed4e5f1e8df4588d6248f7fb0ec8fd1766fcf0e822cf548b363dcf1133"
+    "sha256": "9d072c29732e2db268ade1e4fb52910e19ef286254db2b91de37219cc8758e22"
   },
   "bundledTerminalHelperCommit": "0e5ca05061dcfd78da8efafa70d9b6e46f5eebad",
   "bundledTerminalHelper": {
@@ -63,24 +63,24 @@
       "commit": "2e047c0"
     }
   },
-  "bundleVersion": "117.8",
+  "bundleVersion": "117.9",
   "workspaceChief": {
-    "version": "0.5.2",
-    "sha256": "0028706cc2061685eec4cce0bce26e591089672cafefc766df455d0f88cb1a59"
+    "version": "0.5.3",
+    "sha256": "c8f4798f5cf4bf9f3a4a4c4cd2dedc1896ad4d87a6ea845a0e0907d5aaf7847c"
   },
   "gateway": {
-    "version": "0.1.29",
-    "sha256": "afca70f38514e68d8d288ef933ec961d66f8c928ebf71f93df8290d844110ed2",
+    "version": "0.1.31",
+    "sha256": "30b38425be22b97f0ff03ce92aa894d8a4eb2c457b720fed279010d020e48778",
     "node": "22.23.4"
   },
   "downloadBase": "https://drink-1304262565.cos.ap-guangzhou.myqcloud.com/panecast/cmux",
   "update": {
     "feed": "https://ningzx.cn/panecast/cmux/appcast.xml",
-    "edSignature": "CgOWmY6Czzd5AXSHc+EILZXE0T8Hu9L3eJqrmoNpKql5A9AaILhAGODj1voCgURoZ6++MAQa+zJarPghDxMhDg==",
+    "edSignature": "UIpjrB1JbIO+QGwSODj6K1j8x8RytdCVfFsBrW2NStXmE9b94rP8yiFZbqIC2XtGXpmCLtoQ4gmfmC+Ed6ovCg==",
     "notes": [
-      "车头 0.5.2 支持向本工作区的 Antigravity 终端派工。启动 agy，回到车头输入「成员」，再发「派给 agy 任务内容」，核对后确认。",
-      "修复 agy 一直显示为程序名的问题。顶部终端标签和成员列表优先显示你手动设置的名字，未命名时跟随当前会话标题。",
-      "重启 agy 后旧任务单会停止发送。普通和定时终端派工都核对本次编号与结果，防止把引用或空回复当成完成。"
+      "车头 0.5.3 会查找通过 nvm、fnm 等方式安装的 Codex CLI，减少终端能用、车头却提示找不到 Codex 的情况。",
+      "车头会在询问授权前检查 Codex CLI。缺少命令或版本不兼容时，会提示你在所选 Mac 上安装或更新，再发送原问题。",
+      "修复手机所选的工作区模型与实际对话不一致的问题。内置 Panecast 网关更新至 0.1.31。"
     ]
   }
 }
